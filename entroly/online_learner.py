@@ -128,6 +128,8 @@ class OnlinePrism:
         self._total_reward = 0.0
         self._best_reward = 0.0
         self._last_weights: dict[str, float] = {}
+        self._verified_learner: Any = None
+        self._prev_verified_learner: Any = None
 
         logger.debug(
             "OnlinePrism initialized: dims=%s, prior_strength=%.1f, "
@@ -138,12 +140,36 @@ class OnlinePrism:
     # ── Public API ─────────────────────────────────────────────────
 
     def weights(self) -> dict[str, float]:
-        """Current posterior mean (Dirichlet mean = α_i / Σα)."""
+        """Current posterior mean (Dirichlet mean = α_i / Σα, or certified mirror learner)."""
         with self._lock:
+            if self._verified_learner is not None:
+                return dict(zip(self._dims, self._verified_learner.weights))
             total = sum(self._alphas.values())
             if total <= 0:
                 return {d: 1.0 / len(self._dims) for d in self._dims}
             return {d: self._alphas[d] / total for d in self._dims}
+
+    def promote_verified_operator(self, operator_spec: Any) -> None:
+        """Promote a Theorem-B-verified ``BregmanOperatorSpec`` into live execution."""
+        from .verified_meta_optimizer import ArchitectureSpec, TotalSimplexLearner, verify_operator_totality
+
+        cur = self.weights()
+        init_tuple = tuple(max(0.02, cur[d]) for d in self._dims)
+        s = sum(init_tuple)
+        init_tuple = tuple(v / s for v in init_tuple)
+        arch = ArchitectureSpec(init_weights=init_tuple, operator=operator_spec)
+        rep = verify_operator_totality(arch)
+        if not rep.passed:
+            raise ValueError(f"operator failed Theorem-B totality check: {rep.reason}")
+        with self._lock:
+            self._prev_verified_learner = self._verified_learner
+            self._verified_learner = TotalSimplexLearner(operator_spec, init_tuple)
+
+    def rollback_verified_operator(self) -> None:
+        """Revert to the prior operator (or legacy Dirichlet learner)."""
+        with self._lock:
+            self._verified_learner = self._prev_verified_learner
+            self._prev_verified_learner = None
 
     def weights_tuple(self) -> tuple[float, ...]:
         """Weights as a tuple in dim order (for engine.set_weights())."""
@@ -210,6 +236,12 @@ class OnlinePrism:
             # Default contributions: uniform
             if contributions is None:
                 contributions = {d: 1.0 / len(self._dims) for d in self._dims}
+
+            if self._verified_learner is not None:
+                c_vec = [contributions.get(d, 0.0) for d in self._dims]
+                updated = self._verified_learner.step(reward, c_vec)
+                self._last_weights = dict(zip(self._dims, updated))
+                return dict(self._last_weights)
 
             # Dirichlet update: α_i += η · advantage · contribution_i
             # Positive advantage → reinforce current pattern
