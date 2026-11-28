@@ -121,7 +121,7 @@ def test_one_catastrophic_task_is_bounded_even_in_a_large_suite():
     report = gate.evaluate(data, "entroly", "native", 30)
     assert report["median_cost_reduction"] >= gate.MIN_COST_REDUCTION
     assert report["aggregate_cost_reduction"] >= gate.MIN_COST_REDUCTION
-    assert report["worst_cost_reduction"] < -gate.MAX_COST_REGRESSION
+    assert report["worst_material_cost_reduction"] < -gate.MAX_COST_REGRESSION
     assert not report["screening_gate_passed"]
 
 
@@ -190,3 +190,203 @@ def test_zero_baseline_tasks_are_counted_not_silently_dropped():
     strict = gate.evaluate(data, "entroly", "native", 31)
     assert strict["comparable_cost_tasks"] == 30
     assert not strict["screening_gate_passed"]
+
+
+# ── Red-team findings ────────────────────────────────────────────────
+#
+# Each of these described data the gate graded wrongly. They are kept as named
+# tests so the specific attack, not merely the current output, stays pinned.
+
+
+def test_a_candidate_that_solves_nothing_is_refused():
+    # The worst false pass found: with both arms failing every task there are no
+    # success regressions and every efficiency metric is perfect, so a candidate
+    # that emits nothing scored a clean pass. A broken external evaluator
+    # returning False everywhere produces exactly this shape.
+    data = []
+    for i in range(30):
+        data += pair(f"t{i}", base_cost=1, cand_cost=0, base_tokens=1000,
+                     cand_tokens=0, base_latency=1000, cand_latency=1,
+                     base_success=False, cand_success=False)
+    report = gate.evaluate(data, "entroly", "native", 30)
+    assert report["regressions"] == 0
+    assert report["median_cost_reduction"] == 1.0
+    assert "no_successful_tasks" in report["failed_checks"]
+    assert not report["screening_gate_passed"]
+
+
+def test_candidate_may_not_be_less_correct_than_the_baseline():
+    data = []
+    for i in range(15):
+        data += pair(f"ok{i}", base_cost=1, cand_cost=.5)
+    for i in range(15):
+        data += pair(f"hard{i}", base_cost=1, cand_cost=.5,
+                     base_success=False, cand_success=False)
+    # Baseline solves 15/30 and the candidate solves the same 15: acceptable.
+    assert gate.evaluate(data, "entroly", "native", 30)["screening_gate_passed"]
+    # Now the candidate loses one the baseline solved.
+    data[1]["success"] = False
+    report = gate.evaluate(data, "entroly", "native", 30)
+    assert "success_regressions" in report["failed_checks"]
+
+
+def test_a_zero_baseline_task_cannot_hide_material_candidate_spend():
+    """A non-comparable task was invisible to every per-task check.
+
+    `per_task` filters on a positive baseline, so a task where the baseline
+    spent nothing contributed no ratio -- not to the median, not to the improved
+    fraction, and not to the worst-case bound that exists to catch exactly this.
+    Its spend still landed in the totals, so it only needed suite headroom.
+
+    The attack: 2000 dollars, 170k input tokens and 11.5 days of wall clock
+    against a zero baseline, while the worst-case field reported +0.9.
+    """
+    data = []
+    for i in range(30):
+        data += pair(f"t{i}", base_cost=100, cand_cost=10,
+                     base_tokens=10000, cand_tokens=1000)
+    data += pair("free_baseline", base_cost=0, cand_cost=2000,
+                 base_tokens=0, cand_tokens=170000,
+                 base_latency=0, cand_latency=10 ** 9)
+
+    report = gate.evaluate(data, "entroly", "native", 30)
+    assert report["comparable_cost_tasks"] == 30
+    assert report["worst_material_cost_reduction"] == pytest.approx(.9)
+    assert report["unpriced_candidate_spend_tasks"] == ["free_baseline"]
+    assert "unpriced_candidate_spend" in report["failed_checks"]
+    assert not report["screening_gate_passed"]
+
+
+def test_a_trivial_baseline_cannot_veto_a_genuine_win():
+    """The false fail, and the mirror of the test above.
+
+    `min(1 - c/b)` has no sense of scale, so a task whose baseline cost was a
+    millionth of a dollar dominated the verdict. Worse, being a minimum over
+    tasks, the rejection rate *rose* with suite size: a candidate 50% cheaper in
+    expectation passed 74.8% of the time at 30 tasks and 4.3% at 300. Running
+    the more informative benchmark made a true win likelier to be discarded.
+
+    Materiality fixes it -- the trivial task is excluded from worst-case bounds
+    while still counting in the totals.
+    """
+    data = []
+    for i in range(30):
+        data += pair(f"t{i}", base_cost=1.0, cand_cost=.40)
+    data += pair("trivial", base_cost=1e-6, cand_cost=2e-6)
+
+    report = gate.evaluate(data, "entroly", "native", 30)
+    assert report["median_cost_reduction"] == pytest.approx(.6)
+    assert report["material_tasks"] == 30
+    assert report["screening_gate_passed"]
+
+
+def test_latency_is_bounded_at_the_worst_task_not_the_median():
+    # Gating only the median left just under half the suite free to be
+    # arbitrarily slower: 15 of 31 tasks at 1000x passed with a median of 1.0.
+    data = []
+    for i in range(16):
+        data += pair(f"same{i}", base_cost=1, cand_cost=.7,
+                     base_latency=100, cand_latency=100)
+    for i in range(15):
+        data += pair(f"slow{i}", base_cost=1, cand_cost=.7,
+                     base_latency=100, cand_latency=100000)
+    report = gate.evaluate(data, "entroly", "native", 30)
+    assert report["median_latency_ratio"] == pytest.approx(1.0)
+    assert report["max_latency_ratio"] == pytest.approx(1000.0)
+    assert "latency_regressed" in report["failed_checks"]
+    assert not report["screening_gate_passed"]
+
+
+def test_output_token_blowup_is_refused():
+    # The canonical compression failure: shrink the prompt and the model
+    # rambles. `output_tokens` was reported and never gated, and `cost_usd` is
+    # independently submitted data that need not reflect it.
+    data = []
+    for i in range(30):
+        rows_ = pair(f"t{i}", base_cost=1, cand_cost=.7)
+        rows_[1]["output_tokens"] = 2000
+        data += rows_
+    report = gate.evaluate(data, "entroly", "native", 30)
+    assert report["median_output_token_reduction"] == pytest.approx(-99.0)
+    assert "output_tokens_regressed" in report["failed_checks"]
+
+
+def test_frequent_shallow_regressions_are_refused():
+    # MAX_COST_REGRESSION bounds the depth of one regression, never how many.
+    # Just under half the suite could sit exactly on that floor and pass.
+    data = []
+    for i in range(16):
+        data += pair(f"win{i}", base_cost=1, cand_cost=.3, cand_tokens=50)
+    for i in range(15):
+        data += pair(f"edge{i}", base_cost=1, cand_cost=1.25, cand_tokens=69)
+    report = gate.evaluate(data, "entroly", "native", 30)
+    assert report["tasks_with_cost_regression"] > gate.MAX_TASKS_REGRESSED
+    assert "too_many_tasks_regressed" in report["failed_checks"]
+
+
+def test_input_token_blowup_on_one_task_is_bounded():
+    # Worst-case bounds covered cost but not tokens, so a task reading 21x the
+    # baseline's input tokens had no per-task limit.
+    data = []
+    for i in range(30):
+        data += pair(f"t{i}", base_cost=1, cand_cost=.5,
+                     base_tokens=100, cand_tokens=1)
+    data += pair("blowup", base_cost=1, cand_cost=1.0,
+                 base_tokens=100, cand_tokens=2100)
+    report = gate.evaluate(data, "entroly", "native", 30)
+    assert report["worst_material_token_reduction"] < -gate.MAX_COST_REGRESSION
+    assert "worst_material_token_regression" in report["failed_checks"]
+
+
+def test_task_names_differing_only_by_invisible_space_are_rejected():
+    # min_tasks is the only sample-size protection, and raw string equality let
+    # one task be cloned under names separated by a zero-width space.
+    data = pair("a", base_cost=1, cand_cost=.7)
+    data += pair("a​", base_cost=1, cand_cost=.7)
+    with pytest.raises(ValueError):
+        gate.evaluate(data, "entroly", "native", 1)
+
+
+def test_oversized_metrics_are_rejected_rather_than_crashing():
+    # `math.isfinite(10**401)` raises OverflowError, and a sum of 1e308 values
+    # becomes inf. Both escaped the CLI's except-list and exited 1 -- the same
+    # code as a clean rejection.
+    for value in (10 ** 401, 1e308):
+        data = pair("a", base_cost=1, cand_cost=.7)
+        data[0]["cost_usd"] = value
+        with pytest.raises(ValueError):
+            gate.evaluate(data, "entroly", "native", 1)
+
+
+def test_a_passing_report_is_always_serialisable():
+    """A passing verdict used to be able to crash the CLI.
+
+    `statistics.median` of an even-length list averages the middle two, so two
+    tasks at 1.5e308 latency produced `inf` in the report. The gate passed, then
+    `json.dumps(allow_nan=False)` raised outside the try block and the process
+    exited 1 with empty stdout -- indistinguishable from a rejection.
+    """
+    import json as _json
+    data = pair("a", base_cost=1, cand_cost=.5, base_latency=1.5e308,
+                cand_latency=1.5e308)
+    data += pair("b", base_cost=1, cand_cost=.5, base_latency=1.5e308,
+                 cand_latency=1.5e308)
+    with pytest.raises(ValueError):
+        gate.evaluate(data, "entroly", "native", 1)
+
+    report = gate.evaluate(passing_suite(30), "entroly", "native", 30)
+    assert report["screening_gate_passed"]
+    _json.dumps(report, allow_nan=False)
+
+
+def test_a_rejection_names_its_failed_checks():
+    # An operator previously saw eighteen healthy numbers and a bare `false`.
+    report = gate.evaluate(passing_suite(30), "entroly", "native", 30)
+    assert report["failed_checks"] == []
+    # A break-even task is NOT a failure (it neither improves nor regresses), so
+    # the rejection here is driven by a real regression on one task.
+    data = passing_suite(30)
+    data[1]["cost_usd"] = 2
+    report = gate.evaluate(data, "entroly", "native", 30)
+    assert "worst_material_cost_regression" in report["failed_checks"]
+    assert not report["screening_gate_passed"]
