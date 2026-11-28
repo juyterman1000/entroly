@@ -550,19 +550,38 @@ class _BenchmarkHistory:
 
 def _ema_blend(best: dict[str, Any], candidate: dict[str, Any],
                alpha: float) -> dict[str, Any]:
-    """EMA blend: p = (1-α)·best + α·candidate for numeric params."""
+    """EMA blend: p = (1-α)·best + α·candidate for numeric params.
+
+    A parameter the candidate introduces is blended from the midpoint of its
+    range, not dropped.
+
+    Requiring `key in best` made a mutation that introduces a parameter the
+    incumbent lacks permanently unadoptable: the blend dropped the new key, so
+    `blended` collapsed to exactly `best_config`, re-scored identically, and the
+    acceptance gate discarded it. `_default_runtime_config()` ships only the
+    four weights, so `decay_half_life_turns`, `min_relevance_threshold` and
+    `exploration_rate` could never enter a runtime config at all -- three of the
+    seven tunable parameters were structurally unreachable on a fresh install,
+    and the log line gave no hint why. Observed in a 12-iteration native run at
+    iterations 4, 5, 9 and 12.
+
+    The midpoint is the same prior `mutate_config` uses when it introduces a
+    parameter, so a first appearance blends toward the value the mutation
+    proposed rather than toward an arbitrary edge of the range.
+    """
     blended = dict(best)
     for key in TUNABLE_PARAMS:
-        if key in candidate and key in best:
-            old_val = float(best[key])
-            new_val = float(candidate[key])
-            val = (1 - alpha) * old_val + alpha * new_val
-            lo, hi = TUNABLE_PARAMS[key]
-            val = max(float(lo), min(float(hi), val))
-            if isinstance(lo, int):
-                blended[key] = int(round(val))
-            else:
-                blended[key] = round(val, 4)
+        if key not in candidate:
+            continue
+        lo, hi = TUNABLE_PARAMS[key]
+        old_val = float(best[key]) if key in best else (float(lo) + float(hi)) / 2
+        new_val = float(candidate[key])
+        val = (1 - alpha) * old_val + alpha * new_val
+        val = max(float(lo), min(float(hi), val))
+        if isinstance(lo, int):
+            blended[key] = int(round(val))
+        else:
+            blended[key] = round(val, 4)
     return blended
 
 
@@ -668,6 +687,20 @@ def run_autotune(iterations: int = 100,
         config_path, cases, "composite_drift.v1", time_budget, defaults,
     )
 
+    # Records are held until the realized outcome is known.
+    #
+    # Recording `improved` against `best_score` at evaluation time described the
+    # wrong event. A mutation can beat the incumbent and then have its EMA blend
+    # fail the gate, which discards the trial -- but the mutation was already
+    # written as `decision="improved", reason="benchmark_gate_passed"` while
+    # `results.tsv` and the saved config both said discard. Two consequences:
+    # `entroly learning-history` could not distinguish "won" from "beat the
+    # incumbent then collapsed", and the fingerprint never entered the rejected
+    # set, so the loop could re-propose that exact mutation indefinitely at two
+    # full benchmark evaluations per attempt. That is the one case the avoidance
+    # feature exists to prevent.
+    pending: list[dict[str, Any]] = []
+
     def evaluate_proposal(candidate: dict[str, Any], kind: str) -> tuple[BenchResult, float]:
         try:
             result = evaluate(
@@ -675,6 +708,7 @@ def run_autotune(iterations: int = 100,
                 benchmark_seed=AUTOTUNE_BENCHMARK_SEED,
             )
         except Exception:
+            # Evaluation failed, so there is no outcome to wait for.
             history.record(best_config, candidate, best_result, None, False, kind=kind)
             raise
         rejection = _benchmark_rejection(result, best_result, cases)
@@ -686,9 +720,27 @@ def run_autotune(iterations: int = 100,
                 score == best_score and result.avg_wall_time_ms < best_result.avg_wall_time_ms
             )
         observed = None if rejection == "invalid_benchmark_measurement" else result
-        history.record(best_config, candidate, best_result, observed, improved,
-                       kind=kind, rejection=rejection)
+        pending.append({
+            "incumbent": best_config, "candidate": candidate,
+            "incumbent_result": best_result, "observed": observed,
+            "improved": improved, "kind": kind, "rejection": rejection,
+        })
         return result, score
+
+    def flush_pending(kept: bool) -> None:
+        """Write held records against the trial's realized outcome.
+
+        A proposal rejected by the benchmark gate keeps its own rejection -- that
+        is a fact about the proposal, not about the trial. Everything else is
+        recorded as improved only if the trial actually kept a configuration, so
+        a discarded trial always lands in the rejected set.
+        """
+        for row in pending:
+            improved = row["improved"] if row["rejection"] else (row["improved"] and kept)
+            history.record(row["incumbent"], row["candidate"], row["incumbent_result"],
+                           row["observed"], improved,
+                           kind=row["kind"], rejection=row["rejection"])
+        pending.clear()
 
     _log(f"\n--- Starting {iterations} experiments (cautious updates) ---")
     _log("(EMA blending + Polyak averaging + drift penalty)\n")
@@ -734,9 +786,15 @@ def run_autotune(iterations: int = 100,
                 result, score = evaluate_proposal(blended, "ema_blend")
             candidate = blended
 
-        if (score > best_score or
+        keep = (score > best_score or
                 (score == best_score and
-                 result.avg_wall_time_ms < best_result.avg_wall_time_ms)):
+                 result.avg_wall_time_ms < best_result.avg_wall_time_ms))
+        # Flushed before anything is persisted, and before `best_*` move: the
+        # held records name the *previous* incumbent, and a config must never
+        # reach disk without its record already written.
+        flush_pending(keep)
+
+        if keep:
             status = "keep"
             if score > best_score:
                 improvements += 1
@@ -774,11 +832,13 @@ def run_autotune(iterations: int = 100,
 
         if polyak_score >= best_score:
             _log("  -> Polyak average is at least as good -- using it")
+            flush_pending(True)
             best_config = polyak_avg
             best_score = polyak_score
             best_result = polyak_result
         else:
             _log("  -> Best single config is better -- keeping it")
+            flush_pending(False)
 
     _log("\n--- Summary ---")
     _log(f"Total experiments: {iterations}")
