@@ -5,10 +5,12 @@ Each row requires task, arm, success (bool), input_tokens, output_tokens,
 cost_usd, latency_ms, activated (bool). Costs must include retries and tool/model
 calls; task success must come from an external evaluator, not model self-report.
 
-Every gated quantity is computed per task and then summarised, never as a ratio
-of totals: the arms are paired by task, and a ratio of totals throws that away.
-Aggregate reductions are still reported, labelled as such, because total spend
-avoided is a real number -- just not one this gate decides on.
+A candidate must be better three ways at once, because each check is blind to
+what the others catch: on the typical task (per-task medians, since the arms are
+paired and a ratio of totals discards that), across the whole suite (aggregate
+reductions, since a median cannot see a suite that is cheaper per typical task
+and far more expensive in total), and on its worst task (a bounded regression,
+since both summaries absorb a lone catastrophe once the suite is large).
 """
 import argparse
 import json
@@ -23,9 +25,20 @@ MIN_TOKEN_REDUCTION = .30
 # A majority of tasks must improve individually. Without this, a median can be
 # carried by a cluster of easy wins while the rest of the suite regresses.
 MIN_TASKS_IMPROVED = .50
+# No single task may regress cost by more than this. Both summaries above
+# absorb a lone catastrophe once the suite is large: at 300 tasks 30% cheaper, a
+# task costing 25x leaves the median untouched and still clears the aggregate
+# threshold at 0.219.
+MAX_COST_REGRESSION = .25
 # Latency was previously reported and never gated, so a candidate could pass
 # while being arbitrarily slower. 2.0 means the median task may at most double.
 MAX_LATENCY_RATIO = 2.0
+# Comparison slack, so a verdict turns on policy rather than representability.
+# `1 - .8/1` is 0.19999999999999996, so a candidate at exactly the 20% threshold
+# failed while an exactly-25% one via .75 (which is representable) passed. The
+# thresholds above are policy; IEEE-754 is not, and a boundary that moves with
+# the arithmetic is not reproducible for whoever reruns the suite.
+TOLERANCE = 1e-9
 
 
 def evaluate(rows, candidate, baseline, min_tasks=30):
@@ -58,19 +71,30 @@ def evaluate(rows, candidate, baseline, min_tasks=30):
     def aggregate(key):
         base = total(b, key)
         return None if base == 0 else 1 - total(c, key) / base
-    # Per-task, because the pairing is the point.
+    # Paired and aggregate views are both gated, because each is blind to what
+    # the other catches and neither is sufficient alone.
     #
-    # A ratio of sums -- 1 - sum(candidate)/sum(baseline) -- discards it: the
-    # result is dominated by whichever tasks happen to be largest, so one
-    # expensive task can carry the gate while most of the suite regresses. That
-    # is precisely the conclusion a paired design exists to prevent, and it was
-    # how these thresholds were previously checked.
+    # A ratio of sums -- 1 - sum(candidate)/sum(baseline) -- is dominated by
+    # whichever tasks are largest, so one expensive task can carry it while most
+    # of the suite regresses: nine tasks 5% worse plus one task 90% better reads
+    # as an 89% reduction. Per-task medians refuse that.
+    #
+    # Medians are blind the other way. Sixteen tasks 25% cheaper and fourteen
+    # costing ten times more gives a median of +0.25 with 53% of tasks improved,
+    # and bills 5.1x the baseline in total. The aggregate refuses that.
+    #
+    # Both are pinned by tests; changing either to "or" reopens one of them.
     #
     # Tasks whose baseline is zero are not comparable (no denominator) and are
     # counted rather than silently dropped, so a shrinking sample cannot be
     # mistaken for a clean one.
     def per_task(key):
         return [1 - c[t][key] / b[t][key] for t in c if b[t][key] > 0]
+    # Median rather than mean: a per-task reduction is capped at +1 but unbounded
+    # below, so a mean is dominated by regressions. The median is also invariant
+    # under the monotone reparameterisations someone might propose instead --
+    # c/b, or a symmetric log ratio -- so switching to those changes the reported
+    # number without changing any verdict.
     def median_or_none(values):
         return statistics.median(values) if values else None
     def improved(values):
@@ -84,6 +108,8 @@ def evaluate(rows, candidate, baseline, min_tasks=30):
                     for t in c if b[t]["latency_ms"] > 0]
     cost, tokens = median_or_none(cost_each), median_or_none(token_each)
     cost_improved = improved(cost_each)
+    worst_cost = min(cost_each) if cost_each else None
+    agg_cost, agg_tokens = aggregate("cost_usd"), aggregate("input_tokens")
     latency_ratio = median_or_none(latency_each)
     # Comparable counts are gated too: dropping non-comparable tasks could
     # otherwise satisfy a median on a handful of rows while reporting `tasks: n`.
@@ -91,11 +117,21 @@ def evaluate(rows, candidate, baseline, min_tasks=30):
     # Conservative screening gate, not a statistical superiority claim. No
     # p-value is reported on purpose -- one would invite reading this as the
     # superiority claim the line above disclaims.
+    def at_least(value, floor):
+        return value is not None and value >= floor - TOLERANCE
+    def at_most(value, ceiling):
+        return value is not None and value <= ceiling + TOLERANCE
     passed = (regressions == 0 and activation == 1 and enough
-              and cost is not None and cost >= MIN_COST_REDUCTION
-              and tokens is not None and tokens >= MIN_TOKEN_REDUCTION
-              and cost_improved is not None and cost_improved >= MIN_TASKS_IMPROVED
-              and latency_ratio is not None and latency_ratio <= MAX_LATENCY_RATIO)
+              # typical task
+              and at_least(cost, MIN_COST_REDUCTION)
+              and at_least(tokens, MIN_TOKEN_REDUCTION)
+              and at_least(cost_improved, MIN_TASKS_IMPROVED)
+              # whole suite
+              and at_least(agg_cost, MIN_COST_REDUCTION)
+              and at_least(agg_tokens, MIN_TOKEN_REDUCTION)
+              # worst task
+              and at_least(worst_cost, -MAX_COST_REGRESSION)
+              and at_most(latency_ratio, MAX_LATENCY_RATIO))
     return {"tasks": n, "candidate_success_rate": total(c, "success") / n,
             "baseline_success_rate": total(b, "success") / n,
             "regressions": regressions, "improvements": improvements,
@@ -104,13 +140,15 @@ def evaluate(rows, candidate, baseline, min_tasks=30):
             "median_input_token_reduction": tokens,
             "median_output_token_reduction": median_or_none(per_task("output_tokens")),
             "tasks_with_cost_improvement": cost_improved,
+            "worst_cost_reduction": worst_cost,
             "comparable_cost_tasks": len(cost_each),
             "comparable_token_tasks": len(token_each),
             "median_latency_ratio": latency_ratio,
-            # Unpaired, reported for context: total spend actually avoided.
-            # Never gated on -- see the note above per_task.
-            "aggregate_cost_reduction": aggregate("cost_usd"),
-            "aggregate_input_token_reduction": aggregate("input_tokens"),
+            # Total spend avoided. Gated alongside the medians, not instead of
+            # them: a median cannot see a suite that is cheaper per typical task
+            # and far more expensive overall.
+            "aggregate_cost_reduction": agg_cost,
+            "aggregate_input_token_reduction": agg_tokens,
             "candidate_median_latency_ms": statistics.median(r["latency_ms"] for r in c.values()),
             "baseline_median_latency_ms": statistics.median(r["latency_ms"] for r in b.values()),
             "screening_gate_passed": passed}

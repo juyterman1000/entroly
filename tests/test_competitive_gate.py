@@ -82,6 +82,77 @@ def test_one_expensive_task_cannot_carry_the_gate():
     assert not report["screening_gate_passed"]
 
 
+def test_half_the_suite_cannot_blow_up_behind_a_healthy_median():
+    """The mirror of the test above, and the reason both views are gated.
+
+    Sixteen tasks 25% cheaper, fourteen costing ten times more. The paired view
+    is content -- median +0.25, 53% of tasks improved -- while the suite bills
+    5.1x the baseline in total. Gating only the paired statistics passed this.
+
+    Asserting on the paired numbers as well as the verdict keeps this a
+    regression test for the reasoning: if someone drops the aggregate check,
+    these three lines still describe a candidate that looks fine per task.
+    """
+    data = []
+    for i in range(16):
+        data += pair(f"win{i}", base_cost=1, cand_cost=.75)
+    for i in range(14):
+        data += pair(f"blowup{i}", base_cost=1, cand_cost=10)
+
+    report = gate.evaluate(data, "entroly", "native", 30)
+    assert report["median_cost_reduction"] >= gate.MIN_COST_REDUCTION
+    assert report["tasks_with_cost_improvement"] >= gate.MIN_TASKS_IMPROVED
+    assert report["aggregate_cost_reduction"] < 0
+    assert not report["screening_gate_passed"]
+
+
+def test_one_catastrophic_task_is_bounded_even_in_a_large_suite():
+    # Both summaries absorb a lone outlier once the suite is big enough. At 300
+    # tasks 30% cheaper, a single task costing 25x leaves the median untouched
+    # and still clears the aggregate threshold (0.219 >= 0.20); only the
+    # worst-case bound refuses it. The headroom is narrow -- 31x would fail the
+    # aggregate too -- which is why the bound is worth having rather than
+    # relying on the total to notice.
+    data = []
+    for i in range(300):
+        data += pair(f"t{i}", base_cost=1, cand_cost=.7)
+    data += pair("catastrophe", base_cost=1, cand_cost=25)
+
+    report = gate.evaluate(data, "entroly", "native", 30)
+    assert report["median_cost_reduction"] >= gate.MIN_COST_REDUCTION
+    assert report["aggregate_cost_reduction"] >= gate.MIN_COST_REDUCTION
+    assert report["worst_cost_reduction"] < -gate.MAX_COST_REGRESSION
+    assert not report["screening_gate_passed"]
+
+
+def test_a_candidate_exactly_at_every_threshold_passes():
+    # Every quantity lands exactly on its policy boundary: 20% cheaper, 30%
+    # fewer input tokens, latency exactly doubled.
+    #
+    # This failed before `TOLERANCE`, because `1 - .8/1` is 0.19999999999999996
+    # and so missed a `>= .20` test. An exactly-25% reduction expressed as .75
+    # passed, since .75 is representable -- so the verdict turned on IEEE-754
+    # rather than on the stated policy.
+    data = []
+    for i in range(30):
+        data += pair(f"t{i}", base_cost=1, cand_cost=.8, base_tokens=100,
+                     cand_tokens=70, base_latency=100,
+                     cand_latency=100 * gate.MAX_LATENCY_RATIO)
+    report = gate.evaluate(data, "entroly", "native", 30)
+    assert report["median_cost_reduction"] < gate.MIN_COST_REDUCTION  # by ~4e-17
+    assert report["screening_gate_passed"]
+
+
+def test_tolerance_does_not_admit_a_real_miss():
+    # The slack is 1e-9, not a free pass: a candidate a full percentage point
+    # short of the cost threshold is still refused.
+    data = []
+    for i in range(30):
+        data += pair(f"t{i}", base_cost=1, cand_cost=.81)
+    report = gate.evaluate(data, "entroly", "native", 30)
+    assert not report["screening_gate_passed"]
+
+
 def test_latency_is_gated_not_merely_reported():
     data = pair("a", base_cost=1, cand_cost=.5, base_latency=100,
                 cand_latency=100 * gate.MAX_LATENCY_RATIO + 1)
