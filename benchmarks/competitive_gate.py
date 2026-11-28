@@ -4,11 +4,28 @@ Run: python benchmarks/competitive_gate.py results.jsonl --candidate entroly --b
 Each row requires task, arm, success (bool), input_tokens, output_tokens,
 cost_usd, latency_ms, activated (bool). Costs must include retries and tool/model
 calls; task success must come from an external evaluator, not model self-report.
+
+Every gated quantity is computed per task and then summarised, never as a ratio
+of totals: the arms are paired by task, and a ratio of totals throws that away.
+Aggregate reductions are still reported, labelled as such, because total spend
+avoided is a real number -- just not one this gate decides on.
 """
 import argparse
 import json
 import math
 import statistics
+
+# Policy choices, not measured values. A candidate must clear all of them to be
+# worth a closer look; they are strict because this gate exists to discard
+# candidates cheaply and a false pass costs a full evaluation.
+MIN_COST_REDUCTION = .20
+MIN_TOKEN_REDUCTION = .30
+# A majority of tasks must improve individually. Without this, a median can be
+# carried by a cluster of easy wins while the rest of the suite regresses.
+MIN_TASKS_IMPROVED = .50
+# Latency was previously reported and never gated, so a candidate could pass
+# while being arbitrarily slower. 2.0 means the median task may at most double.
+MAX_LATENCY_RATIO = 2.0
 
 
 def evaluate(rows, candidate, baseline, min_tasks=30):
@@ -38,23 +55,62 @@ def evaluate(rows, candidate, baseline, min_tasks=30):
     n = len(c)
     def total(arm, key):
         return sum(row[key] for row in arm.values())
-    def reduction(key):
+    def aggregate(key):
         base = total(b, key)
         return None if base == 0 else 1 - total(c, key) / base
+    # Per-task, because the pairing is the point.
+    #
+    # A ratio of sums -- 1 - sum(candidate)/sum(baseline) -- discards it: the
+    # result is dominated by whichever tasks happen to be largest, so one
+    # expensive task can carry the gate while most of the suite regresses. That
+    # is precisely the conclusion a paired design exists to prevent, and it was
+    # how these thresholds were previously checked.
+    #
+    # Tasks whose baseline is zero are not comparable (no denominator) and are
+    # counted rather than silently dropped, so a shrinking sample cannot be
+    # mistaken for a clean one.
+    def per_task(key):
+        return [1 - c[t][key] / b[t][key] for t in c if b[t][key] > 0]
+    def median_or_none(values):
+        return statistics.median(values) if values else None
+    def improved(values):
+        return sum(v > 0 for v in values) / len(values) if values else None
+
     regressions = sum(b[t]["success"] and not c[t]["success"] for t in c)
     improvements = sum(c[t]["success"] and not b[t]["success"] for t in c)
     activation = total(c, "activated") / n
-    cost = reduction("cost_usd")
-    tokens = reduction("input_tokens")
-    # Conservative screening gate, not a statistical superiority claim.
-    passed = (regressions == 0 and activation == 1 and cost is not None
-              and cost >= .20 and tokens is not None and tokens >= .30)
+    cost_each, token_each = per_task("cost_usd"), per_task("input_tokens")
+    latency_each = [c[t]["latency_ms"] / b[t]["latency_ms"]
+                    for t in c if b[t]["latency_ms"] > 0]
+    cost, tokens = median_or_none(cost_each), median_or_none(token_each)
+    cost_improved = improved(cost_each)
+    latency_ratio = median_or_none(latency_each)
+    # Comparable counts are gated too: dropping non-comparable tasks could
+    # otherwise satisfy a median on a handful of rows while reporting `tasks: n`.
+    enough = len(cost_each) >= min_tasks and len(token_each) >= min_tasks
+    # Conservative screening gate, not a statistical superiority claim. No
+    # p-value is reported on purpose -- one would invite reading this as the
+    # superiority claim the line above disclaims.
+    passed = (regressions == 0 and activation == 1 and enough
+              and cost is not None and cost >= MIN_COST_REDUCTION
+              and tokens is not None and tokens >= MIN_TOKEN_REDUCTION
+              and cost_improved is not None and cost_improved >= MIN_TASKS_IMPROVED
+              and latency_ratio is not None and latency_ratio <= MAX_LATENCY_RATIO)
     return {"tasks": n, "candidate_success_rate": total(c, "success") / n,
             "baseline_success_rate": total(b, "success") / n,
             "regressions": regressions, "improvements": improvements,
-            "activation_rate": activation, "cost_reduction": cost,
-            "input_token_reduction": tokens,
-            "output_token_reduction": reduction("output_tokens"),
+            "activation_rate": activation,
+            "median_cost_reduction": cost,
+            "median_input_token_reduction": tokens,
+            "median_output_token_reduction": median_or_none(per_task("output_tokens")),
+            "tasks_with_cost_improvement": cost_improved,
+            "comparable_cost_tasks": len(cost_each),
+            "comparable_token_tasks": len(token_each),
+            "median_latency_ratio": latency_ratio,
+            # Unpaired, reported for context: total spend actually avoided.
+            # Never gated on -- see the note above per_task.
+            "aggregate_cost_reduction": aggregate("cost_usd"),
+            "aggregate_input_token_reduction": aggregate("input_tokens"),
             "candidate_median_latency_ms": statistics.median(r["latency_ms"] for r in c.values()),
             "baseline_median_latency_ms": statistics.median(r["latency_ms"] for r in b.values()),
             "screening_gate_passed": passed}
