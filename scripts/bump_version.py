@@ -117,6 +117,10 @@ TARGETS = [
     ("lhm.plugin.json", r'"version"\s*:\s*"[^"]+"', '"version": "{v}"'),
     (".mcp.json", r'entroly-mcp@[0-9]+\.[0-9]+\.[0-9]+', 'entroly-mcp@{v}'),
     ("README.md", r'entroly-mcp@[0-9]+\.[0-9]+\.[0-9]+', 'entroly-mcp@{v}'),
+    # The quickstart's pinned install. `check_version_staleness.py` already
+    # matches this as an install pin, so without a rewrite target here the next
+    # bump leaves it stale and then fails its own verification sweep.
+    ("README.md", r'entroly==[0-9]+\.[0-9]+\.[0-9]+', 'entroly=={v}'),
     ("integrations/README.md",
         r'entroly-mcp@[0-9]+\.[0-9]+\.[0-9]+', 'entroly-mcp@{v}'),
     # Agent bundles and per-host extension manifests. Each declares the product

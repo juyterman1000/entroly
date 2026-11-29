@@ -135,6 +135,12 @@ jobs:
       - name: Run Memory Fabric end-to-end demo
         run: python examples/memory_fabric_e2e_demo.py --json
 
+      # The README's first-run proof. It asserts exact selection output, so a
+      # change to chunking, token estimation or ranking breaks it -- which is
+      # the point: the README tells a new reader this is what they will see.
+      - name: Run missing-line recovery demo
+        run: python examples/missing_line_demo.py
+
   rust-tests:
     name: Rust Tests + Clippy
     runs-on: ubuntu-latest
