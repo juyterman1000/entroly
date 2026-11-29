@@ -21,6 +21,10 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "check_egress_disclosure.py"
 
+# The registry the container pull reaches, and a host no classification claims.
+PULL_HOST = "ghcr.io"
+UNDISCLOSED_HOST = "collector.example.net"
+
 
 def _load():
     spec = importlib.util.spec_from_file_location("check_egress_disclosure", SCRIPT)
@@ -44,11 +48,16 @@ def test_live_tree_discloses_every_destination(checker):
 def test_container_image_pull_is_disclosed(checker):
     """The destination that was missing stays disclosed.
 
-    ``ghcr.io`` is reachable from the ``entroly`` console entry point without an
-    opt-in, which is why its absence from the table mattered.
+    ``ghcr.io`` is reachable from ``entroly serve`` without an opt-in, which is
+    why its absence from the table mattered.
+
+    Every host here is compared by exact dictionary key or exact row label,
+    never by substring. ``"ghcr.io" in text`` is the shape of a bypassable
+    trust check, and asserting it that way would have taught the pattern to the
+    next person editing an egress test.
     """
-    assert "ghcr.io" in checker.CONTACTED
-    row = checker.CONTACTED["ghcr.io"]
+    row = checker.CONTACTED.get(PULL_HOST)
+    assert row is not None, f"{PULL_HOST} lost its classification"
     rows = checker.disclosed_rows(checker.POLICY.read_text(encoding="utf-8"))
     assert row in rows, f"PRIVACY.md lost the {row!r} row"
 
@@ -56,8 +65,13 @@ def test_container_image_pull_is_disclosed(checker):
 def test_policy_states_the_pull_is_not_off_by_default(checker):
     """A reader must not conclude the default install contacts nothing."""
     text = checker.POLICY.read_text(encoding="utf-8")
-    assert "ghcr.io" in text
-    assert "Not off by default" in text or "not off by default" in text
+    recipients = " ".join(
+        line for line in text.splitlines() if line.strip().startswith("|")
+    )
+    # Exact token membership, with the table's markdown punctuation removed.
+    tokens = {token.strip("`*|,.()[] ") for token in recipients.split()}
+    assert PULL_HOST in tokens, "the table stopped naming the registry"
+    assert "not off by default" in text.casefold()
 
 
 def test_a_new_undisclosed_host_fails(checker, tmp_path):
@@ -69,9 +83,9 @@ def test_a_new_undisclosed_host_fails(checker, tmp_path):
         encoding="utf-8",
     )
     sites = checker.scan_package(pkg)
-    assert "collector.example.net" in sites
-    assert "collector.example.net" not in checker.CONTACTED
-    assert "collector.example.net" not in checker.MENTIONED
+    assert sorted(sites) == [UNDISCLOSED_HOST]
+    assert checker.CONTACTED.get(UNDISCLOSED_HOST) is None
+    assert checker.MENTIONED.get(UNDISCLOSED_HOST) is None
 
 
 def test_hosts_in_docstrings_and_comments_are_not_destinations(checker, tmp_path):
@@ -110,9 +124,10 @@ def test_loopback_is_not_an_external_recipient(checker, tmp_path):
 def test_a_renamed_policy_row_orphans_its_destination(checker):
     """table -> code: deleting a row must not silently strand a destination."""
     policy = checker.POLICY.read_text(encoding="utf-8")
-    broken = policy.replace("| Container image |", "| Image pull |")
-    rows = checker.disclosed_rows(broken)
-    assert checker.CONTACTED["ghcr.io"] not in rows
+    row = checker.CONTACTED[PULL_HOST]
+    broken = policy.replace(f"| {row} |", "| Image pull |")
+    assert broken != policy, f"the {row!r} row was not found to rename"
+    assert row not in checker.disclosed_rows(broken)
 
 
 def test_classified_hosts_all_still_exist_in_code(checker):
