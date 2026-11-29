@@ -567,8 +567,8 @@ def _conformal_rank_index(alpha: float, num_ref: int) -> int:
 class ReferenceNullCalibrator:
     """Finite-horizon reference-null threshold calibrator for e-processes.
 
-    Implements Theorem 2.1 and Theorem 2.2 of Ding, Wei, Zhu & Dai (2026,
-    https://arxiv.org/abs/2609.32678):
+    The construction is stated in full below so a reader can check it
+    without consulting an external reference:
 
     Given a finite horizon ``T >= 1``, a deterministic positive template
     ``g = (g_0, g_1, ..., g_T)`` (default flat ``g_t == 1``), and ``B >= 1``
@@ -773,8 +773,7 @@ class RestartedConformalChangeDetector:
     Combines two complementary September 2026 martingale constructions over
     smoothed conformal p-values ``p_t in [0, 1]``:
 
-    1. **Adaptive Krichevsky-Trofimov (KT) Histogram Restart Mixture E-Process**
-       (Ding, Wei, Zhu & Dai, https://arxiv.org/abs/2609.32678, Section 3.1-3.3):
+    1. **Adaptive Krichevsky-Trofimov (KT) Histogram Restart Mixture E-Process:**
        - Under any exchangeable pre-change law ``P_0`` on ``(X_1, ..., X_T)``
          with independent ``U_t ~ Unif(0, 1)`` tie-breaking, smoothed conformal
          p-values ``p_1, ..., p_T`` are mutually independent ``Unif(0, 1)``.
@@ -789,8 +788,7 @@ class RestartedConformalChangeDetector:
          ``ReferenceNullCalibrator`` (``P_0(nu_alpha <= T) <= alpha``) or
          Ville's anytime threshold ``1 / alpha``.
 
-    2. **Shiryaev-Roberts (SR) & CUSUM Conformal E-Detectors**
-       (Bhattacharyya & Ramdas, https://arxiv.org/abs/2609.27179, Section 2.3):
+    2. **Shiryaev-Roberts (SR) & CUSUM Conformal E-Detectors:**
        - ``D_t^{SR} = sum_{s=0}^{t-1} M_t^{(s, J)}`` and ``D_t^{CUSUM} = max_{0 <= s < t} M_t^{(s, J)}``
          make ``D_t^{SR} - t`` a zero-mean ``(G_t)``-martingale under ``P_0``.
        - Stopping at ``tau_{SR}(gamma) = inf{t >= 1 : D_t^{SR} >= gamma}`` controls

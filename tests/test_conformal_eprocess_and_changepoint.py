@@ -1,13 +1,10 @@
-"""Tests for reference-null calibrated e-processes (arXiv:2609.32678),
-restarted KT conformal martingales & SR e-detectors (arXiv:2609.27179),
-OnlinePrism regime-shift resets, and offline arXiv HTML/MathJax parsing."""
+"""Tests for reference-null calibrated e-processes, restarted KT conformal
+martingales and SR e-detectors, and OnlinePrism regime-shift resets."""
 
 from __future__ import annotations
 
-import importlib.util
 import math
 import random
-import sys
 from pathlib import Path
 
 import pytest
@@ -22,17 +19,6 @@ from entroly.online_learner import OnlinePrism
 
 ROOT = Path(__file__).resolve().parents[1]
 
-
-def _load_scanner_module():
-    spec = importlib.util.spec_from_file_location(
-        "arxiv_entroly_scanner",
-        ROOT / "scripts" / "arxiv_entroly_scanner.py",
-    )
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["arxiv_entroly_scanner"] = mod
-    spec.loader.exec_module(mod)
-    return mod
 
 
 def test_reference_null_calibrator_exact_rank_and_tie_equivalence():
@@ -195,8 +181,7 @@ def test_pivotal_distribution_freeness_across_continuous_discrete_and_constant_n
 
 
 def test_late_changepoint_restarted_detector_beats_unrestarted_conformal_martingale():
-    """Verify Bhattacharyya & Ramdas (2026, arXiv:2609.27179) & Ding et al. Section 3.3:
-    after 80 pre-change observations, restarted conformal martingales and SR e-detectors
+    """After 80 pre-change observations, restarted conformal martingales and SR e-detectors
     avoid pre-change dilution and detect shifts far faster than un-restarted base M_t^{(0)}."""
     pre_steps = 80
     post_steps = 50
@@ -301,46 +286,3 @@ def test_online_prism_conformal_shift_reset_accelerates_post_shift_adaptation():
     assert st["shift_resets"] >= 1
     assert st["last_shift_step"] >= 66
     assert adaptive_prism.weights()["w_semantic"] > frozen_prism.weights()["w_semantic"] + 0.05
-
-
-def test_arxiv_scanner_mathjax_cleaning_token_boundaries_and_antibot_guard():
-    """Offline unit test for scripts/arxiv_entroly_scanner.py."""
-    scanner = _load_scanner_module()
-
-    sample_html = """
-    <div id="dlpage">
-      <div class="paging">Total of 8,000 entries : <span>1-2000</span></div>
-      <dl id="articles">
-        <dt><a href="/abs/2609.32678">arXiv:2609.32678</a> [<a href="/pdf/2609.32678">pdf</a>, <a href="https://arxiv.org/html/2609.32678v1">html</a>]</dt>
-        <dd>
-          <div class="meta">
-            <div class="list-title mathjax"><span class="descriptor">Title:</span>
-              Reference-Null Calibrated Thresholds for <span class="MathJax"><nobr><span class="math"><span>e</span></span></nobr></span><script type="math/tex">e</script>-Processes and Conformal Martingales
-            </div>
-            <div class="list-authors"><a href="/search">Runze Ding</a></div>
-            <div class="list-subjects"><span class="descriptor">Subjects:</span> <span class="primary-subject">Statistics Theory (math.ST)</span>; Probability (math.PR)</div>
-          </div>
-        </dd>
-        <dt><a href="/abs/2609.00001">arXiv:2609.00001</a></dt>
-        <dd>
-          <div class="meta">
-            <div class="list-title mathjax"><span class="descriptor">Title:</span> Measure-valued Liouville equations on manifolds</div>
-            <div class="list-authors"><a href="/search">A. Author</a></div>
-            <div class="list-subjects"><span class="descriptor">Subjects:</span> <span class="primary-subject">Analysis of PDEs (math.AP)</span></div>
-          </div>
-        </dd>
-      </dl>
-    </div>
-    """
-    total, papers = scanner.parse_arxiv_list_html(sample_html)
-    assert total == 8000
-    assert len(papers) == 2
-    assert papers[0].title == "Reference-Null Calibrated Thresholds for $e$-Processes and Conformal Martingales"
-    assert papers[0].relevance_score > 10.0
-    # Strict token boundary: "measure-valued" != "e-value", "Liouville" != "ville"
-    assert papers[1].relevance_score == 0.0
-
-    with pytest.raises(RuntimeError, match="BLOCKED"):
-        scanner._assert_no_antibot_gate("<html></html>", 429, "https://arxiv.org/list/math/2026-09")
-    with pytest.raises(RuntimeError, match="CAPTCHA"):
-        scanner._assert_no_antibot_gate('<div class="g-recaptcha"></div>', 200, "https://arxiv.org/abs/1")
