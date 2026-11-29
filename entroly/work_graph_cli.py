@@ -500,6 +500,7 @@ def _accept_action(project: Path, args: Any) -> dict[str, Any]:
     assertion = load_assertion(_required_id(args.assertion, "--assertion"))
     observation = _passive_observation(project)
     details: dict[str, dict[str, Any]] = {}
+    actions: dict[str, str] = {}
 
     def assess_one(item: dict[str, Any]) -> dict[str, Any]:
         record_id = str(item.get("record_id") or "")
@@ -515,10 +516,10 @@ def _accept_action(project: Path, args: Any) -> dict[str, Any]:
                 )
             except Exception:  # a record that cannot be assessed is never reused
                 result = {"decision": "unknown", "reasons": ["record-malformed"], "changed_count": 0}
-                details[record_id] = result
-                return result
-            result["provenance"] = provenance(record, bound_by="record digest in the host-signed offer (host did not inspect it)")
+            else:
+                result["provenance"] = provenance(record, bound_by="record digest in the host-signed offer (host did not inspect it)")
         details[record_id] = result
+        actions[record_id] = _next_action(item, result)
         return result
 
     accepted = accept_handoff(
@@ -530,17 +531,9 @@ def _accept_action(project: Path, args: Any) -> dict[str, Any]:
         workspace_commitment=workspace_commitment(observation),
         assess_evidence=assess_one,
     )
-    from .handoff_authority import load_offer
-
-    _, offer = load_offer(store.repo_dir, args.handoff_ref)
-    handed = {str(item.get("record_id")): item for item in offer.get("evidence") or ()}
-    for record_id, item in handed.items():
-        if record_id not in details:  # an idempotent retry still reports current applicability
-            assess_one(item)
-    next_actions = [
-        _next_action(handed.get(record_id, {}), decision)
-        for record_id, decision in details.items()
-    ] or ["no verification evidence was handed over: run the verification before relying on it"]
+    next_actions = list(actions.values()) or [
+        "no verification evidence was handed over: run the verification before relying on it"
+    ]
     warnings = []
     if accepted.get("epoch", {}).get("authority") != "host-protected-trust":
         warnings.append(

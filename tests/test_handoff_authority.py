@@ -401,20 +401,43 @@ def test_cli_handoff_accept_and_fence(tmp_path: Path, monkeypatch, capsys) -> No
         assert (key_file.stat().st_mode & 0o777) == 0o600
 
     (repo / "NOTES.md").write_text("an unrelated edit\n", encoding="utf-8")
-    code, accepted = _cli(
-        capsys, *project, "accept", "--handoff-ref", handoff["handoff_ref"],
+    accept_args = [
+        *project, "accept", "--handoff-ref", handoff["handoff_ref"],
         "--assertion", str(assertion_file), "--trust-file", str(trust),
-    )
+    ]
+    code, accepted = _cli(capsys, *accept_args)
     assert code == 0, accepted
     assert accepted["outcome"] == "accepted" and accepted["epoch"]["holder"] == SUCCESSOR
     assert [item["decision"] for item in accepted["evidence"]] == ["reuse"]
     assert accepted["next_actions"][0].startswith("reuse")
 
-    (repo / "calc.py").write_text("def add(a, b):\n    return a + b + 0\n", encoding="utf-8")
+    (repo / "calc.py").write_text("def add(a, b):\n    return 0\n", encoding="utf-8")
     code, check = _cli(capsys, *project, "evidence", "check", "--record", run["record_id"])
     assert code == 3 and check["decision"] == "revalidate"  # 0 is reserved for reuse
     assert check["provenance"]["observed_by_entroly"] is True
     assert check["provenance"]["recorded_by_is_authenticated"] is False
+
+    code, retried = _cli(capsys, *accept_args)
+    assert code == 0, retried
+    assert retried["outcome"] == "already-accepted" and retried["epoch"] == accepted["epoch"]
+    assert retried["evidence_details"][run["record_id"]]["decision"] == "revalidate"
+    assert retried["next_actions"][0].startswith("rerun")
+    assert retried["evidence"] == [{
+        **accepted["evidence"][0],
+        "decision": check["decision"],
+        "reasons": check["reasons"],
+        "changed_count": check["changed_count"],
+    }]
+    store = WorkGraphStore.for_repository(repo)
+    (store.repo_dir / "evidence" / (run["record_id"].split(":", 1)[1] + ".json")).unlink()
+    code, missing = _cli(capsys, *accept_args)
+    assert code == 0 and missing["epoch"] == accepted["epoch"]
+    assert missing["evidence"][0]["decision"] == "unknown"
+    assert missing["evidence"][0]["reasons"] == ["record-unavailable"]
+    assert missing["evidence_details"][run["record_id"]]["decision"] == "unknown"
+    assert missing["next_actions"][0].startswith("rerun")
+    history = AuthorityLog(store.repo_dir, workstream).history()
+    assert [entry["evidence"] for entry in history] == [accepted["evidence"]]
 
     code, fenced = _cli(
         capsys, *project, "handoff", "--workstream", workstream,
