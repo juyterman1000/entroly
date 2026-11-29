@@ -3,7 +3,20 @@
 Local indexing, context selection, and deterministic verification run on your
 machine. Cloud-provider requests and explicitly enabled integrations can transmit
 data. Product telemetry, update checks, and runtime native-engine repair are off
-by default. This policy describes this revision; older releases may differ.
+by default.
+
+One path is not off by default: `entroly serve` pulls a container image from
+`ghcr.io` when the native engine is unusable and Docker is available. This is
+the documented remedy for a missing engine, it announces the pull on standard
+error, and `ENTROLY_NO_DOCKER=1` runs the installed engine instead. No other
+subcommand reaches it — every other token routes to the local CLI, and a bare
+`entroly` under an MCP host starts the local server directly.
+
+The table below is the complete list of recipients;
+`scripts/check_egress_disclosure.py` fails the build if the runtime gains a
+destination this policy does not name.
+
+This policy describes this revision; older releases may differ.
 
 ## Network recipients and controls
 
@@ -13,6 +26,7 @@ by default. This policy describes this revision; older releases may differ.
 | WITNESS NLI | OpenAI receives verification prompts, evidence, and extracted claims. | `--witness-nli` or `ENTROLY_WITNESS_NLI=1`, with credentials. |
 | Native repair | Configured package index (normally PyPI) and package hosts receive installer requests. Entroly does not attach repository content. | Explicit `entroly.repair()` or startup opt-in `ENTROLY_ENABLE_SELF_HEAL=1`. |
 | Update check | PyPI receives a version request, at most once per 24 hours. | `ENTROLY_ENABLE_UPDATE_CHECK=1`; `ENTROLY_DISABLE_UPDATE_CHECK=1` overrides. |
+| Container image | `ghcr.io` receives a pull request for the image matching the installed version. Entroly does not attach repository content. | **Not off by default.** `entroly serve` pulls when the native engine is unusable and Docker is available, or when `ENTROLY_DOCKER_IMAGE` asks for the container. `ENTROLY_NO_DOCKER=1` runs the installed engine instead. |
 | Product telemetry | Configured collector receives allowlisted coarse events and a rotating pseudonym. | `entroly telemetry on` gives consent; upload requires an endpoint. |
 | Federation | Configured file exchange or GitHub receives noised weights and a random persisted client ID. Personal-token GitHub transport exposes the posting account. | `ENTROLY_FEDERATION=1` and configured transport. |
 | Notifications | Configured Slack/Discord webhooks or Telegram receive notification payloads. | Operator supplies webhook or bot configuration. |
