@@ -520,7 +520,7 @@ def evaluate_architecture_episode(
 ) -> EpisodeEvaluation:
     """Evaluate ``arch`` on ``episode`` using Williams score-function rollouts and held-out targets.
 
-    Uses headroom-normalized adaptation rates ``(R_K - R_0) / ((1 - 0.65 * R_0) * C)``
+    Uses capacity-normalized adaptation rates ``(R_K - R_0) / ((1 - 0.65 * R_0) * C)``
     together with ``lambda_prior = 0.22`` so Mode-2 prior improvements increase ``U``
     (preventing ``R_0`` sandbagging) while preserving full Mode-1 operator sensitivity.
     """
@@ -563,14 +563,14 @@ def evaluate_architecture_episode(
     rk_initial_retention = _alignment_reward(w_final, episode.eval_initial_target)
     g_transfer = _alignment_reward(w_final, episode.transfer_target)
 
-    # Normalize step costs and remaining headroom (prevents R_0 sandbagging in Mode 2):
+    # Normalize step costs and remaining capacity gap (prevents R_0 sandbagging in Mode 2):
     norm_factor = float(max(1, k_total))
-    headroom_early = max(0.25, 1.0 - 0.65 * r0_early)
-    headroom_total = max(0.25, 1.0 - 0.65 * r0_final)
+    gap_early = max(0.25, 1.0 - 0.65 * r0_early)
+    gap_total = max(0.25, 1.0 - 0.65 * r0_final)
     cost_early = (
         sum(episode.step_costs[:k_early]) / max(1.0, float(k_early))
-    ) * headroom_early
-    cost_total = (sum(episode.step_costs) / norm_factor) * headroom_total
+    ) * gap_early
+    cost_total = (sum(episode.step_costs) / norm_factor) * gap_total
     cost_late = sum(episode.step_costs[k_early:]) / float(late_count)
 
     g_early = _psi_rate(r_early_eval - r0_early, cost_early)

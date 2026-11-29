@@ -21,8 +21,10 @@ from __future__ import annotations
 
 import bisect
 import math
+import random
 import sys
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Sequence
 
 
@@ -543,3 +545,542 @@ class BettingEProcess:
             "next_bet": round(self._bet, 6),
             "method": "ons-predictable-betting-supermartingale-ville",
         }
+
+
+# ── Reference-null calibrated e-process boundaries & conformal e-detectors ──
+
+
+def _conformal_rank_index(alpha: float, num_ref: int) -> int:
+    """Exact rational ``ceil((1 - alpha) * (B + 1))`` immune to IEEE-754 float drift."""
+    alpha_checked = _alpha(alpha)
+    if isinstance(num_ref, bool) or not isinstance(num_ref, int) or num_ref < 1:
+        raise ValueError("num_ref must be a positive integer")
+    try:
+        alpha_q = Fraction(str(alpha_checked))
+    except ValueError:
+        alpha_q = Fraction.from_float(alpha_checked)
+    prod = (Fraction(1, 1) - alpha_q) * (num_ref + 1)
+    # Exact ceiling of rational p / q with q > 0: -(-p // q)
+    return int(-(-prod.numerator // prod.denominator))
+
+
+class ReferenceNullCalibrator:
+    """Finite-horizon reference-null threshold calibrator for e-processes.
+
+    Implements Theorem 2.1 and Theorem 2.2 of Ding, Wei, Zhu & Dai (2026,
+    https://arxiv.org/abs/2609.32678):
+
+    Given a finite horizon ``T >= 1``, a deterministic positive template
+    ``g = (g_0, g_1, ..., g_T)`` (default flat ``g_t == 1``), and ``B >= 1``
+    reference-null normalized path maxima
+        ``R_{g,b} = max_{0 <= t <= T} (M_t^{(b)} / g_t)``,
+    sort ``R_{g,(1)} <= ... <= R_{g,(B)}`` with ``R_{g,(B+1)} := +inf`` and set
+        ``k_{alpha, B} = ceil((1 - alpha) * (B + 1))``,
+        ``q_hat_alpha(g) = R_{g,(k_{alpha, B})}``.
+
+    Stopping at ``nu_alpha = inf{0 <= t <= T : M_t > q_hat_alpha(g) * g_t}``
+    (strict inequality ``>``) satisfies finite-sample Type-I error control
+    ``P_0(nu_alpha <= T) <= alpha`` whenever the test trajectory and the ``B``
+    reference trajectories are exchangeable under ``P_0``.
+
+    Note on union-bound hygiene: when ``k_{alpha, B} <= B``, ``q_hat_alpha(g)``
+    is used directly without taking ``min(q_hat_alpha, 1 / alpha)``; combining
+    both rules post-hoc would test a union of two events with bound ``2 * alpha``.
+    Only when ``k_{alpha, B} > B`` (deterministic underfunded ``B < 1/alpha - 1``)
+    and ``g_t == 1`` does ``rejects_at`` fall back deterministically to Ville's
+    ``M_t >= 1 / alpha``.
+    """
+
+    def __init__(
+        self,
+        reference_maxima: Sequence[float],
+        *,
+        horizon: int,
+        template: Sequence[float] | None = None,
+    ) -> None:
+        if isinstance(horizon, bool) or not isinstance(horizon, int) or horizon < 1:
+            raise ValueError("horizon must be a positive integer")
+        checked_max = _e_values(reference_maxima)
+        if not checked_max:
+            raise ValueError("reference_maxima must contain at least one value")
+
+        if template is None:
+            tpl = tuple(1.0 for _ in range(horizon + 1))
+            is_flat_unit = True
+        else:
+            if len(template) != horizon + 1:
+                raise ValueError("template must have length horizon + 1 (indices 0..T)")
+            tpl_list = [_finite(v, "template value") for v in template]
+            if any(v <= 0.0 for v in tpl_list):
+                raise ValueError("template values must be strictly positive")
+            tpl = tuple(tpl_list)
+            is_flat_unit = all(v == 1.0 for v in tpl)
+
+        self.horizon = horizon
+        self.template = tpl
+        self._is_flat_unit = is_flat_unit
+        self._sorted = sorted(checked_max)
+        self.num_trajectories = len(self._sorted)
+
+    @classmethod
+    def from_trajectories(
+        cls,
+        trajectories: Sequence[Sequence[float]],
+        *,
+        template: Sequence[float] | None = None,
+        includes_t0: bool = False,
+    ) -> "ReferenceNullCalibrator":
+        """Build calibrator from ``B`` reference e-process paths over ``T`` steps."""
+        if not trajectories:
+            raise ValueError("trajectories must be non-empty")
+        raw_len = len(trajectories[0])
+        if raw_len == 0 or (includes_t0 and raw_len < 2):
+            raise ValueError("each trajectory must include at least step 1")
+        horizon = raw_len - 1 if includes_t0 else raw_len
+
+        if template is None:
+            tpl = tuple(1.0 for _ in range(horizon + 1))
+        else:
+            if len(template) != horizon + 1:
+                raise ValueError("template must have length horizon + 1")
+            tpl = tuple(_finite(v, "template value") for v in template)
+            if any(v <= 0.0 for v in tpl):
+                raise ValueError("template values must be strictly positive")
+
+        maxima: list[float] = []
+        for path in trajectories:
+            if len(path) != raw_len:
+                raise ValueError("all reference trajectories must share the same horizon")
+            vals = _e_values(path)
+            full_vals = vals if includes_t0 else [1.0, *vals]
+            r_b = max(m_t / g_t for m_t, g_t in zip(full_vals, tpl))
+            maxima.append(r_b)
+        return cls(maxima, horizon=horizon, template=tpl)
+
+    def threshold(self, alpha: float = 0.05) -> float:
+        """Return ``q_hat_alpha(g)`` (or ``+inf`` if ``B + 1 < 1 / alpha``)."""
+        k = _conformal_rank_index(alpha, self.num_trajectories)
+        if k > self.num_trajectories:
+            return math.inf
+        return self._sorted[k - 1]
+
+    def boundary_at(self, step: int, alpha: float = 0.05) -> float:
+        """Return ``q_hat_alpha(g) * g_step`` for ``0 <= step <= T`` (``+inf`` beyond ``T``)."""
+        if isinstance(step, bool) or not isinstance(step, int) or step < 0:
+            raise ValueError("step must be a nonnegative integer")
+        alpha_checked = _alpha(alpha)
+        if step > self.horizon:
+            return math.inf
+        q = self.threshold(alpha_checked)
+        if math.isinf(q):
+            return math.inf
+        return q * self.template[step]
+
+    def rejects_at(self, step: int, wealth: float, alpha: float = 0.05) -> bool:
+        """Evaluate finite-sample calibrated stopping rule at ``(step, wealth)``."""
+        w = _e_values([wealth])[0]
+        alpha_checked = _alpha(alpha)
+        k = _conformal_rank_index(alpha_checked, self.num_trajectories)
+        if k > self.num_trajectories:
+            # Deterministic fallback when B is too small to resolve alpha:
+            if self._is_flat_unit:
+                return w >= (1.0 / alpha_checked)
+            return False
+        if step < 0 or step > self.horizon:
+            return False
+        return w > (self._sorted[k - 1] * self.template[step])
+
+    def sequential_p_value(self, observed_normalized_max: float) -> float:
+        """Conformalized sequential p-value ``(1 + #{b : R_{g,b} >= x}) / (B + 1)``."""
+        x = _e_values([observed_normalized_max])[0]
+        n_lt = bisect.bisect_left(self._sorted, x)
+        n_ge = self.num_trajectories - n_lt
+        return (1 + n_ge) / (self.num_trajectories + 1)
+
+
+@dataclass(slots=True)
+class _KTRestartOrigin:
+    """State of a single Krichevsky-Trofimov histogram conformal martingale started after ``origin``."""
+
+    origin: int
+    prior_weight: float
+    wealth: float
+    age: int
+    bin_counts: list[int]
+
+
+@dataclass(slots=True)
+class ConformalDetectorStep:
+    """Audit record for one observation in ``RestartedConformalChangeDetector``."""
+
+    step: int
+    score: float
+    conformal_p: float
+    base_martingale: float
+    restart_e_value: float
+    max_restart_e_value: float
+    sr_detector: float
+    cusum_detector: float
+    estimated_changepoint: int
+    pfa_rejected: bool
+    arl_detected: bool
+
+
+def _restart_prior_weight(origin: int) -> float:
+    """Telescoping heavy-tailed prior ``pi_0 = 1/2``, ``pi_s = 1 / (2 * s * (s + 1))`` for ``s >= 1``.
+
+    Exact partial sum for ``t >= 1``:
+        ``sum_{s=0}^{t-1} pi_s = 1 - 1 / (2 * t)``,
+    leaving exact unopened capital reserve ``1 / (2 * t)`` with ``pi_s ~ 1 / (2 * s^2)``.
+    """
+    if origin == 0:
+        return 0.5
+    return 0.5 / (origin * (origin + 1))
+
+
+def _nonincreasing_pava_multiplier(
+    counts: list[int], denom: float, j_bins: int, target_bin: int
+) -> float:
+    """Return ``J * q_tilde[target_bin]`` for the isotonic non-increasing projection
+    ``q_tilde_0 >= q_tilde_1 >= ... >= q_tilde_{J-1}`` of KT bin probabilities.
+
+    Preserves ``sum_{j=0}^{J-1} q_tilde_j == 1`` identically via Pool-Adjacent-Violators,
+    keeping ``E_0[f_t | G_{t-1}] == 1`` while ensuring recovery observations (``p_t`` near 1)
+    pool to neutral ``1.0`` rather than triggering one-sided degradation alarms.
+    """
+    b_sum: list[float] = []
+    b_len: list[int] = []
+    for c in counts:
+        s_val = c + 0.5
+        w_val = 1
+        while b_sum and (b_sum[-1] * w_val < s_val * b_len[-1]):
+            s_val += b_sum.pop()
+            w_val += b_len.pop()
+        b_sum.append(s_val)
+        b_len.append(w_val)
+
+    idx = 0
+    for s_val, w_val in zip(b_sum, b_len):
+        if idx + w_val > target_bin:
+            return j_bins * (s_val / (w_val * denom))
+        idx += w_val
+    return 1.0
+
+
+class RestartedConformalChangeDetector:
+    """Distribution-free sequential change-point & exchangeability monitor.
+
+    Combines two complementary September 2026 martingale constructions over
+    smoothed conformal p-values ``p_t in [0, 1]``:
+
+    1. **Adaptive Krichevsky-Trofimov (KT) Histogram Restart Mixture E-Process**
+       (Ding, Wei, Zhu & Dai, https://arxiv.org/abs/2609.32678, Section 3.1-3.3):
+       - Under any exchangeable pre-change law ``P_0`` on ``(X_1, ..., X_T)``
+         with independent ``U_t ~ Unif(0, 1)`` tie-breaking, smoothed conformal
+         p-values ``p_1, ..., p_T`` are mutually independent ``Unif(0, 1)``.
+       - Partitioning ``[0, 1]`` into ``J >= 2`` equal bins, origin ``s`` uses
+         the predictable KT predictive density
+             ``f_t^{(s, J)}(p_t) = J * (N_{bin(p_t)}^{(s)}(t - 1) + 0.5) / ((t - 1 - s) + 0.5 * J)``,
+         whose integral on ``[0, 1]`` equals ``1`` identically at every step.
+       - Weighting origins by ``pi_0 = 1/2``, ``pi_s = 1 / (2 * s * (s + 1))``
+         with unopened reserve ``1 / (2 * t)`` yields an exact nonnegative
+         ``(G_t)``-martingale ``M_t^{R, J}`` starting at ``1``, controlling
+         Probability of False Alarm (PFA) under ``P_0`` via either a pivotal
+         ``ReferenceNullCalibrator`` (``P_0(nu_alpha <= T) <= alpha``) or
+         Ville's anytime threshold ``1 / alpha``.
+
+    2. **Shiryaev-Roberts (SR) & CUSUM Conformal E-Detectors**
+       (Bhattacharyya & Ramdas, https://arxiv.org/abs/2609.27179, Section 2.3):
+       - ``D_t^{SR} = sum_{s=0}^{t-1} M_t^{(s, J)}`` and ``D_t^{CUSUM} = max_{0 <= s < t} M_t^{(s, J)}``
+         make ``D_t^{SR} - t`` a zero-mean ``(G_t)``-martingale under ``P_0``.
+       - Stopping at ``tau_{SR}(gamma) = inf{t >= 1 : D_t^{SR} >= gamma}`` controls
+         null Average Run Length ``E_0[tau_{SR}(gamma)] >= gamma`` AND windowed
+         false-alarm probability ``P_0(tau_{SR}(gamma) <= m) <= m / gamma``, while
+         eliminating the ``Omega(T)`` pre-change dilution of un-restarted conformal
+         martingales on late regime shifts.
+
+    Bounded-memory exactness: when active origins exceed ``max_active_origins``,
+    the oldest non-leading origin ``s >= 1`` stops betting (setting future
+    predictable density ``f_u^{(s)} == 1`` for ``u > t``) and folds into scalar
+    accumulators, preserving exact martingale and e-detector identities in ``O(1)``
+    per-step memory.
+    """
+
+    def __init__(
+        self,
+        *,
+        alpha: float = 0.05,
+        arl_threshold: float = 100.0,
+        num_bins: int = 4,
+        direction: str = "upper",
+        max_active_origins: int = 512,
+        calibrator: ReferenceNullCalibrator | None = None,
+        seed: int | None = 20260901,
+    ) -> None:
+        self.alpha = _alpha(alpha)
+        arl = _finite(arl_threshold, "arl_threshold")
+        if arl <= 1.0:
+            raise ValueError("arl_threshold must exceed 1.0")
+        if isinstance(num_bins, bool) or not isinstance(num_bins, int) or num_bins < 2:
+            raise ValueError("num_bins must be an integer >= 2")
+        if direction not in ("upper", "lower", "both"):
+            raise ValueError("direction must be 'upper', 'lower', or 'both'")
+        if (
+            isinstance(max_active_origins, bool)
+            or not isinstance(max_active_origins, int)
+            or max_active_origins < 4
+        ):
+            raise ValueError("max_active_origins must be an integer >= 4")
+
+        self.arl_threshold = arl
+        self.num_bins = num_bins
+        self.direction = direction
+        self.max_active_origins = max_active_origins
+        self.calibrator = calibrator
+        self._seed = seed
+        self._rng = random.Random(seed)
+
+        self._sorted_scores: list[float] = []
+        self._active: list[_KTRestartOrigin] = []
+        self._frozen_mixture_sum: float = 0.0
+        self._frozen_sr_sum: float = 0.0
+        self._frozen_cusum_max: float = 0.0
+        self._frozen_cusum_origin: int = 0
+        self._steps: int = 0
+        self._max_restart_e: float = 1.0
+        self._pfa_rejected: bool = False
+        self._arl_detected: bool = False
+        self._last_step: ConformalDetectorStep | None = None
+
+    def reset(self) -> None:
+        """Reset sequential state (e.g. after adapting to a confirmed regime shift)."""
+        self._sorted_scores.clear()
+        self._active.clear()
+        self._frozen_mixture_sum = 0.0
+        self._frozen_sr_sum = 0.0
+        self._frozen_cusum_max = 0.0
+        self._frozen_cusum_origin = 0
+        self._steps = 0
+        self._max_restart_e = 1.0
+        self._pfa_rejected = False
+        self._arl_detected = False
+        self._last_step = None
+
+    def update(self, score: float, *, u_tie: float | None = None) -> ConformalDetectorStep:
+        """Ingest scalar observation ``X_t`` and advance conformal e-process & e-detectors."""
+        raw_score = _finite(score, "score")
+        oriented = -raw_score if self.direction == "lower" else raw_score
+
+        if u_tie is None:
+            u = self._rng.random()
+        else:
+            u = _finite(u_tie, "u_tie")
+            if not 0.0 <= u <= 1.0:
+                raise ValueError("u_tie must lie within [0, 1]")
+
+        bisect.insort(self._sorted_scores, oriented)
+        t = len(self._sorted_scores)
+        lo = bisect.bisect_left(self._sorted_scores, oriented)
+        hi = bisect.bisect_right(self._sorted_scores, oriented)
+        n_eq = hi - lo
+        n_gt = t - hi
+        p_t = max(0.0, min(1.0, (n_gt + u * n_eq) / t))
+        return self._advance_with_p(raw_score, p_t)
+
+    def update_p_value(self, p_value: float) -> ConformalDetectorStep:
+        """Advance directly from a pivotal ``p_t in [0, 1]`` observation."""
+        p_t = _finite(p_value, "p_value")
+        if not 0.0 <= p_t <= 1.0:
+            raise ValueError("p_value must lie within [0, 1]")
+        return self._advance_with_p(p_t, p_t)
+
+    def _advance_with_p(self, raw_score: float, p_t: float) -> ConformalDetectorStep:
+        self._steps += 1
+        t = self._steps
+        j_bins = self.num_bins
+        half_j = 0.5 * j_bins
+        b_idx = min(j_bins - 1, max(0, int(p_t * j_bins)))
+
+        # 1. Update existing origins s in {0, ..., t - 2} using predictable counts from <= t - 1:
+        active_mix = 0.0
+        active_sr = 0.0
+        best_w = self._frozen_cusum_max
+        best_origin = self._frozen_cusum_origin
+        monotone = self.direction != "both"
+
+        for comp in self._active:
+            denom = comp.age + half_j
+            if monotone:
+                mult = _nonincreasing_pava_multiplier(
+                    comp.bin_counts, denom, j_bins, b_idx
+                )
+            else:
+                mult = j_bins * ((comp.bin_counts[b_idx] + 0.5) / denom)
+            w_new = min(1e300, comp.wealth * mult)
+            comp.wealth = w_new
+            comp.bin_counts[b_idx] += 1
+            comp.age += 1
+            active_mix += comp.prior_weight * w_new
+            active_sr += w_new
+            if w_new >= best_w:
+                best_w = w_new
+                best_origin = comp.origin
+
+        # 2. Spawn origin s = t - 1 (at step t, age=0 prior to p_t => predictable mult == 1.0):
+        origin_s = t - 1
+        pi_s = _restart_prior_weight(origin_s)
+        init_counts = [0] * j_bins
+        init_counts[b_idx] = 1
+        new_comp = _KTRestartOrigin(
+            origin=origin_s,
+            prior_weight=pi_s,
+            wealth=1.0,
+            age=1,
+            bin_counts=init_counts,
+        )
+        self._active.append(new_comp)
+        active_mix += pi_s  # pi_s * 1.0
+        active_sr += 1.0
+        if 1.0 > best_w or t == 1:
+            best_w = max(best_w, 1.0)
+            if best_w == 1.0:
+                best_origin = origin_s
+
+        # 3. Exact reserve 1 - sum_{s=0}^{t-1} pi_s = 1 / (2 * t):
+        reserve = 0.5 / t
+        restart_e = min(1e300, self._frozen_mixture_sum + active_mix + reserve)
+        if restart_e > self._max_restart_e:
+            self._max_restart_e = restart_e
+
+        sr_val = min(1e300, self._frozen_sr_sum + active_sr)
+        cusum_val = best_w
+        base_m = self._active[0].wealth  # origin 0 is never folded
+
+        # 4. Evaluate PFA and ARL stopping rules:
+        if self.calibrator is not None:
+            step_pfa = self.calibrator.rejects_at(t, restart_e, self.alpha)
+        else:
+            step_pfa = restart_e >= (1.0 / self.alpha)
+        if step_pfa:
+            self._pfa_rejected = True
+        if sr_val >= self.arl_threshold:
+            self._arl_detected = True
+
+        # 5. Bounded-memory stopped-martingale folding (strictly G_t-measurable for step t + 1):
+        if len(self._active) > self.max_active_origins:
+            # Keep index 0 (base martingale) and current CUSUM leader; fold oldest remaining origin:
+            fold_idx = 1
+            if self._active[fold_idx].origin == best_origin and len(self._active) > 2:
+                fold_idx = 2
+            folded = self._active.pop(fold_idx)
+            self._frozen_mixture_sum += folded.prior_weight * folded.wealth
+            self._frozen_sr_sum += folded.wealth
+            if folded.wealth > self._frozen_cusum_max:
+                self._frozen_cusum_max = folded.wealth
+                self._frozen_cusum_origin = folded.origin
+
+        rec = ConformalDetectorStep(
+            step=t,
+            score=raw_score,
+            conformal_p=p_t,
+            base_martingale=base_m,
+            restart_e_value=restart_e,
+            max_restart_e_value=self._max_restart_e,
+            sr_detector=sr_val,
+            cusum_detector=cusum_val,
+            estimated_changepoint=best_origin,
+            pfa_rejected=self._pfa_rejected,
+            arl_detected=self._arl_detected,
+        )
+        self._last_step = rec
+        return rec
+
+    @property
+    def steps(self) -> int:
+        return self._steps
+
+    @property
+    def pfa_rejected(self) -> bool:
+        return self._pfa_rejected
+
+    @property
+    def arl_detected(self) -> bool:
+        return self._arl_detected
+
+    @property
+    def max_restart_e_value(self) -> float:
+        return self._max_restart_e
+
+    def summary(self) -> dict[str, object]:
+        last = self._last_step
+        return {
+            "steps": self._steps,
+            "alpha": self.alpha,
+            "arl_threshold": self.arl_threshold,
+            "num_bins": self.num_bins,
+            "direction": self.direction,
+            "calibrated_threshold": (
+                self.calibrator.threshold(self.alpha) if self.calibrator is not None else 1.0 / self.alpha
+            ),
+            "base_martingale": last.base_martingale if last is not None else 1.0,
+            "restart_e_value": last.restart_e_value if last is not None else 1.0,
+            "max_restart_e_value": self._max_restart_e,
+            "sr_detector": last.sr_detector if last is not None else 0.0,
+            "cusum_detector": last.cusum_detector if last is not None else 0.0,
+            "estimated_changepoint": last.estimated_changepoint if last is not None else 0,
+            "pfa_rejected": self._pfa_rejected,
+            "arl_detected": self._arl_detected,
+            "method": "restarted-kt-conformal-martingale-and-sr-e-detector",
+        }
+
+
+def calibrate_pivotal_conformal_threshold(
+    *,
+    horizon: int,
+    alpha: float = 0.05,
+    num_trajectories: int = 199,
+    num_bins: int = 4,
+    direction: str = "upper",
+    use_restart_mixture: bool = True,
+    max_active_origins: int = 512,
+    template: Sequence[float] | None = None,
+    seed: int = 20260932,
+) -> ReferenceNullCalibrator:
+    """Calibrate a distribution-free reference-null boundary for KT conformal martingales.
+
+    Because smoothed conformal p-values under any exchangeable law ``P_0`` are
+    exact i.i.d. ``Unif(0, 1)`` pivots, ``B = num_trajectories`` independent
+    trajectories simulated from ``Unif(0, 1)^horizon`` are exchangeable with
+    the live test trajectory under every ``P_0`` (Ding et al. 2026, Theorem 2.2
+    & Section 3.1).
+    """
+    _alpha(alpha)
+    if isinstance(horizon, bool) or not isinstance(horizon, int) or horizon < 1:
+        raise ValueError("horizon must be a positive integer")
+    if (
+        isinstance(num_trajectories, bool)
+        or not isinstance(num_trajectories, int)
+        or num_trajectories < 1
+    ):
+        raise ValueError("num_trajectories must be a positive integer")
+
+    rng = random.Random(seed)
+    paths: list[list[float]] = []
+    for _ in range(num_trajectories):
+        det = RestartedConformalChangeDetector(
+            alpha=alpha,
+            num_bins=num_bins,
+            direction=direction,
+            max_active_origins=max_active_origins,
+        )
+        traj: list[float] = []
+        for _ in range(horizon):
+            rec = det.update_p_value(rng.random())
+            traj.append(rec.restart_e_value if use_restart_mixture else rec.base_martingale)
+        paths.append(traj)
+
+    return ReferenceNullCalibrator.from_trajectories(
+        paths,
+        template=template,
+        includes_t0=False,
+    )

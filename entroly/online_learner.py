@@ -111,31 +111,69 @@ class OnlinePrism:
         prior_strength: float = DEFAULT_PRIOR_STRENGTH,
         eta: float = DEFAULT_ETA,
         dims: list[str] | None = None,
+        *,
+        enable_conformal_shift_reset: bool = False,
+        shift_arl_threshold: float = 80.0,
+        shift_alpha: float = 0.05,
     ):
         self._dims = dims or WEIGHT_DIMS
         self._eta0 = eta
+        self._prior_strength = prior_strength
         self._lock = threading.Lock()
 
         # Initialize Dirichlet alphas from prior
         pw = prior_weights or {d: 1.0 / len(self._dims) for d in self._dims}
+        pw_raw = {d: max(0.01, pw.get(d, 1.0 / len(self._dims))) for d in self._dims}
+        pw_sum = sum(pw_raw.values())
+        self._base_prior = {d: pw_raw[d] / pw_sum for d in self._dims}
         self._alphas = {
             d: prior_strength * pw.get(d, 0.25)
             for d in self._dims
         }
 
         self._n = 0
+        self._local_step = 0
         self._reward_ema = 0.5
         self._total_reward = 0.0
         self._best_reward = 0.0
         self._last_weights: dict[str, float] = {}
         self._verified_learner: Any = None
         self._prev_verified_learner: Any = None
+        self._shift_detector: Any = None
+        self._shift_resets = 0
+        self._last_shift_step = 0
+
+        if enable_conformal_shift_reset:
+            self.enable_shift_detector(
+                arl_threshold=shift_arl_threshold,
+                alpha=shift_alpha,
+            )
 
         logger.debug(
             "OnlinePrism initialized: dims=%s, prior_strength=%.1f, "
             "initial_weights=%s",
             self._dims, prior_strength, self.weights(),
         )
+
+    def enable_shift_detector(
+        self,
+        *,
+        arl_threshold: float = 80.0,
+        alpha: float = 0.05,
+        calibrator: Any = None,
+        seed: int = 20260901,
+    ) -> None:
+        """Enable distribution-free conformal e-detector / e-process shift resets."""
+        from .e_value import RestartedConformalChangeDetector
+
+        with self._lock:
+            self._shift_detector = RestartedConformalChangeDetector(
+                alpha=alpha,
+                arl_threshold=arl_threshold,
+                direction="lower",
+                calibrator=calibrator,
+                seed=seed,
+            )
 
     # ── Public API ─────────────────────────────────────────────────
 
@@ -218,7 +256,45 @@ class OnlinePrism:
 
         with self._lock:
             self._n += 1
+            self._local_step += 1
             n = self._n
+
+            if self._shift_detector is not None:
+                det_rec = self._shift_detector.update(reward)
+                if det_rec.arl_detected or det_rec.pfa_rejected:
+                    cur_total = sum(self._alphas.values())
+                    cur_mean = (
+                        {d: self._alphas[d] / cur_total for d in self._dims}
+                        if cur_total > 0
+                        else dict(self._base_prior)
+                    )
+                    blended = {
+                        d: 0.5 * cur_mean[d] + 0.5 * self._base_prior[d]
+                        for d in self._dims
+                    }
+                    temper_strength = max(4.0, 0.35 * self._prior_strength)
+                    self._alphas = {
+                        d: max(0.1, temper_strength * blended[d])
+                        for d in self._dims
+                    }
+                    if self._verified_learner is not None:
+                        from .verified_meta_optimizer import TotalSimplexLearner
+
+                        cur_v = self._verified_learner.weights
+                        blend_t = tuple(
+                            0.5 * cur_v[i] + 0.5 * self._base_prior[d]
+                            for i, d in enumerate(self._dims)
+                        )
+                        bs = sum(blend_t)
+                        self._verified_learner = TotalSimplexLearner(
+                            self._verified_learner.spec,
+                            tuple(v / bs for v in blend_t),
+                        )
+                    self._local_step = 1
+                    self._reward_ema = reward
+                    self._shift_resets += 1
+                    self._last_shift_step = n
+                    self._shift_detector.reset()
 
             # Advantage: reward relative to baseline (REINFORCE-style)
             advantage = reward - self._reward_ema
@@ -230,8 +306,8 @@ class OnlinePrism:
             self._total_reward += reward
             self._best_reward = max(self._best_reward, reward)
 
-            # Learning rate decay: η = η₀ / √(n + 1)
-            eta = self._eta0 / math.sqrt(n + 1)
+            # Learning rate decay: η = η₀ / √(local_step + 1)
+            eta = self._eta0 / math.sqrt(self._local_step + 1)
 
             # Default contributions: uniform
             if contributions is None:
@@ -275,12 +351,19 @@ class OnlinePrism:
                        prior_strength: float = DEFAULT_PRIOR_STRENGTH) -> None:
         """Reset to a new prior (e.g., on archetype change)."""
         with self._lock:
+            self._prior_strength = prior_strength
+            pw_raw = {d: max(0.01, prior_weights.get(d, 0.25)) for d in self._dims}
+            pw_sum = sum(pw_raw.values())
+            self._base_prior = {d: pw_raw[d] / pw_sum for d in self._dims}
             self._alphas = {
                 d: prior_strength * prior_weights.get(d, 0.25)
                 for d in self._dims
             }
             self._n = 0
+            self._local_step = 0
             self._reward_ema = 0.5
+            if self._shift_detector is not None:
+                self._shift_detector.reset()
 
     def state(self) -> PrismState:
         """Export serializable state."""
@@ -299,6 +382,7 @@ class OnlinePrism:
         with self._lock:
             self._alphas = dict(state.alphas)
             self._n = state.n_observations
+            self._local_step = state.n_observations
             self._reward_ema = state.reward_ema
             self._total_reward = state.total_reward
             self._best_reward = state.best_reward
@@ -317,8 +401,10 @@ class OnlinePrism:
                 ),
                 "best_reward": round(self._best_reward, 4),
                 "learning_rate": round(
-                    self._eta0 / math.sqrt(self._n + 1), 6
+                    self._eta0 / math.sqrt(self._local_step + 1), 6
                 ),
+                "shift_resets": self._shift_resets,
+                "last_shift_step": self._last_shift_step,
                 "phase": (
                     "warmup" if self._n < WARMUP_N
                     else "learning" if self._n < 100
