@@ -148,7 +148,7 @@ The system has two layers: a **Python orchestration layer** (`entroly/`) and a *
 | Module | Role |
 |--------|------|
 | `knapsack.rs` | Token-budget solver: KKT-dual soft bisection + greedy fill, with a bounded quantized 0/1 DP fallback (exact only at one-token granularity). The large-set modular fallback takes the better of density-greedy and the best feasible singleton, earning the classic ½ bound — **not** (1-1/e) |
-| `knapsack_sds.rs` | IOS: submodular diversity selection over a multiple-choice knapsack (3 resolutions per fragment). The subtractive redundancy penalty can break monotonicity, so no tight worst-case ratio is claimed |
+| `knapsack_sds.rs` | IOS: submodular diversity selection over a multiple-choice knapsack (4 resolutions per fragment: `Full`, `Skeleton`, `Belief`, `Reference`). The subtractive redundancy penalty can break monotonicity, so no tight worst-case ratio is claimed |
 | `entropy.rs` | Shannon entropy = information density per token |
 | `semantic_dedup.rs` | SimHash O(1) duplicate detection |
 | `bm25.rs` | TF-IDF + BM25 relevance ranking |
@@ -210,9 +210,9 @@ python scripts/codebase_graph.py --json g.json
 python scripts/codebase_graph.py --check      # non-zero if anything is unreachable
 ```
 
-Measured on the `entroly` 1.0.85 checkout: **368 modules, 1,009 import edges,
-180,067 lines.** Re-run the command above rather than trusting this line; it is
-a snapshot, and it has now gone stale twice: it sat at 1.0.80 numbers
+Measured on the `entroly` 1.0.91 checkout: **422 modules, 1,182 import edges,
+209,136 lines.** Re-run the command above rather than trusting this line; it is
+a snapshot, and it has now gone stale three times: it sat at 1.0.80 numbers
 (311 / 859 / 158,852) while the tree grew by 21 modules underneath it, then at
 1.0.83 numbers (332 / 915 / 167,087) while it grew by another 36.
 
@@ -231,9 +231,16 @@ a snapshot, and it has now gone stale twice: it sat at 1.0.80 numbers
 | `entroly-work-graph-mcp` | `entroly.work_graph_mcp_server:main` |
 
 Plus `python -m entroly` (`entroly.__main__`) and `import entroly` / `entroly.sdk`.
-**Reachability must be computed from these**, not from `cli.py`. 324 of 368
-modules are reachable; the other 44 (13,511 lines, 7.5% of the tree) are imported
-only by tests and benchmarks. Before promoting anything in that set to a README
+**Reachability must be computed from these**, not from `cli.py`. 373 of 422
+modules are reachable; the other 49 (16,199 lines, 7.7% of the tree) are imported
+only by tests and benchmarks.
+
+Reachable is weaker than it sounds. `--json` also reports `lazy_only_reachable`:
+modules whose every inbound edge is an import *inside a function body*, so they
+are pulled in only if that function runs. There are **145** of them (79,709
+lines). A module there with no real call site is a zero-caller capability that
+`unreachable` cannot see — a 2,148-line addition once passed `--check` on the
+strength of one lazy import in an uncalled method. Before promoting anything in that set to a README
 claim, give it a real product path — a test that imports a module directly does
 not prove a user can reach it. Note the set is *growing* (37 → 44), so it is
 accumulating faster than it is being wired up or deleted.
@@ -249,20 +256,20 @@ not now, so re-rank before using it to judge blast radius.
 
 ### Native boundary
 
-20 modules import `entroly_core` (PyO3). Each must explicitly provide a
+24 modules import `entroly_core` (PyO3). Each must explicitly provide a
 semantically compatible fallback or fail closed behind the shared native
 capability gate; importability alone is not proof of compatibility. `--json`
 lists them under `native_boundary`.
 
 ### Known import cycles
 
-4 cycles — but the largest is a **99-module** strongly connected component,
-26.9% of the package, around `entroly/__init__` ↔ `auto_index` ↔ `cache_aligner`
+4 cycles — but the largest is a **113-module** strongly connected component,
+26.8% of the package, around `entroly/__init__` ↔ `auto_index` ↔ `cache_aligner`
 ↔ `compression_proxy_live` and the proxy stack. It contains every shipped entry
 point: `entroly`, `entroly.sdk`, `entroly.cli`, `entroly.server`,
 `entroly.proxy`, and `entroly.codec`.
 
-The cycle *count* fell from 7 while the largest cycle grew from 31 — smaller
+The cycle *count* fell from 7 while the largest cycle grew from 31 to 99 to 113 — smaller
 cycles were absorbed into the big one rather than broken, so counting cycles
 hides the regression. Verify with the forward/backward reachability intersection
 from any member, not by the cycle count.

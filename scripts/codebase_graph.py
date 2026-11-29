@@ -76,30 +76,67 @@ def _resolve(target: str, known: set[str]) -> str | None:
     return parent if parent in known else None
 
 
+def _eager_import_nodes(tree: ast.AST) -> set[int]:
+    """``id()`` of every import that runs when the module is first imported.
+
+    An import inside a function body runs only when that function is called, so
+    it is evidence of a *potential* dependency, not a realised one. The
+    distinction matters because ``ast.walk`` flattens the tree: a module whose
+    only inbound edge is a lazy import inside an uncalled method counted as
+    reachable, which is precisely the zero-caller shape this tool exists to
+    surface.
+
+    Imports under ``if``, ``try`` or a class body still execute at import time,
+    so only function and lambda bodies are excluded.
+    """
+    eager: set[int] = set()
+    deferred = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+
+    def visit(node: ast.AST) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.Import, ast.ImportFrom)):
+                eager.add(id(child))
+            if not isinstance(child, deferred):
+                visit(child)
+
+    visit(tree)
+    return eager
+
+
 def module_imports(
     path: Path, self_mod: str, known: set[str], *,
     parse_errors: dict[str, str] | None = None,
-) -> tuple[set[str], set[str]]:
-    """Return ``(internal_module_deps, native_extension_deps)`` for one file."""
+) -> tuple[set[str], set[str], set[str]]:
+    """Return ``(internal_deps, native_deps, eager_internal_deps)`` for one file.
+
+    ``eager_internal_deps`` is the subset of ``internal_deps`` imported at
+    module scope. A dependency in the first set but not the third is reached
+    only through a function-local import.
+    """
     try:
         tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
     except SyntaxError as exc:
         if parse_errors is not None:
             parse_errors[self_mod] = f"line {exc.lineno}: {exc.msg}"
-        return set(), set()
+        return set(), set(), set()
 
     internal: set[str] = set()
     native: set[str] = set()
+    eager: set[str] = set()
+    eager_nodes = _eager_import_nodes(tree)
     own_parts = self_mod.split(".")
     container = own_parts if path.name == "__init__.py" else own_parts[:-1]
 
     for node in ast.walk(tree):
+        at_module_scope = id(node) in eager_nodes
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name.startswith(NATIVE_PREFIXES):
                     native.add(alias.name.split(".")[0])
                 elif (hit := _resolve(alias.name, known)) is not None:
                     internal.add(hit)
+                    if at_module_scope:
+                        eager.add(hit)
 
         elif isinstance(node, ast.ImportFrom):
             if node.level:  # relative import
@@ -126,30 +163,45 @@ def module_imports(
             }
             if resolved:
                 internal |= resolved
+                if at_module_scope:
+                    eager |= resolved
             elif (hit := _resolve(target, known)) is not None:
                 internal.add(hit)
+                if at_module_scope:
+                    eager.add(hit)
 
     internal.discard(self_mod)
-    return internal, native
+    eager.discard(self_mod)
+    return internal, native, eager
 
 
 def build_graph(
     pkg_root: Path, *, parse_errors: dict[str, str] | None = None,
-) -> tuple[dict[str, list[str]], dict[str, list[str]], dict[str, int]]:
+) -> tuple[
+    dict[str, list[str]], dict[str, list[str]], dict[str, int], dict[str, list[str]]
+]:
+    """Return ``(adjacency, native, line_counts, eager_adjacency)``.
+
+    ``eager_adjacency`` keeps only module-scope edges, so reachability over it
+    answers "what is pulled in by importing an entry point" rather than "what
+    could be pulled in if every function ran".
+    """
     modules = discover_modules(pkg_root)
     known = set(modules)
     adjacency: dict[str, list[str]] = {}
     native: dict[str, list[str]] = {}
     line_counts: dict[str, int] = {}
+    eager_adjacency: dict[str, list[str]] = {}
 
     for name, path in modules.items():
-        deps, nat = module_imports(path, name, known, parse_errors=parse_errors)
+        deps, nat, eager = module_imports(path, name, known, parse_errors=parse_errors)
         adjacency[name] = sorted(deps)
+        eager_adjacency[name] = sorted(eager)
         if nat:
             native[name] = sorted(nat)
         line_counts[name] = len(path.read_text(encoding="utf-8", errors="replace").splitlines())
 
-    return adjacency, native, line_counts
+    return adjacency, native, line_counts, eager_adjacency
 
 
 # ── graph analysis ───────────────────────────────────────────────────────────
@@ -292,7 +344,9 @@ def analyse(pkg_root: Path, *, extra_entry_points: tuple[str, ...] = ()) -> dict
         raise ValueError(f"Package directory does not exist: {pkg_root}")
     pkg = pkg_root.name
     parse_errors: dict[str, str] = {}
-    adjacency, native, lines = build_graph(pkg_root, parse_errors=parse_errors)
+    adjacency, native, lines, eager_adjacency = build_graph(
+        pkg_root, parse_errors=parse_errors
+    )
     missing = sorted(set(extra_entry_points) - set(adjacency))
     if missing:
         raise ValueError(f"Entry point modules absent from package: {', '.join(missing)}")
@@ -302,6 +356,12 @@ def analyse(pkg_root: Path, *, extra_entry_points: tuple[str, ...] = ()) -> dict
     })
     live = reachable(entries, adjacency)
     unreached = sorted(set(adjacency) - live)
+    # Reached only because some function body imports it. Not dead, but not
+    # pulled in by importing an entry point either, so a module that appears
+    # here with no real call site is a zero-caller capability that `unreachable`
+    # cannot see.
+    eager_live = reachable(entries, eager_adjacency)
+    lazy_only = sorted(live - eager_live)
     ranks = pagerank(adjacency)
     in_degree: dict[str, int] = defaultdict(int)
     for targets in adjacency.values():
@@ -315,6 +375,8 @@ def analyse(pkg_root: Path, *, extra_entry_points: tuple[str, ...] = ()) -> dict
             "Direct library imports and external launchers require explicit entry points.",
             "Dynamic imports are not resolved; conditional imports are included.",
             "Unreached modules are review candidates, not proof of dead code.",
+            "Modules under lazy_only_reachable are imported only inside function "
+            "bodies, so reachability does not imply a live call site.",
         ],
         "package": pkg,
         "modules": len(adjacency),
@@ -324,6 +386,8 @@ def analyse(pkg_root: Path, *, extra_entry_points: tuple[str, ...] = ()) -> dict
         "reachable": len(live),
         "unreachable": unreached,
         "unreachable_lines": sum(lines.get(m, 0) for m in unreached),
+        "lazy_only_reachable": lazy_only,
+        "lazy_only_reachable_lines": sum(lines.get(m, 0) for m in lazy_only),
         "cycles": strongly_connected(adjacency),
         "native_boundary": native,
         "hubs": sorted(ranks.items(), key=lambda kv: -kv[1])[:20],

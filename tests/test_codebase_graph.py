@@ -77,7 +77,7 @@ def test_absolute_relative_and_nested_imports_are_all_found(tmp_path):
         },
     )
     known = set(codebase_graph.discover_modules(pkg))
-    internal, native = codebase_graph.module_imports(pkg / "user.py", "pkg.user", known)
+    internal, native, _eager = codebase_graph.module_imports(pkg / "user.py", "pkg.user", known)
 
     assert internal == {"pkg.alpha", "pkg.beta", "pkg.sub.deep"}
     assert native == set()
@@ -90,7 +90,7 @@ def test_from_package_import_symbol_resolves_to_parent_module(tmp_path):
         {"__init__.py": "", "alpha.py": "", "user.py": "from pkg.alpha import CONSTANT\n"},
     )
     known = set(codebase_graph.discover_modules(pkg))
-    internal, _ = codebase_graph.module_imports(pkg / "user.py", "pkg.user", known)
+    internal, _, _eager = codebase_graph.module_imports(pkg / "user.py", "pkg.user", known)
     assert internal == {"pkg.alpha"}
 
 
@@ -100,7 +100,7 @@ def test_native_extension_imports_are_reported_separately(tmp_path):
         {"__init__.py": "", "user.py": "import entroly_core\nfrom entroly_qccr import x\n"},
     )
     known = set(codebase_graph.discover_modules(pkg))
-    internal, native = codebase_graph.module_imports(pkg / "user.py", "pkg.user", known)
+    internal, native, _eager = codebase_graph.module_imports(pkg / "user.py", "pkg.user", known)
     assert internal == set()
     assert native == {"entroly_core", "entroly_qccr"}
 
@@ -111,14 +111,14 @@ def test_external_and_self_imports_are_not_edges(tmp_path):
         {"__init__.py": "", "user.py": "import os\nimport json\nimport pkg.user\n"},
     )
     known = set(codebase_graph.discover_modules(pkg))
-    internal, _ = codebase_graph.module_imports(pkg / "user.py", "pkg.user", known)
+    internal, _, _eager = codebase_graph.module_imports(pkg / "user.py", "pkg.user", known)
     assert internal == set()
 
 
 def test_syntax_error_does_not_abort_the_graph(tmp_path):
     pkg = _write_pkg(tmp_path, {"__init__.py": "", "broken.py": "def (:\n"})
     known = set(codebase_graph.discover_modules(pkg))
-    internal, native = codebase_graph.module_imports(pkg / "broken.py", "pkg.broken", known)
+    internal, native, _eager = codebase_graph.module_imports(pkg / "broken.py", "pkg.broken", known)
     assert internal == set() and native == set()
 
 
@@ -249,3 +249,80 @@ def test_unreachable_set_is_disjoint_from_entry_points():
     pkg = Path(__file__).resolve().parent.parent / "entroly"
     report = codebase_graph.analyse(pkg)
     assert not set(report["entry_points"]) & set(report["unreachable"])
+
+
+def test_a_function_local_import_is_an_edge_but_not_an_eager_one(tmp_path):
+    """A lazy import is a real dependency, just not one import pulls in.
+
+    `ast.walk` flattens the tree, so a module imported only inside a function
+    body counted as reachable and `--check` passed. That hid the zero-caller
+    shape the tool exists to surface.
+    """
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "eagerdep.py").write_text("", encoding="utf-8")
+    (pkg / "lazydep.py").write_text("", encoding="utf-8")
+    (pkg / "user.py").write_text(
+        "from pkg import eagerdep\n"
+        "\n"
+        "def never_called():\n"
+        "    from pkg import lazydep\n"
+        "    return lazydep\n",
+        encoding="utf-8",
+    )
+    known = {"pkg", "pkg.user", "pkg.eagerdep", "pkg.lazydep"}
+
+    internal, _native, eager = codebase_graph.module_imports(
+        pkg / "user.py", "pkg.user", known
+    )
+
+    assert internal == {"pkg.eagerdep", "pkg.lazydep"}, internal
+    assert eager == {"pkg.eagerdep"}, eager
+
+
+def test_imports_under_if_try_and_class_bodies_stay_eager(tmp_path):
+    """Only function and lambda bodies defer; conditionals run at import time."""
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    for name in ("conditional", "guarded", "inclass"):
+        (pkg / f"{name}.py").write_text("", encoding="utf-8")
+    (pkg / "user.py").write_text(
+        "import os\n"
+        "if os.name == 'nt':\n"
+        "    from pkg import conditional\n"
+        "try:\n"
+        "    from pkg import guarded\n"
+        "except ImportError:\n"
+        "    guarded = None\n"
+        "\n"
+        "class Holder:\n"
+        "    from pkg import inclass\n",
+        encoding="utf-8",
+    )
+    known = {"pkg", "pkg.user", "pkg.conditional", "pkg.guarded", "pkg.inclass"}
+
+    internal, _native, eager = codebase_graph.module_imports(
+        pkg / "user.py", "pkg.user", known
+    )
+
+    assert internal == eager == {"pkg.conditional", "pkg.guarded", "pkg.inclass"}
+
+
+def test_lazy_only_reachable_is_reported_and_excluded_from_unreachable(tmp_path):
+    """The metric names modules reachability credits but import does not pull in."""
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("from pkg import entry\n", encoding="utf-8")
+    (pkg / "entry.py").write_text(
+        "def go():\n    from pkg import lazyonly\n    return lazyonly\n",
+        encoding="utf-8",
+    )
+    (pkg / "lazyonly.py").write_text("", encoding="utf-8")
+
+    report = codebase_graph.analyse(pkg, extra_entry_points=("pkg",))
+
+    assert "pkg.lazyonly" not in report["unreachable"]
+    assert "pkg.lazyonly" in report["lazy_only_reachable"]
+    assert report["lazy_only_reachable_lines"] >= 0
