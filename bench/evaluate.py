@@ -268,12 +268,28 @@ def run_case(engine_factory, case: dict) -> dict[str, Any]:
     result = dict(engine.optimize(case["token_budget"], case.get("query", "")))
     latency_ms = (time.perf_counter() - t0) * 1000
 
-    # Extract selected sources
+    # Extract selected sources, crediting only full fragments.
+    #
+    # This is the evaluator `entroly autotune` actually runs: cli.py imports
+    # `bench.autotune`, not `entroly.autotune`. The same source-label defect was
+    # fixed in `entroly/autotune.py` and has to be fixed here too, or the number
+    # the CLI prints stays inflated.
+    #
+    # A pointer or partial representation can save context, but its source label
+    # alone does not prove the expected evidence was kept. Measured on the 50
+    # cases in cases.json with the native engine: 35 of 196 selected items were
+    # reference or skeleton variants, and crediting them reported recall 0.9583
+    # where full fragments alone give 0.7153.
+    #
+    # An item with no `variant` key is treated as full: that is the shape the
+    # pure-Python fallback emits, and defaulting the other way would silently
+    # score every fallback run as a total miss.
     selected = result.get("selected", [])
     selected_sources = set()
     for item in selected:
         item = dict(item)
-        selected_sources.add(item.get("source", ""))
+        if item.get("variant", "full") == "full":
+            selected_sources.add(item.get("source", ""))
 
     # Compute recall and precision against expected
     expected_selected = {
