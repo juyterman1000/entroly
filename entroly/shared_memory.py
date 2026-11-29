@@ -14,6 +14,7 @@ multi-process writes. Reads are lock-free (append-only log + periodic compaction
 from __future__ import annotations
 
 import hashlib
+import heapq
 import json
 import logging
 import os
@@ -139,7 +140,8 @@ class SharedMemoryStore:
     SimHash prevents redundant entries across agents.
     """
 
-    DEDUP_THRESHOLD = 6  # hamming distance <= 6 → near-duplicate
+    DEDUP_THRESHOLD = 6  # maximum distance in a 64-bit SimHash
+    DEDUP_MARGIN = 2  # required lead over the next eligible distinct note, in bits
 
     def __init__(self, root: str | Path | None = None):
         if root is None:
@@ -167,15 +169,6 @@ class SharedMemoryStore:
         content_hash = _content_hash(content)
         simhash = _compute_simhash(content)
 
-        if dedup:
-            existing = self._find_duplicate(content_hash, simhash)
-            if existing is not None:
-                logger.debug(
-                    "Dedup: content from %s matches existing entry %s by %s",
-                    agent_id, existing.entry_id, existing.agent_id,
-                )
-                return None
-
         entry = SharedEntry(
             entry_id=uuid.uuid4().hex[:12],
             content_hash=content_hash,
@@ -189,6 +182,14 @@ class SharedMemoryStore:
         )
 
         with _FileLock(self._lock_path):
+            if dedup:
+                existing = self._find_duplicate(content_hash, simhash)
+                if existing is not None:
+                    logger.debug(
+                        "Dedup: content from %s matches existing entry %s by %s",
+                        agent_id, existing.entry_id, existing.agent_id,
+                    )
+                    return None
             with open(self._log_path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry.to_dict(), ensure_ascii=False) + "\n")
 
@@ -295,13 +296,21 @@ class SharedMemoryStore:
     def _find_duplicate(
         self, content_hash: str, simhash: int,
     ) -> SharedEntry | None:
-        """Check for exact hash match or SimHash near-duplicate."""
+        """Prefer exact identity. Retain a new note when near matches are ambiguous."""
+        candidates: dict[str, tuple[int, SharedEntry]] = {}
         for entry in self._load_entries():
             if entry.content_hash == content_hash:
                 return entry
-            if _hamming_distance(entry.simhash, simhash) <= self.DEDUP_THRESHOLD:
-                return entry
-        return None
+            distance = _hamming_distance(entry.simhash, simhash)
+            if distance <= self.DEDUP_THRESHOLD:
+                candidates.setdefault(entry.content_hash, (distance, entry))
+
+        closest = heapq.nsmallest(2, candidates.values(), key=lambda item: item[0])
+        if not closest:
+            return None
+        if len(closest) == 2 and closest[1][0] - closest[0][0] < self.DEDUP_MARGIN:
+            return None
+        return closest[0][1]
 
     def _bm25_rank(
         self, query: str, entries: list[SharedEntry],
