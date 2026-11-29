@@ -32,12 +32,27 @@ def _project_checkpoint_dir(*, read_only: bool = False) -> Path:
     if read_only:
         from .private_temp import existing_account_temp_dir
 
+        # Resolve to the directory the writer would have chosen, without
+        # creating anything.
+        #
+        # Returning `default_dir` merely because it *exists* diverged from the
+        # writer, which falls back to private temp whenever the write probe
+        # fails -- a read-only mount, a quota, an ACL, or a non-directory at
+        # that path. Autotune then recorded into the fallback while
+        # `entroly learning-history` read the empty home directory and printed
+        # `"records": [], "retained_records": 0` with exit 0, giving no sign it
+        # had looked somewhere else.
+        fallback = existing_account_temp_dir()
+        fallback_dir = None if fallback is None else fallback / "checkpoints" / project_hash
+        if default_dir.exists() and os.access(default_dir, os.W_OK):
+            return default_dir
+        # Home is unusable for writing, so prefer a fallback that already holds
+        # data; otherwise name home, which is where a reader should look first.
+        if fallback_dir is not None and fallback_dir.exists():
+            return fallback_dir
         if default_dir.exists():
             return default_dir
-        fallback = existing_account_temp_dir()
-        if fallback is not None:
-            return fallback / "checkpoints" / project_hash
-        return default_dir
+        return fallback_dir if fallback_dir is not None else default_dir
     try:
         default_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         probe = default_dir / ".entroly_write_probe"
