@@ -2120,11 +2120,216 @@ class VerifiedMetaOptimizer:
         return stage1, cert
 
 
+# ── Wave 4: Drift-Aware SOCP Reference Weighting & WRAP DRO (arXiv:2610.07162) ──
+
+
+@dataclass(frozen=True, slots=True)
+class DriftAwareWeightCertificate:
+    """Exact SOCP solution balancing temporal drift against effective sample size."""
+
+    weights: tuple[float, ...]  # chronological w_1 .. w_N in Delta_N
+    active_window: int          # K* active recent episodes
+    effective_sample_size: float  # N_eff(w*) = 1 / ||w*||_2^2
+    expected_lag: float         # D_1(w*) = sum_{i=1}^N w_i * (N + 1 - i)
+    risk_radius: float          # rho * D_1(w*) + sigma_beta * ||w*||_2
+    drift_rate: float
+    beta: float
+
+
+def compute_drift_aware_weights(
+    n: int,
+    drift_rate: float,
+    *,
+    beta: float = 0.05,
+) -> DriftAwareWeightCertificate:
+    """Solve the exact ``O(N)`` Second-Order Cone Program on ``Delta_N`` (Schneider & Kuhn 2026).
+
+    Minimizes the next-period drift + concentration error bound from Theorem 2.3 of
+    Schneider, Looser, Garin, Liu & Kuhn (https://arxiv.org/abs/2610.07162):
+
+        ``min_{w in Delta_N} { drift_rate * sum_{i=1}^N w_i * (N + 1 - i)
+                               + sqrt(ln(2 / beta) / 2) * ||w||_2 }``.
+
+    By KKT stationarity on ``Delta_N``, every optimal vector takes the truncated
+    affine-ramp form ``w_{N+1-ell} = max(0, theta - ell) / Z`` over ``ell in {1..K}``
+    for some active support ``K in {1, ..., N}``, allowing exact closed-form global
+    minimization without iterative solvers.
+    """
+    if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+        raise ValueError("n must be a positive integer")
+    rho = float(drift_rate)
+    if not math.isfinite(rho) or rho < 0.0:
+        raise ValueError("drift_rate must be finite and nonnegative")
+    b_val = float(beta)
+    if not (math.isfinite(b_val) and 0.0 < b_val < 1.0):
+        raise ValueError("beta must lie within (0, 1)")
+
+    sigma_b = math.sqrt(0.5 * math.log(2.0 / b_val))
+
+    if n == 1:
+        return DriftAwareWeightCertificate(
+            weights=(1.0,),
+            active_window=1,
+            effective_sample_size=1.0,
+            expected_lag=1.0,
+            risk_radius=rho + sigma_b,
+            drift_rate=rho,
+            beta=b_val,
+        )
+
+    best_k = 1
+    best_alpha = 0.0
+    best_obj = rho + sigma_b
+
+    for k in range(2, n + 1):
+        ell_bar = 0.5 * (k + 1)
+        s_k = (k * (k * k - 1)) / 12.0
+        alpha_max = 2.0 / (k * (k - 1))
+        if rho == 0.0:
+            alpha_k = 0.0
+        else:
+            disc = (sigma_b * sigma_b) - (rho * rho) * s_k
+            if disc <= 0.0:
+                alpha_k = alpha_max
+            else:
+                alpha_int = rho / math.sqrt(k * disc)
+                alpha_k = min(alpha_max, alpha_int)
+
+        lag_k = ell_bar - alpha_k * s_k
+        norm_sq_k = (1.0 / k) + (alpha_k * alpha_k) * s_k
+        obj_k = rho * lag_k + sigma_b * math.sqrt(norm_sq_k)
+        if obj_k < best_obj:
+            best_obj = obj_k
+            best_k = k
+            best_alpha = alpha_k
+
+    # Reconstruct chronological weights w_1 .. w_N (lag ell = N + 1 - i):
+    if best_k == 1:
+        chron = [0.0] * (n - 1) + [1.0]
+    else:
+        ell_bar = 0.5 * (best_k + 1)
+        recent_desc = [
+            max(0.0, (1.0 / best_k) - best_alpha * (ell - ell_bar))
+            for ell in range(1, best_k + 1)
+        ]
+        s_w = math.fsum(recent_desc)
+        recent_desc = [v / s_w for v in recent_desc]
+        chron = [0.0] * (n - best_k) + list(reversed(recent_desc))
+
+    norm_sq = math.fsum(w * w for w in chron)
+    n_eff = 1.0 / max(1e-18, norm_sq)
+    exp_lag = math.fsum(chron[i] * (n - i) for i in range(n))
+    radius = rho * exp_lag + sigma_b * math.sqrt(norm_sq)
+    return DriftAwareWeightCertificate(
+        weights=tuple(chron),
+        active_window=best_k,
+        effective_sample_size=n_eff,
+        expected_lag=exp_lag,
+        risk_radius=radius,
+        drift_rate=rho,
+        beta=b_val,
+    )
+
+
+def estimate_episode_drift_rate(values: Sequence[float]) -> float:
+    """Multi-scale split-window estimator of per-step mean drift ``varrho >= 0``."""
+    m = len(values)
+    if m < 6:
+        return 0.0
+    vals = [float(v) for v in values]
+    overall_mu = math.fsum(vals) / m
+    var_est = math.fsum((v - overall_mu) ** 2 for v in vals) / max(1, m - 1)
+
+    best_rho = 0.0
+    scales = {m // 2, max(3, m // 4), max(3, m // 6)}
+    for w_len in scales:
+        if w_len < 3 or m - w_len < 3:
+            continue
+        # 1. Global prefix vs recent tail:
+        prefix = vals[:-w_len]
+        tail = vals[-w_len:]
+        mean_p = math.fsum(prefix) / len(prefix)
+        mean_t = math.fsum(tail) / len(tail)
+        se_pt = math.sqrt(var_est * (1.0 / len(prefix) + 1.0 / len(tail)))
+        gap_pt = 0.5 * m
+        rho_pt = max(0.0, abs(mean_t - mean_p) - 1.28 * se_pt) / max(1.0, gap_pt)
+        if rho_pt > best_rho:
+            best_rho = rho_pt
+
+        # 2. Local adjacent windows vals[-2*w_len : -w_len] vs vals[-w_len:] (catches U-turns):
+        if m >= 2 * w_len:
+            prev_w = vals[-2 * w_len : -w_len]
+            mean_prev = math.fsum(prev_w) / w_len
+            se_loc = math.sqrt(var_est * (2.0 / w_len))
+            rho_loc = max(0.0, abs(mean_t - mean_prev) - 1.28 * se_loc) / float(w_len)
+            if rho_loc > best_rho:
+                best_rho = rho_loc
+
+    return best_rho
+
+
+def evaluate_wrap_dro_bound(
+    losses: Sequence[float],
+    sensitivities: Sequence[float],
+    weights: Sequence[float] | None = None,
+    *,
+    eps_transport: float = 0.0,
+    tau_reweight: float = 0.0,
+    phi_second_deriv: float = 1.0,
+) -> dict[str, float]:
+    """Compute the two-budget OT-phi DRO first-order upper objective (Theorem 3.6, arXiv:2610.07162).
+
+    Decomposes distributional misspecification around weighted empirical law ``mu_w`` into:
+        ``V_WRAP(eps, tau) = L_bar_w + Upsilon_w * eps + sqrt(2 / phi''(1)) * sigma_w * sqrt(tau)``,
+    where ``sigma_w`` is the ``w``-weighted loss standard deviation (reweighting dispersion)
+    and ``Upsilon_w`` is the ``w``-weighted dual-norm gradient sensitivity (transport cost).
+    For KL divergence ``phi(t) = t ln t - t + 1``, ``phi''(1) == 1.0``.
+    """
+    n = len(losses)
+    if n == 0 or len(sensitivities) != n:
+        raise ValueError("losses and sensitivities must be non-empty with equal length")
+    eps = float(eps_transport)
+    tau = float(tau_reweight)
+    phi_curv = float(phi_second_deriv)
+    if eps < 0.0 or tau < 0.0 or phi_curv <= 0.0:
+        raise ValueError("eps_transport, tau_reweight >= 0 and phi_second_deriv > 0 required")
+
+    l_vec = [float(v) for v in losses]
+    g_vec = [abs(float(g)) for g in sensitivities]
+    if weights is None:
+        w_vec = [1.0 / n] * n
+    else:
+        if len(weights) != n:
+            raise ValueError("weights length must match losses")
+        raw_w = [max(0.0, float(w)) for w in weights]
+        s_w = math.fsum(raw_w)
+        if s_w <= 0.0:
+            raise ValueError("weights must have positive sum")
+        w_vec = [w / s_w for w in raw_w]
+
+    nominal = math.fsum(w_vec[i] * l_vec[i] for i in range(n))
+    var_w = math.fsum(w_vec[i] * ((l_vec[i] - nominal) ** 2) for i in range(n))
+    sigma_w = math.sqrt(max(0.0, var_w))
+    upsilon_w = math.fsum(w_vec[i] * g_vec[i] for i in range(n))
+
+    transport_term = upsilon_w * eps
+    reweight_term = math.sqrt(2.0 / phi_curv) * sigma_w * math.sqrt(tau)
+    return {
+        "nominal_loss": nominal,
+        "transport_penalty": transport_term,
+        "reweight_penalty": reweight_term,
+        "wrap_upper_loss": nominal + transport_term + reweight_term,
+        "weighted_std": sigma_w,
+        "weighted_sensitivity": upsilon_w,
+    }
+
+
 __all__ = [
     "AmbiguityMode",
     "ArchitectureSpec",
     "BASELINE_OPERATOR",
     "BregmanOperatorSpec",
+    "DriftAwareWeightCertificate",
     "EpisodeEvaluation",
     "GenerationCertificate",
     "ImmutableVerifierV0",
@@ -2135,12 +2340,15 @@ __all__ = [
     "TotalSimplexLearner",
     "VerifiedMetaOptimizer",
     "classify_stagnation",
+    "compute_drift_aware_weights",
     "cvar_dual_lower",
     "empirical_cvar_upper",
     "empirical_kl_dro_upper",
     "estimate_cvar_dual_eta",
+    "estimate_episode_drift_rate",
     "estimate_kl_dual_params",
     "evaluate_architecture_episode",
+    "evaluate_wrap_dro_bound",
     "kl_dro_fenchel_lower",
     "resolution_horizon",
     "stable_hash64",
