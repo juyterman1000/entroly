@@ -9,6 +9,9 @@ commit — not as a guarantee for another repository or workload.
 `entroly simulate` uses a local token estimate. Use provider-observed usage
 for a billing or production claim.
 
+For a repository case where the selector found the correct file and missed the
+required implementation, see the [Git watcher timeout case](benchmarks/watcher-context-case.md).
+
 ---
 
 ## Context Commit conformance

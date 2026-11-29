@@ -1,0 +1,55 @@
+{
+  "implementation_commit": "4463f8dfb929631fcdaaf263bbf820f59f545805",
+  "corpus_commit": "42324c50c3520e0e239220383014b41c54b805b9",
+  "native_build_commit": "93ff1181d45f125d8af6555e14b6c6940875954f",
+  "runtime": {
+    "platform": "Linux",
+    "python_version": "3.12.14",
+    "selector": "native QCCR"
+  },
+  "replay": {
+    "estimated_token_budget": 2000,
+    "indexed_fragments_after_filtering": 2350,
+    "gold_source_hits": 8,
+    "source_label_queries": 8,
+    "scoped_excerpt_hits": 1,
+    "scoped_excerpt_queries": 2
+  },
+  "watcher_result": {
+    "query": "how does the Python incremental watcher prevent git file discovery from hanging",
+    "source": "entroly/auto_index.py",
+    "source_retained": true,
+    "retained": false,
+    "matched_evidence": [],
+    "missing_evidence": [
+      "temporary_file_capture",
+      "stdout_redirected",
+      "bounded_wait",
+      "timeout_handling",
+      "process_tree_termination"
+    ],
+    "missing_from_index": [],
+    "tokens_used": 1907
+  },
+  "expected_evidence": {
+    "temporary_file_capture": "tempfile.TemporaryFile(mode=\"w+b\") as capture",
+    "stdout_redirected": "stdout=capture",
+    "bounded_wait": "proc.wait(timeout=timeout)",
+    "timeout_handling": "except subprocess.TimeoutExpired:",
+    "process_tree_termination": "_terminate_process_tree(proc)"
+  },
+  "direct_source_read": {
+    "path": "entroly/auto_index.py",
+    "line_start": 266,
+    "line_end": 316,
+    "starting_point": "known_path_and_line_range",
+    "matched_evidence": [
+      "temporary_file_capture",
+      "stdout_redirected",
+      "bounded_wait",
+      "timeout_handling",
+      "process_tree_termination"
+    ],
+    "excerpt_sha256": "66aad94027f42468a9c75aab6b20d48b2435904128b0f2d14ab2e19d76b36e4c"
+  }
+}
