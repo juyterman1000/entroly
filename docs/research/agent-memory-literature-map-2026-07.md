@@ -115,3 +115,13 @@ knapsack optimization, memory, skills, or world models.
 Public language should advance only when a preregistered track passes. A
 selection-score result cannot be promoted into an answer-quality, cost, or
 world-model claim.
+
+## November 2026 follow-up on cross-agent experience
+
+The shared-memory writer adapts XferAgent's rule for ambiguous matches. An
+exact content match still deduplicates. With multiple distinct notes within
+six SimHash bits, the closest must lead the runner-up by at least two bits
+before Entroly suppresses the new note. This local heuristic preserves
+ambiguous contributions at the cost of storing some redundant notes. The
+two-bit margin is an engineering choice and has yet to be calibrated on
+real agent workloads. [XferAgent, section 3.2](https://arxiv.org/pdf/2610.19581)
