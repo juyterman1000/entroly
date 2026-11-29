@@ -45,8 +45,15 @@ from entroly.verified_meta_optimizer import (
     TaskRegimeFamily,
     VerifiedMetaOptimizer,
     classify_stagnation,
+    cvar_dual_lower,
+    empirical_cvar_upper,
+    empirical_kl_dro_upper,
+    estimate_cvar_dual_eta,
+    estimate_kl_dual_params,
     evaluate_architecture_episode,
+    kl_dro_fenchel_lower,
     resolution_horizon,
+    stable_hash64,
     verify_operator_totality,
 )
 
@@ -130,7 +137,7 @@ def test_h2_star_family_wise_false_promotion_control_under_placebo_null():
     def noisy_null_eval(arch: ArchitectureSpec, ep: TaskEpisode) -> EpisodeEvaluation:
         # Both candidate and incumbent have IDENTICAL true capability distributions;
         # small independent measurement noise creates opportunity for multiple-testing p-hacking.
-        h = hash((arch.operator.eta_base, ep.adapt_noise[0][0], ep.regime_name))
+        h = stable_hash64((arch.operator.eta_base, ep.adapt_noise[0][0], ep.regime_name))
         jitter = ((h & 0xFFFF) / 65535.0 - 0.5) * 0.18
         u = max(0.0, min(1.0, 0.65 + jitter))
         return EpisodeEvaluation(0.65, u, u, u, u, u, (0.70, 0.70, 0.70, 0.70, 0.70))
@@ -272,3 +279,140 @@ def test_theorem_e_stagnation_taxonomy_and_online_prism_integration():
     prism.rollback_verified_operator()
     w_back = prism.observe(0.5, None)
     assert abs(sum(w_back.values()) - 1.0) < 1e-6
+
+
+def test_theorem_f_cvar_and_kl_primal_dual_sandwich_inequalities_and_certification():
+    """Theorem F: Verify non-asymptotic Primal-Dual Sandwich bias directions,
+    null FWER safety, and positive shock-tail certification for CVaR and KL-DRO."""
+    rng = random.Random(20261126)
+    pop = [0.25 if rng.random() < 0.25 else 0.82 for _ in range(4000)]
+
+    # True population CVaR_{0.70} and KL_{0.25} approximated on large population:
+    true_cvar = empirical_cvar_upper(pop, 0.70)
+    true_kl = empirical_kl_dro_upper(pop, 0.25)
+
+    eta_fixed = estimate_cvar_dual_eta(pop[:40], 0.70)
+    beta_fixed, kl_eta_fixed = estimate_kl_dual_params(pop[:40], 0.25)
+
+    cvar_lows, cvar_ups = [], []
+    kl_lows, kl_ups = [], []
+    for _ in range(300):
+        batch = [pop[rng.randrange(len(pop))] for _ in range(12)]
+        cvar_lows.append(cvar_dual_lower(batch, eta_fixed, 0.70))
+        cvar_ups.append(empirical_cvar_upper(batch, 0.70))
+        kl_lows.append(kl_dro_fenchel_lower(batch, beta_fixed, kl_eta_fixed, 0.25))
+        kl_ups.append(empirical_kl_dro_upper(batch, 0.25))
+
+    # Sandwich direction: E[dual_lower] <= J_true <= E[empirical_upper]
+    assert sum(cvar_lows) / len(cvar_lows) <= true_cvar + 0.005
+    assert sum(cvar_ups) / len(cvar_ups) >= true_cvar - 0.005
+    assert sum(kl_lows) / len(kl_lows) <= true_kl + 0.005
+    assert sum(kl_ups) / len(kl_ups) >= true_kl - 0.005
+
+    # End-to-end Stage-1 + Stage-2 certification on unlabeled mixture Pi_0:
+    family = TaskRegimeFamily(dims=4, horizon=36)
+    init_arch = ArchitectureSpec(init_weights=(0.25, 0.25, 0.25, 0.25), operator=BASELINE_OPERATOR)
+    upgraded_arch = ArchitectureSpec(
+        init_weights=(0.25, 0.25, 0.25, 0.25),
+        operator=BregmanOperatorSpec("natural_score", "adagrad_rms", "surprise_adaptive", "none"),
+    )
+
+    for amb_mode, rho_val in (("cvar", 0.55), ("kl", 0.08)):
+        verifier = ImmutableVerifierV0(
+            family,
+            capability_floors=(0.40, 0.42, 0.42, 0.42, 0.38),
+            total_delta=0.05,
+            max_confirm_samples=260,
+            confirm_seed=424242,
+            ambiguity_mode=amb_mode,  # type: ignore[arg-type]
+            ambiguity_rho=rho_val,
+            mixture_gamma=0.45,
+            minibatch_size=14,
+        )
+        verifier.initialize(init_arch)
+        cert = verifier.certify_and_maybe_promote(upgraded_arch, mode="operator")
+        assert cert.ambiguity_mode == amb_mode
+        assert cert.promoted is True, f"{amb_mode} failed to certify: {cert.diagnosis}, e={cert.regime_e_max}"
+        assert cert.confirm_minimax_gain > 0.0
+
+
+def test_mode2_architecture_cooptimization_vs_mode1_frozen_state():
+    """Verify Mode 1 locks (init_weights, explore_temperature) while Mode 2 certifies
+    joint (init_weights, operator, explore_temperature) improvements across generations."""
+    family = TaskRegimeFamily(dims=4, horizon=36)
+    # Start from a poorly calibrated legacy prior & over-noisy exploration temperature:
+    skewed_init = ArchitectureSpec(
+        init_weights=(0.64, 0.12, 0.12, 0.12),
+        operator=BASELINE_OPERATOR,
+        explore_temperature=2.10,
+    )
+
+    v_mode1 = ImmutableVerifierV0(
+        family,
+        capability_floors=(0.38, 0.40, 0.40, 0.35, 0.38),
+        total_delta=0.05,
+        max_confirm_samples=160,
+        confirm_seed=919191,
+    )
+    v_mode1.initialize(skewed_init)
+    opt1 = VerifiedMetaOptimizer(v_mode1, family, explore_seed=121212)
+    _, c1 = opt1.step_generation(mode="operator", ids_budget=36)
+    assert v_mode1.incumbent.init_weights == skewed_init.init_weights
+    assert v_mode1.incumbent.explore_temperature == skewed_init.explore_temperature
+
+    v_mode2 = ImmutableVerifierV0(
+        family,
+        capability_floors=(0.38, 0.40, 0.40, 0.35, 0.38),
+        total_delta=0.05,
+        max_confirm_samples=180,
+        confirm_seed=919191,
+    )
+    v_mode2.initialize(skewed_init)
+    opt2 = VerifiedMetaOptimizer(v_mode2, family, explore_seed=121212)
+    _, cert_m2 = opt2.step_generation(mode="architecture", ids_budget=36)
+    assert cert_m2.promoted is True
+    # Mode 2 unlocks prior and/or exploration temperature calibration alongside operator:
+    inc2 = v_mode2.incumbent
+    assert (
+        inc2.init_weights != skewed_init.init_weights
+        or inc2.explore_temperature != skewed_init.explore_temperature
+    )
+    # Verify hash chain integrity across multi-generation trajectory:
+    _, cert_m2_g2 = opt2.step_generation(mode="architecture", ids_budget=30)
+    assert cert_m2_g2.prev_cert_digest == cert_m2.cert_digest
+
+
+def test_task_sampling_is_reproducible_across_processes_with_different_hash_salts():
+    """Certificates must be reproducible: regime sampling may not depend on PYTHONHASHSEED."""
+    import os
+    import subprocess
+    import sys
+
+    code = (
+        "from entroly.verified_meta_optimizer import TaskRegimeFamily as F;"
+        "f=F();e=f.sample_regime('abrupt_regime_switch',12345);"
+        "print(repr(e.adapt_noise[0]), e.eval_final_target)"
+    )
+    outs = set()
+    for salt in ("0", "1", "987654"):
+        env = dict(os.environ, PYTHONHASHSEED=salt)
+        res = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, check=True)
+        outs.add(res.stdout.strip())
+    assert len(outs) == 1
+
+
+def test_kl_upper_envelope_dominates_dual_objective_on_dense_beta_grid():
+    """empirical_kl_dro_upper must upper-bound g_B(beta) for ALL beta > 0 (needed for Theorem F)."""
+    import math as _m
+
+    rng = random.Random(7)
+    for rho in (0.02, 0.08, 0.25, 1.0, 3.0):
+        for _ in range(25):
+            batch = [rng.random() ** rng.choice((0.3, 1.0, 3.0)) for _ in range(rng.randrange(2, 20))]
+            env = empirical_kl_dro_upper(batch, rho)
+            u_min = min(batch)
+            for i in range(-60, 41):
+                beta = 10.0 ** (i / 10.0)
+                z = sum(_m.exp(-(u - u_min) / beta) for u in batch) / len(batch)
+                g = u_min - beta * _m.log(z) - beta * rho
+                assert env >= min(1.0, g) - 1e-9
