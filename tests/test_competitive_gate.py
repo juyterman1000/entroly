@@ -110,9 +110,7 @@ def test_one_catastrophic_task_is_bounded_even_in_a_large_suite():
     # Both summaries absorb a lone outlier once the suite is big enough. At 300
     # tasks 30% cheaper, a single task costing 25x leaves the median untouched
     # and still clears the aggregate threshold (0.219 >= 0.20); only the
-    # worst-case bound refuses it. The headroom is narrow -- 31x would fail the
-    # aggregate too -- which is why the bound is worth having rather than
-    # relying on the total to notice.
+    # worst-case bound catches it. At 31x the aggregate would also fail.
     data = []
     for i in range(300):
         data += pair(f"t{i}", base_cost=1, cand_cost=.7)
@@ -236,7 +234,7 @@ def test_a_zero_baseline_task_cannot_hide_material_candidate_spend():
     `per_task` filters on a positive baseline, so a task where the baseline
     spent nothing contributed no ratio -- not to the median, not to the improved
     fraction, and not to the worst-case bound that exists to catch exactly this.
-    Its spend still landed in the totals, so it only needed suite headroom.
+    Savings on other tasks could still offset its spend in the totals.
 
     The attack: 2000 dollars, 170k input tokens and 11.5 days of wall clock
     against a zero baseline, while the worst-case field reported +0.9.
