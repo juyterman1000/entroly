@@ -7,6 +7,26 @@
 <p align="center">Select context for coding agents and LLM apps, recover omitted evidence, check answers
 against source, and pick up work in another agent.</p>
 
+## Which line was left out?
+
+An agent can see where checkout starts and still miss the line that rounds the
+invoice. In this staged two-file example, a 20-token budget leaves `tax.py` out
+of the selected context. The Entroly receipt records why it was omitted and
+lets you recover and verify the exact source span from a local store.
+
+[Download the Python demo](examples/missing_line_demo.py?raw=true) and run these
+commands from the download folder.
+
+```bash
+python -m pip install "entroly==1.0.91"
+python missing_line_demo.py
+```
+
+Look for `Omitted: tax.py (budget_limit)` and `Recovered tax.py exactly`. The
+demo uses only its built-in fixture and a temporary store. It runs without an
+agent, a provider API key, or access to your repository. To try Entroly on your
+own code, [follow the local install and verification steps](#install).
+
 <p align="center">
   <b><a href="docs/assets/proof_local.mp4">Watch the local demo</a> · <a href="#quickstart--by-how-you-work">Connect your agent</a> · <a href="docs/agent-continuity.md">Resume interrupted work</a> · <a href="#benchmarks">Review the benchmarks</a></b>
 </p>
@@ -14,9 +34,6 @@ against source, and pick up work in another agent.</p>
 <p align="center">
   <a href="docs/assets/proof_local.mp4"><img src="docs/assets/proof_local.gif" width="700" alt="Terminal demo of local indexing, token-budget selection, and exact source recovery"></a>
 </p>
-
-<p align="center"><code>pip install -U entroly</code> &nbsp;·&nbsp; <code>entroly verify-claims</code> &nbsp;·&nbsp; <code>entroly simulate</code><br>
-<sub>Replay the local checks with <code>verify-claims</code> or estimate token savings on your repo with <code>simulate</code>. No model API key needed.</sub></p>
 
 <p align="center">
   <sub>Open source. Works through VS Code, Claude Code, Cursor, Codex, OpenClaw, GitHub Copilot, Aider, and OpenAI/Anthropic-compatible apps.</sub>

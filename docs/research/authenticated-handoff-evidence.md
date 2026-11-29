@@ -220,8 +220,17 @@ The trace is marked incomplete, and the result is never reused, in these cases:
   keeps its pid;
 - a lost trace event;
 - an environment that was enumerated;
+- an observed socket operation such as a connect attempt, bind, or name
+  lookup (`unbound-network-activity`). The tracer saves an occurrence marker
+  without socket arguments or response data;
 - an input modified or replaced by the run;
 - an input whose size or mtime changed during the run.
+
+Records created before socket auditing are still readable as historical
+results. A fresh run is required before the current policy can authorize
+reuse. The socket guard covers the listed [CPython audit events](https://docs.python.org/3/library/audit_events.html)
+observed by the tracer. Network operations that do not emit those events,
+including direct native calls, remain outside its coverage.
 
 Known conservative behaviour (a correct but redundant rerun):
 
@@ -229,6 +238,8 @@ Known conservative behaviour (a correct but redundant rerun):
 - Presentation variables pytest reads (`COLUMNS`, `NO_COLOR`).
 - Any package install in the environment.
 - Every `PYTHON*` start-up variable.
+- Audited socket operations in fixtures with otherwise fixed inputs, such as
+  a loopback test server or a numeric resolver lookup.
 
 ## 6. Security and privacy review notes
 
