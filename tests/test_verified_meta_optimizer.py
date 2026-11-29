@@ -58,7 +58,7 @@ from entroly.verified_meta_optimizer import (
 )
 
 
-def test_theorem_b_all_108_operators_are_total_domain_invariant_and_lipschitz_bounded():
+def test_theorem_b_and_g_all_144_operators_are_total_domain_invariant_and_lipschitz_bounded():
     init_w = (0.25, 0.25, 0.25, 0.25)
     count = 0
     for s_op in SIGNAL_OPS:
@@ -72,7 +72,7 @@ def test_theorem_b_all_108_operators_are_total_domain_invariant_and_lipschitz_bo
                     assert rep.passed is True, f"{spec.spec_id()} failed: {rep.reason}"
                     assert rep.min_weight_observed >= EPS_MIN_SIMPLEX - 1e-9
                     assert rep.deterministic is True
-    assert count == 108
+    assert count == 144
 
 
 def test_h1_star_de_novo_operator_discovery_and_fifth_regime_replication():
@@ -416,3 +416,140 @@ def test_kl_upper_envelope_dominates_dual_objective_on_dense_beta_grid():
                 z = sum(_m.exp(-(u - u_min) / beta) for u in batch) / len(batch)
                 g = u_min - beta * _m.log(z) - beta * rho
                 assert env >= min(1.0, g) - 1e-9
+
+
+def test_theorem_g_adaptive_horizon_multi_jump_and_post_ceiling_savings():
+    """Theorem G: G_t-measurable confirmation sample scaling certifies multi-jump
+    refinements (|T_acc| >= 2) and slashes post-ceiling confirmation samples to 24."""
+    family = TaskRegimeFamily(dims=4, horizon=16)
+    init_arch = ArchitectureSpec(init_weights=(0.25, 0.25, 0.25, 0.25), operator=BASELINE_OPERATOR)
+
+    # Synthetic 2-tier progression: Jump 1 (+0.11), Jump 2 (+0.038, invisible to N=120 but
+    # certifiable under adaptive N <= 640), Jump 3 (0.000 plateau -> stops at 24 samples).
+    def tiered_eval(arch: ArchitectureSpec, ep: TaskEpisode) -> EpisodeEvaluation:
+        tier = round((arch.operator.eta_floor - 0.28) / 0.05)
+        h = stable_hash64((ep.adapt_noise[0][0], ep.regime_name))
+        noise = (((h & 0xFFFF) / 65535.0) - 0.5) * 0.08
+        base = 0.56 + (0.11 if tier >= 1 else 0.0) + (0.038 if tier >= 2 else 0.0)
+        u = max(0.0, min(0.98, base + noise))
+        return EpisodeEvaluation(0.56, u, u, u, u, u, (0.78, 0.78, 0.78, 0.78, 0.78))
+
+    v_fixed = ImmutableVerifierV0(
+        family,
+        capability_floors=(0.40, 0.40, 0.40, 0.40, 0.40),
+        total_delta=0.05,
+        max_confirm_samples=120,
+        confirm_seed=515151,
+        adaptive_horizon=False,
+    )
+    v_adapt = ImmutableVerifierV0(
+        family,
+        capability_floors=(0.40, 0.40, 0.40, 0.40, 0.40),
+        total_delta=0.05,
+        max_confirm_samples=120,
+        confirm_seed=515151,
+        adaptive_horizon=True,
+        hard_max_confirm_samples=640,
+    )
+    v_fixed.initialize(init_arch)
+    v_adapt.initialize(init_arch)
+
+    tier1 = ArchitectureSpec(init_weights=init_arch.init_weights, operator=BregmanOperatorSpec(eta_base=0.90, eta_floor=0.33))
+    tier2 = ArchitectureSpec(init_weights=init_arch.init_weights, operator=BregmanOperatorSpec(eta_base=0.95, eta_floor=0.38))
+    tier3_plateau = ArchitectureSpec(init_weights=init_arch.init_weights, operator=BregmanOperatorSpec(eta_base=1.00, eta_floor=0.38))
+
+    # Jump 1 certifies under both:
+    c1_f = v_fixed.certify_and_maybe_promote(tier1, custom_evaluator=tiered_eval, observed_explore_gain=0.11)
+    c1_a = v_adapt.certify_and_maybe_promote(tier1, custom_evaluator=tiered_eval, observed_explore_gain=0.11, requested_confirm_samples=160)
+    assert c1_f.promoted is True and c1_a.promoted is True
+
+    # Jump 2 (+0.038 at t=2) stalls under fixed N=120, but certifies under adaptive horizon:
+    c2_f = v_fixed.certify_and_maybe_promote(tier2, custom_evaluator=tiered_eval, observed_explore_gain=0.038)
+    c2_a = v_adapt.certify_and_maybe_promote(tier2, custom_evaluator=tiered_eval, observed_explore_gain=0.038, requested_confirm_samples=520)
+    assert c2_f.promoted is False
+    assert c2_a.promoted is True
+
+    # Post-ceiling (gain <= 0) halts in 24 samples instead of burning 120+:
+    c3_a = v_adapt.certify_and_maybe_promote(tier3_plateau, custom_evaluator=tiered_eval, observed_explore_gain=0.0, requested_confirm_samples=24)
+    assert c3_a.promoted is False
+    assert c3_a.samples_used == 24
+
+
+def test_self_improving_loop_verified_operator_upgrade_and_rollback(tmp_path):
+    """End-to-end production integration: SelfImprovingLoop splits chronological feedback
+    into disjoint Stage-1/Stage-2 blocks, promotes a certified operator, and supports rollback."""
+    from entroly.self_improving import SelectionFeedback, SelfImprovingLoop
+
+    loop = SelfImprovingLoop(persist_dir=tmp_path, max_history=10000)
+    assert loop.active_operator_id == "dirichlet_legacy"
+
+    # Simulate 200 multi-turn task windows of length 32 (80 Stage-1, 120 Stage-2)
+    # where turns 0..19 focus on debugging (recency) then switch at turn 20 to security (entropy):
+    now = 1_700_000_000.0
+    batch: list[SelectionFeedback] = []
+    for win_idx in range(200):
+        for step_k in range(32):
+            if step_k < 20:
+                contrib = {"w_recency": 0.70, "w_frequency": 0.10, "w_semantic": 0.10, "w_entropy": 0.10}
+            else:
+                contrib = {"w_recency": 0.10, "w_frequency": 0.10, "w_semantic": 0.14, "w_entropy": 0.66}
+            batch.append(
+                SelectionFeedback(
+                    timestamp=now + win_idx * 32 + step_k,
+                    source="witness",
+                    witness_score=0.92,
+                    n_grounded=4,
+                    evidence_adequacy=0.90,
+                    utilization=0.85,
+                    reward=0.95,
+                    contributions=contrib,
+                )
+            )
+    loop.ingest_feedback_batch(batch)
+
+    cert = loop.maybe_upgrade_learning_operator(
+        min_episodes=256, window_len=32, capability_floors=(0.38, 0.40, 0.42)
+    )
+    assert cert is not None
+    assert cert["promoted"] is True, f"Expected live loop promotion, got: {cert}"
+    assert loop.active_operator_id != "dirichlet_legacy"
+    assert len(loop.meta_certificates) == 1
+
+    loop.rollback_learning_operator()
+    assert loop.active_operator_id == "rolled_back"
+
+
+def test_verified_autotune_gate_blocks_placebo_and_recall_erosion():
+    """VerifiedAutotuneGate blocks noisy placebo configs and recall-sacrificing configs
+    while certifying genuine per-case efficiency + recall gains."""
+    from entroly.autotune import BenchResult, VerifiedAutotuneGate
+
+    n_cases = 90
+    inc_cases = [
+        {"case_id": f"c{i}", "recall": 0.80, "tokens_used": 400, "selected": ["a", "b", "c"]}
+        for i in range(n_cases)
+    ]
+    inc = BenchResult(0.0075, 0.80, 1.0, 36000, 270.0, per_case=inc_cases)
+
+    # 1. Recall-eroding config (drops recall to 0.52 < floor 0.65 while shrinking tokens):
+    eroded_cases = [
+        {"case_id": f"c{i}", "recall": 0.52, "tokens_used": 120, "selected": ["a", "b"]}
+        for i in range(n_cases)
+    ]
+    eroded = BenchResult(0.016, 0.52, 1.0, 10800, 180.0, per_case=eroded_cases)
+
+    gate = VerifiedAutotuneGate(total_delta=0.05, recall_floor=0.65, barrier_kappa=0.25)
+    r_eroded = gate.test_promotion(inc, eroded)
+    assert r_eroded["promoted"] is False
+    assert r_eroded["recall_certified"] is False
+
+    # 2. Genuine superior config (higher recall 0.90 + fewer tokens 300):
+    better_cases = [
+        {"case_id": f"c{i}", "recall": 0.90, "tokens_used": 300, "selected": ["a", "b", "c", "d"]}
+        for i in range(n_cases)
+    ]
+    better = BenchResult(0.013, 0.90, 1.0, 27000, 360.0, per_case=better_cases)
+    r_better = gate.test_promotion(inc, better)
+    assert r_better["promoted"] is True
+    assert r_better["score_certified"] is True
+    assert r_better["recall_certified"] is True

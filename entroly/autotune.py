@@ -1872,3 +1872,107 @@ class DreamingLoop:
             except Exception as exc:
                 result["world_model"] = {"ready": False, "error": str(exc)}
         return result
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# ANYTIME-VALID SEQUENTIAL PROMOTION GATE FOR AUTOTUNE (MFRI / VILLE)
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class VerifiedAutotuneGate:
+    """Sequential ONS betting e-process gate preventing multi-iteration benchmark p-hacking.
+
+    Replaces uncalibrated ``score > best_score`` acceptance across ``T`` autotune
+    proposals with summable Basel error spending ``delta_t = 6 * delta / (pi^2 * t^2)``
+    split between:
+    1. Paired per-case efficiency-recall composite gain ``E[s_cand - s_inc] > 0``, and
+    2. Paired per-case recall control-barrier margin ``(r_cand - r_min) >= (1 - kappa)(r_inc - r_min)``
+       enforcing simultaneous high-probability floor invariance ``E[recall] >= recall_floor``.
+    """
+
+    def __init__(
+        self,
+        *,
+        total_delta: float = 0.05,
+        recall_floor: float = 0.60,
+        barrier_kappa: float = 0.25,
+    ) -> None:
+        if not 0.0 < total_delta < 1.0:
+            raise ValueError("total_delta must lie in (0, 1)")
+        if not 0.0 < recall_floor < 1.0:
+            raise ValueError("recall_floor must lie in (0, 1)")
+        if not 0.0 < barrier_kappa < 1.0:
+            raise ValueError("barrier_kappa must lie in (0, 1)")
+        self.total_delta = float(total_delta)
+        self.recall_floor = float(recall_floor)
+        self.barrier_kappa = float(barrier_kappa)
+        self._generation = 0
+
+    @property
+    def generation(self) -> int:
+        return self._generation
+
+    @staticmethod
+    def _case_utility(case_entry: dict[str, Any]) -> float:
+        recall = max(0.0, min(1.0, float(case_entry.get("recall", 0.0))))
+        tokens = max(1, int(case_entry.get("tokens_used", 1)))
+        n_sel = len(case_entry.get("selected", ()))
+        eff_proxy = min(1.0, (n_sel / tokens) * 120.0) if n_sel > 0 else 0.0
+        return max(0.0, min(1.0, 0.70 * recall + 0.30 * eff_proxy))
+
+    def test_promotion(
+        self,
+        incumbent: BenchResult,
+        candidate: BenchResult,
+    ) -> dict[str, Any]:
+        """Test paired per-case outcomes of ``candidate`` vs ``incumbent`` at generation ``t``."""
+        from .e_value import BettingEProcess
+
+        self._generation += 1
+        t = self._generation
+        delta_t = (6.0 * self.total_delta) / ((math.pi ** 2) * (t ** 2))
+        delta_score = 0.50 * delta_t
+        delta_recall = 0.50 * delta_t
+
+        inc_map = {str(c.get("case_id", idx)): c for idx, c in enumerate(incumbent.per_case)}
+        cand_map = {str(c.get("case_id", idx)): c for idx, c in enumerate(candidate.per_case)}
+        shared_ids = [cid for cid in inc_map if cid in cand_map]
+
+        score_proc = BettingEProcess(null_risk=0.50, delta=delta_score, max_bet_fraction=0.75)
+        lo_b = -self.recall_floor - (1.0 - self.barrier_kappa) * (1.0 - self.recall_floor)
+        span_b = 2.0 - self.barrier_kappa
+        recall_proc = BettingEProcess(
+            null_risk=(-lo_b) / span_b,
+            delta=delta_recall,
+            max_bet_fraction=0.75,
+        )
+
+        diffs: list[float] = []
+        for cid in shared_ids:
+            ic = inc_map[cid]
+            cc = cand_map[cid]
+            u_i = self._case_utility(ic)
+            u_c = self._case_utility(cc)
+            diffs.append(u_c - u_i)
+            score_proc.update(max(0.0, min(1.0, 0.5 * (1.0 + u_c - u_i))))
+
+            r_i = max(0.0, min(1.0, float(ic.get("recall", 0.0))))
+            r_c = max(0.0, min(1.0, float(cc.get("recall", 0.0))))
+            b_val = (r_c - self.recall_floor) - (1.0 - self.barrier_kappa) * (r_i - self.recall_floor)
+            recall_proc.update(max(0.0, min(1.0, (b_val - lo_b) / span_b)))
+
+            if score_proc.rejected and recall_proc.rejected:
+                break
+
+        promoted = score_proc.rejected and recall_proc.rejected
+        return {
+            "generation": t,
+            "promoted": promoted,
+            "cases_evaluated": len(diffs),
+            "mean_utility_gain": round(sum(diffs) / max(1, len(diffs)), 6),
+            "score_e_max": round(score_proc.max_wealth, 6),
+            "recall_barrier_e_max": round(recall_proc.max_wealth, 6),
+            "score_certified": score_proc.rejected,
+            "recall_certified": recall_proc.rejected,
+            "delta_total": round(delta_t, 8),
+        }

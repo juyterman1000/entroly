@@ -49,7 +49,9 @@ from .e_value import BettingEProcess
 SignalOp = Literal[
     "raw_reinforce", "natural_score", "momentum_score", "optimistic_score"
 ]
-PrecondOp = Literal["identity", "adagrad_rms", "fisher_clamped"]
+PrecondOp = Literal[
+    "identity", "adagrad_rms", "fisher_clamped", "sherman_morrison_kalman"
+]
 StepOp = Literal["robbins_monro", "constant_floor", "surprise_adaptive"]
 PlasticityOp = Literal["none", "fixed_decay", "surprise_homeostasis"]
 PromotionMode = Literal["operator", "architecture"]
@@ -61,7 +63,12 @@ SIGNAL_OPS: tuple[SignalOp, ...] = (
     "momentum_score",
     "optimistic_score",
 )
-PRECOND_OPS: tuple[PrecondOp, ...] = ("identity", "adagrad_rms", "fisher_clamped")
+PRECOND_OPS: tuple[PrecondOp, ...] = (
+    "identity",
+    "adagrad_rms",
+    "fisher_clamped",
+    "sherman_morrison_kalman",
+)
 STEP_OPS: tuple[StepOp, ...] = ("robbins_monro", "constant_floor", "surprise_adaptive")
 PLASTICITY_OPS: tuple[PlasticityOp, ...] = (
     "none",
@@ -251,6 +258,7 @@ class TotalSimplexLearner:
         self._momentum = [0.0] * self.d
         self._prev_grad = [0.0] * self.d
         self._sq_grad_ema = [0.10] * self.d
+        self._kalman_dir = [0.0] * self.d
 
     @property
     def weights(self) -> tuple[float, ...]:
@@ -297,23 +305,45 @@ class TotalSimplexLearner:
             scale_u = U_MAX_NORM / norm_u
             u = [v * scale_u for v in u]
 
-        # 2. Spectral-clamped diagonal preconditioner D_k in [D_MIN_EIG, D_MAX_EIG]
+        # 2. Spectral-clamped preconditioner D_k in [D_MIN_EIG, D_MAX_EIG + NU_SM] (Theorems B & G)
         for i in range(self.d):
             self._sq_grad_ema[i] = 0.90 * self._sq_grad_ema[i] + 0.10 * (
                 inst_score[i] ** 2
             )
+            self._kalman_dir[i] = 0.80 * self._kalman_dir[i] + 0.20 * inst_score[i]
+
         if self.spec.preconditioner_op == "identity":
-            diag_d = [1.0] * self.d
+            precond_u = list(u)
         elif self.spec.preconditioner_op == "adagrad_rms":
             diag_d = [
                 _clip(math.sqrt(self._sq_grad_ema[i] + 0.04), D_MIN_EIG, D_MAX_EIG)
                 for i in range(self.d)
             ]
-        else:  # fisher_clamped: Fisher metric on simplex has diag ~ theta_i
+            precond_u = [u[i] / diag_d[i] for i in range(self.d)]
+        elif self.spec.preconditioner_op == "fisher_clamped":
             diag_d = [
                 _clip(self._theta[i] * self.d, D_MIN_EIG, D_MAX_EIG)
                 for i in range(self.d)
             ]
+            precond_u = [u[i] / diag_d[i] for i in range(self.d)]
+        else:  # sherman_morrison_kalman: (D_0 + nu * q q^T)^{-1} u in O(d) time
+            diag_d = [
+                _clip(math.sqrt(self._sq_grad_ema[i] + 0.04), D_MIN_EIG, D_MAX_EIG)
+                for i in range(self.d)
+            ]
+            q_norm = math.sqrt(sum(v * v for v in self._kalman_dir))
+            q_vec = (
+                [v / q_norm for v in self._kalman_dir]
+                if q_norm > 1.0
+                else list(self._kalman_dir)
+            )
+            nu_sm = 0.85  # 0 <= nu_sm <= 1.50 => D_k >= D_0 >= D_MIN_EIG * I
+            w_u = [u[i] / diag_d[i] for i in range(self.d)]
+            w_q = [q_vec[i] / diag_d[i] for i in range(self.d)]
+            q_dot_wu = sum(q_vec[i] * w_u[i] for i in range(self.d))
+            q_dot_wq = max(0.0, sum(q_vec[i] * w_q[i] for i in range(self.d)))
+            sm_coeff = (nu_sm * q_dot_wu) / (1.0 + nu_sm * q_dot_wq)
+            precond_u = [w_u[i] - sm_coeff * w_q[i] for i in range(self.d)]
 
         # 3. Bounded step schedule eta_k in [0, ETA_MAX]
         rm_eta = self.spec.eta_base / math.sqrt(k + 1.0)
@@ -347,7 +377,7 @@ class TotalSimplexLearner:
         raw_dual = [
             (1.0 - gamma) * log_theta[i]
             + gamma * self._anchor_dual[i]
-            + eta * (u[i] / diag_d[i])
+            + eta * precond_u[i]
             for i in range(self.d)
         ]
         max_bound = math.log(1.0 / self.eps_min) + (ETA_MAX * U_MAX_NORM) / D_MIN_EIG
@@ -999,6 +1029,8 @@ class ImmutableVerifierV0:
         ambiguity_rho: float = 0.25,
         mixture_gamma: float = 0.30,
         minibatch_size: int = 12,
+        adaptive_horizon: bool = False,
+        hard_max_confirm_samples: int = 640,
     ) -> None:
         if not 0.0 < total_delta < 1.0:
             raise ValueError("total_delta must be in (0, 1)")
@@ -1018,6 +1050,8 @@ class ImmutableVerifierV0:
         self._total_delta = total_delta
         self._transfer_share = transfer_budget_share
         self._max_samples = max(10, int(max_confirm_samples))
+        self.adaptive_horizon: bool = bool(adaptive_horizon)
+        self._hard_max_samples: int = max(self._max_samples, int(hard_max_confirm_samples))
         self._confirm_rng = random.Random(confirm_seed)
         self.ambiguity_mode: AmbiguityMode = ambiguity_mode
         self.ambiguity_rho: float = (
@@ -1050,13 +1084,14 @@ class ImmutableVerifierV0:
         return tuple(self._kappas)
 
     def upcoming_budgets(self) -> tuple[float, float, int]:
-        """Read-only ``(delta_transfer, delta_per_barrier, N_max)`` for generation ``t + 1``."""
+        """Read-only ``(delta_transfer, delta_per_barrier, N_max_cap)`` for generation ``t + 1``."""
         t = self._generation + 1
         delta_total = (6.0 * self._total_delta) / ((math.pi ** 2) * (t ** 2))
+        cap = self._hard_max_samples if self.adaptive_horizon else self._max_samples
         return (
             self._transfer_share * delta_total,
             ((1.0 - self._transfer_share) * delta_total) / len(self._floors),
-            self._max_samples,
+            cap,
         )
 
     def initialize(self, initial_arch: ArchitectureSpec) -> StaticVerificationReport:
@@ -1089,11 +1124,16 @@ class ImmutableVerifierV0:
         observed_explore_gain: float = 0.0,
         cvar_dual_eta: float | None = None,
         kl_dual_params: tuple[float, float] | None = None,
+        requested_confirm_samples: int | None = None,
         custom_evaluator: Callable[[ArchitectureSpec, TaskEpisode], EpisodeEvaluation]
         | None = None,
     ) -> GenerationCertificate:
-        """Execute Stage-2 independent confirmation (Unified Theorem 1* + Theorem F)."""
+        """Execute Stage-2 independent confirmation (Unified Theorem 1* + Theorems F & G)."""
         incumbent = self.incumbent
+        if requested_confirm_samples is not None and self.adaptive_horizon:
+            step_cap = max(20, min(self._hard_max_samples, int(requested_confirm_samples)))
+        else:
+            step_cap = self._max_samples
         if mode == "operator":
             # Mode 1: enforce frozen init_weights and explore_temperature!
             candidate = ArchitectureSpec(
@@ -1167,7 +1207,7 @@ class ImmutableVerifierV0:
             regime_u_sums = {r: 0.0 for r in regimes}
             inc_witness_sum = 0.0
 
-            for step_idx in range(1, self._max_samples + 1):
+            for step_idx in range(1, step_cap + 1):
                 samples = step_idx
                 seed_i = self._confirm_rng.getrandbits(62)
 
@@ -1296,7 +1336,7 @@ class ImmutableVerifierV0:
             diff_sum = 0.0
             b_size = 1 if self.ambiguity_mode == "nominal" else self.minibatch_size
 
-            for step_idx in range(1, self._max_samples + 1):
+            for step_idx in range(1, step_cap + 1):
                 samples = step_idx
                 anc_ep = self._family.sample_anchor(self._confirm_rng)
                 ev_cand_anc = eval_fn(candidate, anc_ep)
@@ -1358,7 +1398,7 @@ class ImmutableVerifierV0:
                 transfer_certified=transfer_ok,
                 barriers_certified=barriers_ok,
                 delta_transfer_t=delta_transfer,
-                max_confirm_samples=self._max_samples,
+                max_confirm_samples=step_cap,
             )
 
         return self._seal_certificate(
@@ -1546,7 +1586,12 @@ class VerifiedMetaOptimizer:
         for sig_op in prioritized_signals:
             for step_op in prioritized_steps:
                 for plast_op in ("surprise_homeostasis", "fixed_decay", "none"):
-                    for prec_op in ("adagrad_rms", "identity", "fisher_clamped"):
+                    for prec_op in (
+                        "adagrad_rms",
+                        "identity",
+                        "fisher_clamped",
+                        "sherman_morrison_kalman",
+                    ):
                         cand = BregmanOperatorSpec(
                             signal_op=sig_op,
                             preconditioner_op=prec_op,
@@ -1584,6 +1629,12 @@ class VerifiedMetaOptimizer:
                 "optimistic_score", "fisher_clamped", "surprise_adaptive", "fixed_decay"
             ),
             BregmanOperatorSpec("natural_score", "identity", "constant_floor", "none"),
+            BregmanOperatorSpec(
+                "natural_score",
+                "sherman_morrison_kalman",
+                "surprise_adaptive",
+                "surprise_homeostasis",
+            ),
         ]
         ordered: list[BregmanOperatorSpec] = []
         seen = {incumbent_op.spec_id()}
@@ -1826,7 +1877,7 @@ class VerifiedMetaOptimizer:
         def _key(margin: float, score: float) -> tuple[bool, float]:
             if margin <= -1.0:
                 return (False, margin)
-            penalty = 0.0 if margin >= 0.0 else 0.04 * (-margin)
+            penalty = 0.0 if margin >= 0.0 else 0.01 * (-margin)
             return (True, score - penalty)
 
         # Mode 1 excludes the empty coalition; Mode 2 admits it so outer co-design can
@@ -1895,10 +1946,10 @@ class VerifiedMetaOptimizer:
                 (1.10, 0.42),
                 (0.95, 0.35),
             ]
-            temp_choices = [incumbent.explore_temperature, 0.70, 0.90, 1.15]
+            temp_choices = [incumbent.explore_temperature, 1.00, 1.25, 1.50]
 
             arch_seeds = [
-                self._explore_rng.getrandbits(60) for _ in range(max(12, eval_n))
+                self._explore_rng.getrandbits(60) for _ in range(max(16, eval_n))
             ]
             inc_arch_score, inc_detail = self._explore_detail(incumbent, arch_seeds)
             inc_wit_arch = inc_detail.get(witness_regime, [])
@@ -1918,33 +1969,44 @@ class VerifiedMetaOptimizer:
                     best_arch, best_arch_score, best_margin = prop, sc, mg
                 return improved
 
-            # Feasibility-first factorized coordinate co-design over (init_weights, temp, eta):
-            for w_cand in prior_choices:
-                _try(ArchitectureSpec(
-                    init_weights=w_cand,
-                    operator=best_arch.operator,
-                    explore_temperature=best_arch.explore_temperature,
-                ))
-            for t_cand in temp_choices:
-                _try(ArchitectureSpec(
-                    init_weights=best_arch.init_weights,
-                    operator=best_arch.operator,
-                    explore_temperature=t_cand,
-                ))
-            for eta_b, eta_f in eta_choices:
-                op_var = BregmanOperatorSpec(
-                    signal_op=chosen_spec.signal_op,
-                    preconditioner_op=chosen_spec.preconditioner_op,
-                    step_op=chosen_spec.step_op,
-                    plasticity_op=chosen_spec.plasticity_op,
-                    eta_base=eta_b,
-                    eta_floor=min(eta_b, eta_f),
-                )
-                _try(ArchitectureSpec(
-                    init_weights=best_arch.init_weights,
-                    operator=op_var,
-                    explore_temperature=best_arch.explore_temperature,
-                ))
+            tested_digests = {best_arch.digest()}
+
+            def _try_unique(prop: ArchitectureSpec) -> bool:
+                dg = prop.digest()
+                if dg in tested_digests:
+                    return False
+                tested_digests.add(dg)
+                return _try(prop)
+
+            # Two-pass coordinate co-design over (eta, init_weights, explore_temperature)
+            # to capture cross-curvature between step scale and prior initialization:
+            for _ in range(2):
+                for eta_b, eta_f in eta_choices:
+                    op_var = BregmanOperatorSpec(
+                        signal_op=chosen_spec.signal_op,
+                        preconditioner_op=chosen_spec.preconditioner_op,
+                        step_op=chosen_spec.step_op,
+                        plasticity_op=chosen_spec.plasticity_op,
+                        eta_base=eta_b,
+                        eta_floor=min(eta_b, eta_f),
+                    )
+                    _try_unique(ArchitectureSpec(
+                        init_weights=best_arch.init_weights,
+                        operator=op_var,
+                        explore_temperature=best_arch.explore_temperature,
+                    ))
+                for w_cand in prior_choices:
+                    _try_unique(ArchitectureSpec(
+                        init_weights=w_cand,
+                        operator=best_arch.operator,
+                        explore_temperature=best_arch.explore_temperature,
+                    ))
+                for t_cand in temp_choices:
+                    _try_unique(ArchitectureSpec(
+                        init_weights=best_arch.init_weights,
+                        operator=best_arch.operator,
+                        explore_temperature=t_cand,
+                    ))
             chosen_spec = best_arch.operator
             explore_gain = best_arch_score - inc_arch_score
         else:
@@ -2030,6 +2092,22 @@ class VerifiedMetaOptimizer:
             operator=stage1.selected_operator,
             explore_temperature=inc.explore_temperature,
         )
+        req_samples: int | None = None
+        if self.verifier.adaptive_horizon:
+            # G_t-measurable confirmation sample allocation (Theorem G):
+            # save confirmation compute when Stage-1 gain <= 0; allocate deeper horizon
+            # for small positive Stage-2+ refinements above noise floor.
+            delta_tr, _, hard_cap = self.verifier.upcoming_budgets()
+            gain = stage1.explore_minimax_gain
+            if gain <= 0.002 or cand_arch.digest() == inc.digest():
+                req_samples = 24
+            else:
+                # Floor active proposals at verifier._max_samples so Theorem-E' linear-rate
+                # barriers are never starved on large-gain t=1 jumps, while scaling up to
+                # hard_cap for smaller Stage-2+ refinements:
+                est_n = math.ceil(0.45 * math.log(1.0 / delta_tr) / max(gain * gain, 1e-5))
+                req_samples = max(self.verifier._max_samples, min(hard_cap, est_n))
+
         cert = self.verifier.certify_and_maybe_promote(
             cand_arch,
             witness_regime=stage1.witness_regime,
@@ -2037,6 +2115,7 @@ class VerifiedMetaOptimizer:
             observed_explore_gain=stage1.explore_minimax_gain,
             cvar_dual_eta=stage1.cvar_dual_eta,
             kl_dual_params=stage1.kl_dual_params,
+            requested_confirm_samples=req_samples,
         )
         return stage1, cert
 
