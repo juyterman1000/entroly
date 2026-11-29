@@ -8,6 +8,7 @@ const { spawn, execFileSync } = require('child_process');
 const {
   ACTIVE_FRESHNESS_SECONDS,
   activationStatus,
+  formatSelectedFragments,
   parseHookInput,
   runHook,
 } = require('./js/activation');
@@ -66,6 +67,29 @@ async function main() {
     /exceeds 1 MiB/,
   );
 
+  const oversized = 'x'.repeat(32000);
+  fs.writeFileSync(path.join(project, 'huge.js'), oversized);
+  const delivery = formatSelectedFragments([
+    { source: 'file:huge.js', content: oversized, token_count: 8000 },
+    { source: 'empty.js', content: '', token_count: 99 },
+    { source: 'first.js', content: 'first', token_count: 4 },
+    { source: 'second.js', content: 'second', token_count: 5 },
+  ], project);
+  assert.deepStrictEqual(delivery.sources, ['first.js', 'second.js']);
+  assert.strictEqual(delivery.selectedTokens, 9);
+  assert.match(delivery.detail, /delivery omitted 2 of 4 selected fragments/);
+  assert.match(delivery.detail, /Inspect project file `huge\.js`/);
+  assert.match(delivery.context, />\nfirst\n<\/entroly-evidence>/);
+  assert.match(delivery.context, />\nsecond\n<\/entroly-evidence>/);
+  assert(delivery.context.length <= 32000);
+  fs.unlinkSync(path.join(project, 'huge.js'));
+
+  fs.writeFileSync(path.join(root, 'outside.js'), 'secret');
+  const unsafeDelivery = formatSelectedFragments([{ source: 'file:../outside.js' }], project);
+  assert.strictEqual(unsafeDelivery.context, '');
+  assert.match(unsafeDelivery.detail, /Search the project/);
+  assert.doesNotMatch(unsafeDelivery.detail, /outside\.js/);
+
   const prompt = `fix-auth-${crypto.randomBytes(12).toString('hex')}`;
   const session = `session-${crypto.randomBytes(12).toString('hex')}`;
   const payload = {
@@ -84,9 +108,10 @@ async function main() {
       context: '<entroly-evidence source="src/auth.js">safe</entroly-evidence>',
       selectedTokens: 4,
       nativeEngine: true,
-      detail: '',
+      detail: 'delivery omitted 1 of 2 selected fragments',
     }),
   });
+  assert.match(fake.hookSpecificOutput.additionalContext, /delivery omitted 1 of 2 selected fragments/);
   assert.match(fake.hookSpecificOutput.additionalContext, /status: activated/);
   assert.match(fake.hookSpecificOutput.additionalContext, /src\/auth\.js/);
 
@@ -105,6 +130,38 @@ async function main() {
   assert(!persisted.includes(prompt), 'raw prompt must not be persisted');
   assert(!persisted.includes(session), 'raw session id must not be persisted');
   assert.match(persisted, /"prompt_persisted": false/);
+
+  // Distinct POSIX workspaces must not share activation receipts.
+  const caseVariant = path.join(root, 'Project');
+  if (process.platform !== 'win32' && !fs.existsSync(caseVariant)) {
+    fs.mkdirSync(caseVariant);
+    const legacyPath = fs.realpathSync(caseVariant).replace(/\\/g, '/').toLowerCase();
+    const legacyKey = crypto.createHash('sha256').update(legacyPath).digest('hex').slice(0, 16);
+    const legacyEvents = path.join(state, legacyKey, 'events');
+    fs.mkdirSync(legacyEvents, { recursive: true });
+    fs.writeFileSync(
+      path.join(legacyEvents, 'legacy.json'),
+      JSON.stringify({ source_root: fs.realpathSync(caseVariant) }),
+    );
+
+    const first = activationStatus(project, state);
+    const second = activationStatus(caseVariant, state);
+    assert.notStrictEqual(first.project_fingerprint, legacyKey);
+    assert.notStrictEqual(second.project_fingerprint, legacyKey);
+    assert.notStrictEqual(first.project_fingerprint, second.project_fingerprint);
+    assert.strictEqual(first.activation_events, 1);
+    assert.strictEqual(second.activation_events, 0);
+  }
+  if (process.platform !== 'win32') {
+    const literal = path.join(root, 'a\\b');
+    const nested = path.join(root, 'a', 'b');
+    fs.mkdirSync(literal);
+    fs.mkdirSync(nested, { recursive: true });
+    assert.notStrictEqual(
+      activationStatus(literal, state).project_fingerprint,
+      activationStatus(nested, state).project_fingerprint,
+    );
+  }
 
   const stale = runHook(payload, {
     host: 'codex',

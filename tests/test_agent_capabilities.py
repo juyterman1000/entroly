@@ -77,6 +77,21 @@ def test_shared_memory_near_duplicate_dedup(tmp_path: Path):
     assert e3 is not None
 
 
+@pytest.mark.parametrize(("runner_up_bits", "keep_new"), [(2, True), (3, True), (4, False)])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_shared_memory_requires_a_clear_near_match(tmp_path, monkeypatch, runner_up_bits, keep_new, reverse):
+    # Controlled fingerprints exercise ties, a one-bit lead and the two-bit boundary.
+    fingerprints = {"first": 3, "second": (1 << runner_up_bits) - 1, "incoming": 0}
+    monkeypatch.setattr("entroly.shared_memory._compute_simhash", fingerprints.__getitem__)
+    store = SharedMemoryStore(root=tmp_path)
+    for note in (["second", "first"] if reverse else ["first", "second"]):
+        store.write(note, agent_id=note, dedup=False)
+    result = store.write("incoming", agent_id="successor")
+    assert (result is not None) == keep_new
+    if keep_new:
+        assert store.write("incoming", agent_id="another-agent") is None
+
+
 def test_shared_memory_search(tmp_path: Path):
     store = SharedMemoryStore(root=tmp_path)
     store.write("Rust memory leak in worker thread channel receiver", agent_id="codex", tags=["rust"])

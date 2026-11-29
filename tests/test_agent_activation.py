@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
@@ -81,6 +82,62 @@ def test_host_hook_activates_without_any_model_mcp_call(tmp_path: Path) -> None:
     assert prompt not in raw
     assert "private-session-id" not in raw
 
+
+def test_hook_delivery_preserves_complete_fragments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(activation_module, "MAX_CONTEXT_CHARS", 48)
+    monkeypatch.setattr(activation_module, "DEFAULT_MAX_SOURCES", 2)
+    (tmp_path / "oversized.py").write_text("x" * 100, encoding="utf-8")
+    fragments = [
+        {"source": "file:oversized.py#2", "content": "x" * 100, "token_count": 100},
+        {"source": "empty.py", "content": "", "token_count": 99},
+        {"source": "a.py", "content": "first", "token_count": 4},
+        {"source": "b.py", "content": "second", "token_count": 5},
+        {"source": "c.py", "content": "third", "token_count": 6},
+    ]
+    sources, context, tokens, detail = activation_module._format_selected_fragments(fragments, tmp_path)
+    assert sources == ("a.py", "b.py")
+    assert context == "SOURCE: a.py\nfirst\n\nSOURCE: b.py\nsecond"
+    assert len(context) <= 48
+    assert tokens == 9
+    assert "delivery omitted 3 of 5 selected fragments" in detail
+    assert "Inspect project file `oversized.py`" in detail
+
+
+def test_hook_delivery_counts_formatted_headers_and_separators(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(activation_module, "MAX_CONTEXT_CHARS", len("SOURCE: a.py\nx\n\nSOURCE: b.py\ny") - 1)
+    fragments = [
+        {"source": "a.py", "content": "x", "token_count": 1},
+        {"source": "b.py", "content": "y", "token_count": 1},
+    ]
+    sources, context, tokens, detail = activation_module._format_selected_fragments(fragments, tmp_path)
+    assert sources == ("a.py",)
+    assert context == "SOURCE: a.py\nx"
+    assert tokens == 1
+    assert "delivery omitted 1 of 2 selected fragments" in detail
+    assert "Search the project" in detail
+
+
+def test_omitted_source_hint_stays_inside_project(tmp_path: Path) -> None:
+    (tmp_path / "outside.py").write_text("secret", encoding="utf-8")
+    project = tmp_path / "project"
+    project.mkdir()
+    fragments = [{"source": "file:../outside.py", "content": ""}]
+    sources, context, tokens, detail = activation_module._format_selected_fragments(fragments, project)
+    assert (sources, context, tokens) == ((), "", 0)
+    assert "delivery omitted 1 of 1 selected fragments" in detail
+    assert "Search the project" in detail
+    assert "outside.py" not in detail
+
+
+def test_activated_hook_exposes_delivery_omissions(tmp_path: Path) -> None:
+    detail = "delivery omitted 1 of 2 selected fragments"
+    selection = ActivationSelection("activated", ("a.py",), "source", 1, True, detail)
+    out = run_hook(
+        {"hook_event_name": "UserPromptSubmit", "prompt": "review", "cwd": str(tmp_path)},
+        host="claude-code", state_dir=tmp_path / "state", selector=lambda *_: selection,
+    )
+    assert detail in out["hookSpecificOutput"]["additionalContext"]
+    assert activation_status(tmp_path, state_dir=tmp_path / "state")["latest"]["detail"] == detail
 
 def test_gemini_before_agent_injects_turn_context(tmp_path: Path) -> None:
     project = tmp_path / "project"
@@ -468,3 +525,48 @@ def test_degraded_detail_claims_no_cause_it_did_not_check(
     assert "present but not usable" in detail
     assert "not installed" not in detail
     assert "below the required" not in detail
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows retains legacy path normalization")
+def test_activation_fingerprints_distinguish_case_sensitive_projects(tmp_path: Path) -> None:
+    first = tmp_path / "Project"
+    second = tmp_path / "project"
+    first.mkdir()
+    if second.exists():
+        pytest.skip("filesystem is case insensitive")
+    second.mkdir()
+    state = tmp_path / "state"
+
+    def selection(*_args):
+        return ActivationSelection("activated", ("a.py",), "pass", 1, True)
+
+    run_hook(
+        {"hook_event_name": "UserPromptSubmit", "prompt": "review", "cwd": str(first)},
+        host="claude-code", state_dir=state, selector=selection,
+    )
+    legacy_path = str(first.resolve()).replace("\\", "/").casefold()
+    legacy_key = hashlib.sha256(legacy_path.encode("utf-8")).hexdigest()[:16]
+    legacy_events = state / legacy_key / "events"
+    legacy_events.mkdir(parents=True, exist_ok=True)
+    (legacy_events / "legacy.json").write_text(
+        json.dumps({"source_root": str(first.resolve())}),
+        encoding="utf-8",
+    )
+
+    first_report = activation_status(first, state_dir=state)
+    second_report = activation_status(second, state_dir=state)
+    assert first_report["project_fingerprint"] != legacy_key
+    assert second_report["project_fingerprint"] != legacy_key
+    assert first_report["project_fingerprint"] != second_report["project_fingerprint"]
+    assert first_report["state"] == "active"
+    assert first_report["activation_events"] == 1
+    assert second_report["activation_events"] == 0
+
+
+@pytest.mark.skipif(os.name == "nt", reason="backslash is a Windows path separator")
+def test_activation_fingerprints_preserve_literal_posix_backslash(tmp_path: Path) -> None:
+    literal = tmp_path / "a\\b"
+    nested = tmp_path / "a" / "b"
+    literal.mkdir()
+    nested.mkdir(parents=True)
+    assert activation_module._project_fingerprint(literal) != activation_module._project_fingerprint(nested)

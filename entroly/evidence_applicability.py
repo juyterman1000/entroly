@@ -24,8 +24,9 @@ workspace and environment and returns one of three decisions:
 
 Soundness assumptions, stated rather than implied:
 
-* The verification outcome is a deterministic function of the bound inputs. Clock time,
-  randomness, network responses and hardware are not bound.
+* The verification outcome is a deterministic function of the bound inputs.
+  Clock time, randomness, network responses and hardware are not bound.
+  Observed socket audit events for network operations make the trace incomplete.
 * Native code is opaque. File reads and ``getenv`` calls made from C
   extensions or by non-Python child processes are not observed. A child
   process that is not traced makes the record ``unknown``, but in-process
@@ -76,6 +77,7 @@ _MAX_INPUTS = 50_000
 _MAX_HASH_BYTES = 1 << 30
 _MAX_TRACE_BYTES = 64 << 20
 _MAX_REPORTED_CHANGES = 64
+_TRACE_POLICY_VERSION = 2
 _ABSENT = "absent"
 _STARTUP_ENV = (
     "PYTHONPATH", "PYTHONHOME", "PYTHONSAFEPATH", "PYTHONNOUSERSITE", "PYTHONUSERBASE",
@@ -416,6 +418,8 @@ def _parse_traces(trace_dir: Path) -> _Trace:
                 trace.imports.add(event["m"])
             elif kind == "spawn":
                 process["spawns"] += 1
+            elif kind == "network":
+                trace.reasons.add("unbound-network-activity")
             elif kind == "exit":
                 process["exit"] = True
                 if event.get("lost"):
@@ -740,6 +744,7 @@ def run_and_record(
         "recorded_by": dict(recorded_by or {}),
         "provenance": PROVENANCE,
         "trace": {
+            "policy_version": _TRACE_POLICY_VERSION,
             "complete": not reasons,
             "reasons": reasons,
             "processes": len(trace.processes),
@@ -929,6 +934,10 @@ def assess(
     if not trace.get("complete"):
         return dict(base, decision=UNKNOWN, freshness=UNKNOWN,
                     reasons=["trace-incomplete", *trace.get("reasons", [])],
+                    changed=[], changed_count=0, inputs_checked=0)
+    if trace.get("policy_version") != _TRACE_POLICY_VERSION:
+        return dict(base, decision=UNKNOWN, freshness=UNKNOWN,
+                    reasons=["trace-policy-mismatch"],
                     changed=[], changed_count=0, inputs_checked=0)
     command = record["command"]
     cwd = (root / command.get("cwd", ".")).resolve()

@@ -9,7 +9,9 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import socketserver
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -242,6 +244,69 @@ def test_an_untraced_child_process_makes_the_record_incomplete(tmp_path: Path) -
     record, _ = _record(project, tmp_path / "work", argv=[sys.executable, "-c", script])
     assert "untraced-subprocess" in record["trace"]["reasons"]
     assert _decision(record, project)["decision"] == UNKNOWN
+
+
+def test_socket_creation_alone_keeps_a_local_verification_reusable(tmp_path: Path) -> None:
+    _require_native()
+    project = _project(tmp_path / "proj")
+    (project / "check.py").write_text(
+        "import socket\n"
+        "with socket.socket():\n"
+        "    pass\n",
+        encoding="utf-8",
+    )
+    record, _ = _record(project, tmp_path / "work", argv=[sys.executable, "check.py"])
+    assert record["result"]["verdict"] == "passed"
+    assert _decision(record, project)["decision"] == REUSE
+
+
+def test_network_response_can_change_without_a_workspace_edit(tmp_path: Path) -> None:
+    _require_native()
+    project = _project(tmp_path / "proj")
+    response = b"pass"
+
+    class Handler(socketserver.BaseRequestHandler):
+        def handle(self) -> None:
+            self.request.sendall(response)
+
+    with socketserver.TCPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            (project / "check.py").write_text(
+                "import socket\n"
+                f"with socket.create_connection({server.server_address!r}, timeout=5) as conn:\n"
+                "    assert conn.makefile('rb').read() == b'pass'\n",
+                encoding="utf-8",
+            )
+            argv = [sys.executable, "check.py"]
+            record, _ = _record(project, tmp_path / "work", argv=argv)
+            assert record["result"]["verdict"] == "passed"
+            response = b"fail"
+            rerun, _ = _record(project, tmp_path / "work", argv=argv)
+            assert rerun["result"]["verdict"] == "failed"
+
+            decision = _decision(record, project)
+            assert decision["decision"] == UNKNOWN
+            assert "unbound-network-activity" in decision["reasons"]
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_older_trace_policy_cannot_authorize_reuse(tmp_path: Path) -> None:
+    _require_native()
+    from entroly import evidence_applicability as ea
+
+    project = _project(tmp_path / "proj")
+    record, _ = _record(project, tmp_path / "work")
+    del record["trace"]["policy_version"]
+    record["record_id"] = "evidence:" + ea._body_digest(record).split(":", 1)[1][:32]
+    record["verification_record"] = ea._verification_record(record, "test-repo")
+    assert verify_record(record) == []
+    decision = _decision(record, project)
+    assert decision["decision"] == UNKNOWN
+    assert decision["reasons"] == ["trace-policy-mismatch"]
 
 
 def test_reading_and_writing_devnull_is_not_a_changed_input(tmp_path: Path) -> None:
