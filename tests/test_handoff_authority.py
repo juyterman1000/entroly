@@ -438,8 +438,8 @@ def test_cli_handoff_accept_and_fence(tmp_path: Path, monkeypatch, capsys) -> No
     assert code == 0 and authority["epoch"] == 1 and authority["current"]["holder"] == SUCCESSOR
 
 
-def test_cli_accept_with_missing_evidence_says_rerun(tmp_path: Path, monkeypatch, capsys) -> None:
-    """The record handed over was deleted: authority moves, the result is not reused."""
+@pytest.mark.parametrize("reason", ["record-unavailable", "unbound-network-activity"])
+def test_cli_accept_with_unusable_evidence_says_rerun(tmp_path: Path, monkeypatch, capsys, reason: str) -> None:
     _require_native()
     monkeypatch.setenv("ENTROLY_DIR", str(tmp_path / "state"))
     repo = tmp_path / "repo"
@@ -447,19 +447,30 @@ def test_cli_accept_with_missing_evidence_says_rerun(tmp_path: Path, monkeypatch
     _git(repo, "init", "-b", "main")
     _git(repo, "config", "user.email", "t@example.com")
     _git(repo, "config", "user.name", "T")
-    (repo / "ok.py").write_text("assert True\n", encoding="utf-8")
+    script = "assert True\n"
+    if reason == "unbound-network-activity":
+        # Emits the resolver audit event without querying an external service.
+        script = "import socket\nassert socket.getaddrinfo('127.0.0.1', 80, flags=socket.AI_NUMERICHOST)\n"
+    (repo / "ok.py").write_text(script, encoding="utf-8")
     _git(repo, "add", ".")
     _git(repo, "commit", "-m", "base")
     project = ["--project", str(repo)]
     _cli(capsys, *project, "claim", "--agent", PREDECESSOR, "--task", "t")
     workstream = _cli(capsys, *project, "state")[1]["unfinished"][0]["node_id"]
-    run = _cli(capsys, *project, "evidence", "run", "--", sys.executable, "ok.py")[1]
+    code, run = _cli(capsys, *project, "evidence", "run", "--", sys.executable, "ok.py")
+    assert code == 0 and run["verdict"] == "passed", run
     handoff = _cli(
         capsys, *project, "handoff", "--workstream", workstream, "--from-agent", PREDECESSOR,
         "--to-agent", SUCCESSOR, "--evidence", run["record_id"],
     )[1]
-    store = WorkGraphStore.for_repository(repo)
-    (store.repo_dir / "evidence" / (run["record_id"].split(":", 1)[1] + ".json")).unlink()
+    if reason == "record-unavailable":
+        store = WorkGraphStore.for_repository(repo)
+        (store.repo_dir / "evidence" / (run["record_id"].split(":", 1)[1] + ".json")).unlink()
+    else:
+        assert reason in run["trace"]["reasons"]
+        code, check = _cli(capsys, *project, "evidence", "check", "--record", run["record_id"])
+        assert code == 3 and check["decision"] == "unknown"
+        assert reason in check["reasons"]
     private, public = generate_host_key()
     trust = tmp_path / "trust.json"
     trust.write_text(json.dumps({
@@ -477,7 +488,7 @@ def test_cli_accept_with_missing_evidence_says_rerun(tmp_path: Path, monkeypatch
     )
     assert code == 0, accepted
     assert accepted["evidence"][0]["decision"] == "unknown"
-    assert "record-unavailable" in accepted["evidence"][0]["reasons"]
+    assert reason in accepted["evidence"][0]["reasons"]
     assert accepted["next_actions"][0].startswith("rerun")
 
 

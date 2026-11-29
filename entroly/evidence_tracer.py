@@ -22,6 +22,8 @@ Observations:
 * ``env``: every environment variable read through ``os.environ`` that the
   process had not set itself;
 * ``spawn``: every process started, so untraced children can be counted;
+* ``network``: an audited socket operation that can depend on unbound state.
+  Only the presence of the operation is recorded;
 * ``exit``: the files behind every loaded module and the distributions they
   came from, written by an ``atexit`` handler. A process that ends without
   it, for example through ``os._exit``, is reported as incomplete.
@@ -51,6 +53,23 @@ _SPAWN_EVENTS = frozenset({
     "os.fork",
     "os.forkpty",
     "pty.spawn",
+})
+# Creating a socket alone does not read external state. In particular, event
+# loops can create a socket pair without talking to another process.
+_NETWORK_EVENTS = frozenset({
+    "socket.bind",
+    "socket.connect",
+    "socket.getaddrinfo",
+    "socket.gethostbyaddr",
+    "socket.gethostbyname",
+    "socket.gethostbyname_ex",
+    "socket.gethostname",
+    "socket.getnameinfo",
+    "socket.getservbyname",
+    "socket.getservbyport",
+    "socket.sendmsg",
+    "socket.sendto",
+    "socket.sethostname",
 })
 _IMPORT_FILLER = "<frozen importlib._bootstrap_external>"
 # ``importlib.metadata.FastPath.children`` lists every sys.path directory to
@@ -229,6 +248,8 @@ def _install() -> None:  # pragma: no cover - runs only inside traced children
                 if event == "subprocess.Popen" and is_stdlib_win32_ver(args):
                     return
                 emit({"t": "spawn", "e": event})
+            elif event in _NETWORK_EVENTS and once("network", ""):
+                emit({"t": "network"})
         except Exception:
             lost[0] = True
         finally:
