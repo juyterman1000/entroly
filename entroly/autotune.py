@@ -1265,43 +1265,57 @@ def _extract_weights(w: dict) -> dict[str, float]:
 def reward_weighted_optimize(
     episodes: list[dict],
     current_weights: dict[str, float],
+    *,
+    drift_aware: bool = False,
 ) -> dict[str, Any] | None:
     """
     Reward-weighted regression with:
     - Global advantage normalization (REINFORCE++, 2025)
-    - Exponential decay (EXP3.S non-stationarity)
+    - Exponential decay (EXP3.S non-stationarity) or SOCP drift-aware weights (arXiv:2610.07162)
     - Per-dimension adaptive step (CMA-ES LED, 2024)
     - Fisher information natural gradient
     - Polyak-Ruppert averaging
     """
-    try:
-        from entroly_core import py_reward_weighted_optimize  # type: ignore
+    if not drift_aware:
+        try:
+            from entroly_core import py_reward_weighted_optimize  # type: ignore
 
-        result_json = py_reward_weighted_optimize(
-            json.dumps(episodes),
-            json.dumps(current_weights),
-        )
-        if result_json:
-            return json.loads(result_json)
-        return None
-    except Exception:
-        pass
+            result_json = py_reward_weighted_optimize(
+                json.dumps(episodes),
+                json.dumps(current_weights),
+            )
+            if result_json:
+                return json.loads(result_json)
+            return None
+        except Exception:
+            pass
 
     if len(episodes) < 3:
         return None
 
-    rewards = [e["r"] for e in episodes]
-    mu = sum(rewards) / len(rewards)
-    sigma = math.sqrt(sum((r - mu) ** 2 for r in rewards) / len(rewards))
+    sorted_eps = sorted(episodes, key=lambda e: e.get("t", 0))
+    rewards = [float(e["r"]) for e in sorted_eps]
+    if drift_aware:
+        from .verified_meta_optimizer import (
+            compute_drift_aware_weights,
+            estimate_episode_drift_rate,
+        )
+
+        rho_hat = estimate_episode_drift_rate(rewards)
+        cert_w = compute_drift_aware_weights(len(sorted_eps), rho_hat)
+        decay_weights = list(cert_w.weights)
+        mu = sum(w * r for w, r in zip(decay_weights, rewards))
+        sigma = math.sqrt(sum(w * ((r - mu) ** 2) for w, r in zip(decay_weights, rewards)))
+    else:
+        mu = sum(rewards) / len(rewards)
+        sigma = math.sqrt(sum((r - mu) ** 2 for r in rewards) / len(rewards))
+        decay_weights = [DECAY_GAMMA ** (len(sorted_eps) - 1 - i) for i in range(len(sorted_eps))]
 
     # Edge case: all rewards identical → use raw reward signs
     if sigma < 1e-6:
         advantages = [1.0 if r > 0 else (-1.0 if r < 0 else 0.0) for r in rewards]
     else:
         advantages = [(r - mu) / (sigma + 1e-8) for r in rewards]
-
-    sorted_eps = sorted(episodes, key=lambda e: e.get("t", 0))
-    decay_weights = [DECAY_GAMMA ** (len(episodes) - 1 - i) for i in range(len(sorted_eps))]
 
     attract = {k: 0.0 for k in WEIGHT_KEYS}
     attract_sum = 0.0
@@ -1310,7 +1324,7 @@ def reward_weighted_optimize(
 
     for i, ep in enumerate(sorted_eps):
         w = _extract_weights(ep["w"])
-        adv = advantages[episodes.index(ep)] if ep in episodes else 0
+        adv = advantages[i]
         decay = decay_weights[i]
 
         if adv > 0:
@@ -2220,6 +2234,8 @@ class VerifiedAutotuneGate:
         total_delta: float = 0.05,
         recall_floor: float = 0.60,
         barrier_kappa: float = 0.25,
+        score_variance_bound: float | None = None,
+        recall_variance_bound: float | None = None,
     ) -> None:
         if not 0.0 < total_delta < 1.0:
             raise ValueError("total_delta must lie in (0, 1)")
@@ -2227,9 +2243,19 @@ class VerifiedAutotuneGate:
             raise ValueError("recall_floor must lie in (0, 1)")
         if not 0.0 < barrier_kappa < 1.0:
             raise ValueError("barrier_kappa must lie in (0, 1)")
+        if score_variance_bound is not None and score_variance_bound <= 0.0:
+            raise ValueError("score_variance_bound must be strictly positive")
+        if recall_variance_bound is not None and recall_variance_bound <= 0.0:
+            raise ValueError("recall_variance_bound must be strictly positive")
         self.total_delta = float(total_delta)
         self.recall_floor = float(recall_floor)
         self.barrier_kappa = float(barrier_kappa)
+        self.score_variance_bound = (
+            float(score_variance_bound) if score_variance_bound is not None else None
+        )
+        self.recall_variance_bound = (
+            float(recall_variance_bound) if recall_variance_bound is not None else None
+        )
         self._generation = 0
 
     @property
@@ -2250,7 +2276,7 @@ class VerifiedAutotuneGate:
         candidate: BenchResult,
     ) -> dict[str, Any]:
         """Test paired per-case outcomes of ``candidate`` vs ``incumbent`` at generation ``t``."""
-        from .e_value import BettingEProcess
+        from .e_value import BettingEProcess, QuadraticEnvelopeEProcess
 
         self._generation += 1
         t = self._generation
@@ -2262,14 +2288,32 @@ class VerifiedAutotuneGate:
         cand_map = {str(c.get("case_id", idx)): c for idx, c in enumerate(candidate.per_case)}
         shared_ids = [cid for cid in inc_map if cid in cand_map]
 
-        score_proc = BettingEProcess(null_risk=0.50, delta=delta_score, max_bet_fraction=0.75)
+        score_proc: Any
+        if self.score_variance_bound is not None:
+            score_proc = QuadraticEnvelopeEProcess(
+                null_mean=0.0,
+                variance_bound=self.score_variance_bound,
+                alpha=delta_score,
+            )
+        else:
+            score_proc = BettingEProcess(
+                null_risk=0.50, delta=delta_score, max_bet_fraction=0.75
+            )
         lo_b = -self.recall_floor - (1.0 - self.barrier_kappa) * (1.0 - self.recall_floor)
         span_b = 2.0 - self.barrier_kappa
-        recall_proc = BettingEProcess(
-            null_risk=(-lo_b) / span_b,
-            delta=delta_recall,
-            max_bet_fraction=0.75,
-        )
+        recall_proc: Any
+        if self.recall_variance_bound is not None:
+            recall_proc = QuadraticEnvelopeEProcess(
+                null_mean=0.0,
+                variance_bound=self.recall_variance_bound,
+                alpha=delta_recall,
+            )
+        else:
+            recall_proc = BettingEProcess(
+                null_risk=(-lo_b) / span_b,
+                delta=delta_recall,
+                max_bet_fraction=0.75,
+            )
 
         diffs: list[float] = []
         for cid in shared_ids:
@@ -2277,13 +2321,20 @@ class VerifiedAutotuneGate:
             cc = cand_map[cid]
             u_i = self._case_utility(ic)
             u_c = self._case_utility(cc)
-            diffs.append(u_c - u_i)
-            score_proc.update(max(0.0, min(1.0, 0.5 * (1.0 + u_c - u_i))))
+            diff_u = u_c - u_i
+            diffs.append(diff_u)
+            if self.score_variance_bound is not None:
+                score_proc.update(diff_u)
+            else:
+                score_proc.update(max(0.0, min(1.0, 0.5 * (1.0 + diff_u))))
 
             r_i = max(0.0, min(1.0, float(ic.get("recall", 0.0))))
             r_c = max(0.0, min(1.0, float(cc.get("recall", 0.0))))
             b_val = (r_c - self.recall_floor) - (1.0 - self.barrier_kappa) * (r_i - self.recall_floor)
-            recall_proc.update(max(0.0, min(1.0, (b_val - lo_b) / span_b)))
+            if self.recall_variance_bound is not None:
+                recall_proc.update(b_val)
+            else:
+                recall_proc.update(max(0.0, min(1.0, (b_val - lo_b) / span_b)))
 
             if score_proc.rejected and recall_proc.rejected:
                 break

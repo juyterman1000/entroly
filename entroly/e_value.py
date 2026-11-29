@@ -1084,3 +1084,242 @@ def calibrate_pivotal_conformal_threshold(
         template=template,
         includes_t0=False,
     )
+
+
+# ── Moment-orthogonal quadratic-envelope e-processes (arXiv:2611.01637) ──
+
+
+@dataclass(slots=True)
+class QuadraticEnvelopeStep:
+    """Audit record for one observation in ``QuadraticEnvelopeEProcess``."""
+
+    step: int
+    value: float
+    linear_combo: float
+    variance_proxy: float
+    bias_penalty: float
+    factor: float
+    wealth: float
+    max_wealth: float
+    anytime_p: float
+    rejected: bool
+
+
+class QuadraticEnvelopeEProcess:
+    """Moment-orthogonal quadratic-envelope e-process for unbounded location/mean testing.
+
+    Implements Theorem 1, Proposition 1 (centering-robust factor), Proposition 2,
+    and Proposition 3 (moment-orthogonal skewness-kurtosis width gain) of
+    Zabolotnii (Nov 2026, https://arxiv.org/abs/2611.01637):
+
+    Given observations ``X_t in (-inf, +inf)`` on unbounded support with null
+    location ``null_mean = m_0`` and predictable variance bound ``sigma_0^2``:
+
+    1. **First-order mode (``kurtosis_bound=None``):**
+       Score ``phi_t = (X_t - m_0,)`` with ``F_bar = diag(sigma_0^2)``.
+       Tests ``H_0: E_P[X_t - m_0 | F_{t-1}] <= bias_radius`` (when ``two_sided=False``)
+       or ``|E_P[X_t - m_0 | F_{t-1}]| <= bias_radius`` (when ``two_sided=True``)
+       subject to ``E_P[(X_t - m_0)^2 | F_{t-1}] <= sigma_0^2``.
+
+    2. **Moment-orthogonal skewness-kurtosis mode (``kurtosis_bound = kappa > 1 + gamma_1^2``):**
+       Uses the orthogonal 2-vector score
+           ``phi_{t,1} = X_t - m_0``,
+           ``phi_{t,2} = (X_t - m_0)^2 - sigma_0^2 - gamma_1 * sigma_0 * (X_t - m_0)``,
+       where ``gamma_1 = mu_3 / sigma_0^3`` is standardized skewness and
+       ``E_P[(X_t - m_0)^4 | F_{t-1}] <= kappa * sigma_0^4``. Under ``P_0``,
+       ``E_0[phi_{t,1} * phi_{t,2}] == 0`` identically and
+       ``F_bar = diag(sigma_0^2, sigma_0^4 * (kappa - 1 - gamma_1^2))``.
+
+    3. **Strictly positive quadratic-envelope e-factor (no score clipping):**
+       For predictable ``lambda_t``, let ``h_t = lambda_t^T phi_t``,
+       ``v_t = lambda_t^T F_bar lambda_t``, and centering-robust penalty
+       ``rho_t = sum_j r_j * |lambda_{t,j}|``. For ``c >= 0.25`` (default ``0.26``):
+           ``E_{t,c}(lambda_t) = (1 + h_t + c * h_t^2) / (1 + rho_t + c * v_t)``
+                              ``= ((1 + 0.5 * h_t)^2 + (c - 0.25) * h_t^2) / (1 + rho_t + c * v_t) > 0``.
+       Under ``H_0``, ``E_0[E_{t,c}(lambda_t) | F_{t-1}] <= 1`` identically across all
+       unbounded distributions satisfying the stated conditional moment bounds, so
+       ``M_t = prod_{i=1}^t E_{i,c}(lambda_i)`` satisfies Ville's inequality
+       ``P_0(exists t >= 1 : M_t >= 1 / alpha) <= alpha``.
+    """
+
+    def __init__(
+        self,
+        *,
+        null_mean: float = 0.0,
+        variance_bound: float = 1.0,
+        alpha: float = 0.05,
+        skewness: float = 0.0,
+        kurtosis_bound: float | None = None,
+        bias_radius: float = 0.0,
+        envelope_c: float = 0.26,
+        max_v: float = 1.0,
+        two_sided: bool = False,
+        calibrator: ReferenceNullCalibrator | None = None,
+    ) -> None:
+        self.null_mean = _finite(null_mean, "null_mean")
+        var_b = _finite(variance_bound, "variance_bound")
+        if var_b <= 0.0:
+            raise ValueError("variance_bound must be strictly positive")
+        self.variance_bound = var_b
+        self.sigma0 = math.sqrt(var_b)
+        self.alpha = _alpha(alpha)
+        self.skewness = _finite(skewness, "skewness")
+        bias_r = _finite(bias_radius, "bias_radius")
+        if bias_r < 0.0:
+            raise ValueError("bias_radius must be nonnegative")
+        self.bias_radius = bias_r
+        c_val = _finite(envelope_c, "envelope_c")
+        if c_val < 0.25:
+            raise ValueError("envelope_c must be >= 0.25 for global nonnegativity")
+        self.envelope_c = c_val
+        mv = _finite(max_v, "max_v")
+        if mv <= 0.0:
+            raise ValueError("max_v must be strictly positive")
+        self.max_v = mv
+        self.two_sided = bool(two_sided)
+        self.calibrator = calibrator
+
+        if kurtosis_bound is None:
+            self.kurtosis_bound: float | None = None
+            self._f_diag: tuple[float, ...] = (var_b,)
+            self._bias_vec: tuple[float, ...] = (bias_r,)
+        else:
+            kap = _finite(kurtosis_bound, "kurtosis_bound")
+            min_kap = 1.0 + self.skewness * self.skewness
+            if kap <= min_kap + 1e-9:
+                raise ValueError(
+                    f"kurtosis_bound must exceed Pearson lower bound 1 + skewness^2 = {min_kap:.6f}"
+                )
+            self.kurtosis_bound = kap
+            f22 = (var_b * var_b) * (kap - min_kap)
+            b2 = bias_r * bias_r + abs(self.skewness) * self.sigma0 * bias_r
+            self._f_diag = (var_b, f22)
+            self._bias_vec = (bias_r, b2)
+
+        self._dim = len(self._f_diag)
+        self._lambda: list[float] = [0.0] * self._dim
+        self._score_sums: list[float] = [0.0] * self._dim
+        self._wealth: float = 1.0
+        self._max_wealth: float = 1.0
+        self._steps: int = 0
+        self._rejected: bool = False
+        self._last_step: QuadraticEnvelopeStep | None = None
+
+    def next_bet(self) -> tuple[float, ...]:
+        """Predictable betting vector ``lambda_{t+1}`` fixed prior to step ``t + 1``."""
+        return tuple(self._lambda)
+
+    def update(self, x: float) -> QuadraticEnvelopeStep:
+        """Ingest one unbounded scalar observation ``X_t`` and update wealth."""
+        val = _finite(x, "x")
+        centered = val - self.null_mean
+        if self._dim == 1:
+            phi = (centered,)
+        else:
+            phi2 = (
+                centered * centered
+                - self.variance_bound
+                - self.skewness * self.sigma0 * centered
+            )
+            phi = (centered, phi2)
+
+        lam = self._lambda
+        h_t = math.fsum(lam[j] * phi[j] for j in range(self._dim))
+        v_t = math.fsum((lam[j] * lam[j]) * self._f_diag[j] for j in range(self._dim))
+        rho_t = math.fsum(abs(lam[j]) * self._bias_vec[j] for j in range(self._dim))
+
+        # Exact nonnegative decomposition (1 + 0.5*h)^2 + (c - 0.25)*h^2:
+        half_plus = 1.0 + 0.5 * h_t
+        numer = half_plus * half_plus + (self.envelope_c - 0.25) * (h_t * h_t)
+        denom = 1.0 + rho_t + self.envelope_c * v_t
+        factor = numer / denom
+
+        self._wealth = min(1e300, self._wealth * factor)
+        if self._wealth > self._max_wealth:
+            self._max_wealth = self._wealth
+        self._steps += 1
+        t = self._steps
+
+        if self.calibrator is not None:
+            step_rej = self.calibrator.rejects_at(t, self._wealth, self.alpha)
+        else:
+            step_rej = self._wealth >= (1.0 / self.alpha)
+        if step_rej:
+            self._rejected = True
+
+        # Predictable local-Kelly + soft-thresholding update for step t + 1 (Prop. 2 & 4):
+        shrink_denom = t + 2.0
+        cand_lam: list[float] = [0.0] * self._dim
+        cand_v = 0.0
+        for j in range(self._dim):
+            self._score_sums[j] += phi[j]
+            beta_hat = self._score_sums[j] / shrink_denom
+            if j == 0 and not self.two_sided:
+                eff = max(0.0, beta_hat - self._bias_vec[0])
+            else:
+                mag = max(0.0, abs(beta_hat) - self._bias_vec[j])
+                eff = math.copysign(mag, beta_hat) if mag > 0.0 else 0.0
+            lj = eff / self._f_diag[j]
+            cand_lam[j] = lj
+            cand_v += (lj * lj) * self._f_diag[j]
+
+        if cand_v > self.max_v:
+            scale = math.sqrt(self.max_v / cand_v)
+            cand_lam = [lj * scale for lj in cand_lam]
+        self._lambda = cand_lam
+
+        rec = QuadraticEnvelopeStep(
+            step=t,
+            value=val,
+            linear_combo=h_t,
+            variance_proxy=v_t,
+            bias_penalty=rho_t,
+            factor=factor,
+            wealth=self._wealth,
+            max_wealth=self._max_wealth,
+            anytime_p=min(1.0, 1.0 / max(self._max_wealth, 1.0)),
+            rejected=self._rejected,
+        )
+        self._last_step = rec
+        return rec
+
+    @property
+    def wealth(self) -> float:
+        return self._wealth
+
+    @property
+    def max_wealth(self) -> float:
+        return self._max_wealth
+
+    @property
+    def anytime_p(self) -> float:
+        return min(1.0, 1.0 / max(self._max_wealth, 1.0))
+
+    @property
+    def rejected(self) -> bool:
+        return self._rejected
+
+    @property
+    def steps(self) -> int:
+        return self._steps
+
+    def summary(self) -> dict[str, object]:
+        return {
+            "steps": self._steps,
+            "null_mean": self.null_mean,
+            "variance_bound": self.variance_bound,
+            "skewness": self.skewness,
+            "kurtosis_bound": self.kurtosis_bound,
+            "bias_radius": self.bias_radius,
+            "alpha": self.alpha,
+            "wealth": self._wealth,
+            "max_wealth": self._max_wealth,
+            "anytime_p": self.anytime_p,
+            "rejected": self._rejected,
+            "next_bet": tuple(round(v, 6) for v in self._lambda),
+            "method": (
+                "moment-orthogonal-quadratic-envelope-eprocess"
+                if self._dim == 2
+                else "quadratic-envelope-variance-eprocess"
+            ),
+        }
