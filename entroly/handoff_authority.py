@@ -599,7 +599,7 @@ def accept_handoff(
     assess_evidence: Any = None,
     now_ms: int | None = None,
 ) -> dict[str, Any]:
-    """Verify the host assertion and move authority to its subject, once."""
+    """Move authority once and assess the evidence for each accepted call."""
     from .work_graph_recovery_ack import pending as recovery_pending
 
     if recovery_pending(state_dir) is not None:
@@ -625,13 +625,14 @@ def accept_handoff(
     log = AuthorityLog(state_dir, str(offer["workstream"]))
     history = log.history()
     attempt = attempt_digest(claims["jti"])
+    prior_acceptance = None
     for record in history:
         if record.get("attempt_digest") == attempt:
             if record is history[-1] and record.get("offer_digest") == digest:
-                return {"outcome": "already-accepted", "epoch": _epoch_summary(record),
-                        "evidence": record.get("evidence", [])}
+                prior_acceptance = record
+                break
             raise AuthorityRefused("replayed-attempt", "this attempt was already used")
-    if offer["base_epoch"] != len(history):
+    if prior_acceptance is None and offer["base_epoch"] != len(history):
         raise AuthorityRefused(
             "superseded",
             f"offer was made at epoch {offer['base_epoch']}; the workstream is now at epoch {len(history)}",
@@ -647,6 +648,9 @@ def accept_handoff(
             "reasons": (decision or {}).get("reasons", ["not-assessed"]),
             "changed_count": (decision or {}).get("changed_count", 0),
         })
+    if prior_acceptance is not None:
+        # The epoch is historical. Applicability is a decision about this call's state.
+        return {"outcome": "already-accepted", "epoch": _epoch_summary(prior_acceptance), "evidence": evidence}
     record = {
         "schema": EPOCH_SCHEMA,
         "workstream": offer["workstream"],
