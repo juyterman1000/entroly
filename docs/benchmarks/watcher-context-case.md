@@ -12,7 +12,9 @@ The relevant function is `_run_git`. It captures output in a temporary file, dir
 
 ## What the replay observed
 
-The replay used Entroly source at `4463f8d`, an index of `42324c5`, and a 2,000-estimated-token budget. Its local native build is recorded in the JSON. Its Rust source differs from `4463f8d` only in test formatting. The replay checked for literal code details with whitespace normalized. For the watcher question, all five details were present in the index.
+The replay used Entroly source at `4463f8d`, an index of `42324c5`, and a 2,000-estimated-token budget. Its Rust source differs from `4463f8d` only in test formatting.
+
+The JSON also records `native_build_commit`, which is a local working commit that was never pushed. Unlike `implementation_commit` and `corpus_commit`, it cannot be fetched — the remote rejects it as `not our ref` — so that one field is a note about the original machine rather than something a reader can check out. Reproducing from the pinned revisions above builds the engine from `4463f8d` instead, which is the comparison the case rests on. The replay checked for literal code details with whitespace normalized. For the watcher question, all five details were present in the index.
 
 | Evidence expected from `_run_git` | In the selected excerpt | In the pinned source |
 | --- | --- | --- |
