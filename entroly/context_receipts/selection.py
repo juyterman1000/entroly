@@ -483,9 +483,18 @@ def select_context(
         if rank.chunk_id in selected_set or rank.chunk_id not in chunks:
             continue
         chunk = chunks[rank.chunk_id]
-        reason = "lower ranked than selected context under token budget"
-        if selected_tokens + chunk.token_count > token_budget:
-            reason = "budget_limit"
+        # With nothing selected there is no "selected context" to be ranked
+        # below, and the budget did not bind either -- selection failed closed
+        # on relevance. Saying anything else misattributes the omission: a
+        # 16-token chunk under a 20-token budget was reported as "lower ranked
+        # than selected context under token budget" when the receipt had
+        # selected nothing at all.
+        if not selected_ids:
+            reason = "no_relevant_match_selection_failed_closed"
+        else:
+            reason = "lower ranked than selected context under token budget"
+            if selected_tokens + chunk.token_count > token_budget:
+                reason = "budget_limit"
         if any(
             _jaccard(token_sets[rank.chunk_id], token_sets[sid]) >= 0.82
             for sid in selected_ids

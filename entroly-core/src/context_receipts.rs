@@ -1572,8 +1572,17 @@ fn select_context(
         let Some(chunk) = chunks.get(&rank.chunk_id) else {
             continue;
         };
-        let mut reason = "lower ranked than selected context under token budget".to_string();
-        if selected_tokens + chunk.token_count > token_budget {
+        // With nothing selected there is no "selected context" to be ranked
+        // below, and the budget did not bind either -- selection failed closed
+        // on relevance. Saying anything else misattributes the omission, and
+        // the Python selector carries the identical branch: these two strings
+        // are a cross-backend contract, so they move together or not at all.
+        let mut reason = if selected_ids.is_empty() {
+            "no_relevant_match_selection_failed_closed".to_string()
+        } else {
+            "lower ranked than selected context under token budget".to_string()
+        };
+        if !selected_ids.is_empty() && selected_tokens + chunk.token_count > token_budget {
             reason = "budget_limit".to_string();
         }
         if is_redundant(&rank.chunk_id, &selected_ids, &token_sets) {
