@@ -322,13 +322,13 @@ handle. Use `fresh=true` to expand it again.
 
 | Recorded Entroly workload | Result | What was measured |
 | --- | --- | --- |
-| 20 function-body evidence probes | Signature index 0/20, selected source spans 20/20 | Required exception name present in the delivered text |
+| 20 function-body evidence probes | Signature index 2/20, selected source spans 20/20 | Required exception name present in the delivered text |
 | 13 public SDK recovery probes | 13/13 exact recoveries | Recovered bytes matched their original source spans |
 
 These recorded workloads measure evidence presence and source fidelity.
 For workflow efficiency, also measure completed-task quality, model turns,
 tool-return bytes, cache usage, and elapsed time on the same tasks.
-[Inspect the function-body artifact](benchmarks/results/regime_boundary.json) ·
+[Inspect the function-body artifact](benchmarks/results/tool_read_evidence.json) ·
 [Inspect the SDK artifact](benchmarks/results/receipt_public_integrity.json) ·
 [Read modes and measurement guide](docs/tool-read-efficiency.md)
 

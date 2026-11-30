@@ -34,14 +34,16 @@ and caller scopes have separate delivery histories.
 
 The recorded function-body experiment has 20 probes at a nominal
 6,000-token budget. Its signature-only index included the required exception
-name in 0/20 cases. Selected source spans included it in 20/20, and the full
+name in 2/20 cases. Selected source spans included it in 20/20, and the full
 source pools included it in 20/20. Probe construction deliberately required
-the exception to be absent from the query and index.
+the exception to be absent from the query and target file's index.
 
+The current run is linked to its source revision and harness hash. Its
+substring test can credit a name appearing elsewhere in the delivered pool.
 The artifact records output sizes for each probe. It measures whether text
 contains the required evidence. It provides historical evidence for choosing
 an implementation read when a question needs a function body.
-[Artifact](../benchmarks/results/regime_boundary.json) · [Harness](../benchmarks/regime_boundary.py)
+[Artifact](../benchmarks/results/tool_read_evidence.json) · [Harness](../benchmarks/regime_boundary.py)
 
 The public SDK recovery artifact records 13 exact source-span recoveries on
 two pinned files with Entroly 1.0.69. Recovery depends on the referenced

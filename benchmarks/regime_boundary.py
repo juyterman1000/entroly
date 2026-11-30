@@ -30,7 +30,9 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import json
+import subprocess
 import random
 from dataclasses import dataclass
 from pathlib import Path
@@ -158,12 +160,29 @@ def main() -> int:
     args = ap.parse_args()
 
     payload = run(args.limit, args.budget, args.seed)
+    import entroly_core
+
+    payload.update({
+        "benchmark_module": "benchmarks/regime_boundary.py",
+        "harness_sha256": hashlib.sha256(Path(__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest(),
+        "source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip(),
+        "source_dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=REPO, text=True).strip()),
+        "native_version": getattr(entroly_core, "__version__", "unknown"),
+        "seed": args.seed,
+        "limitations": [
+            "Locally mined evidence-presence probes on one repository.",
+            "No generated answers, live provider calls or billing measurements.",
+            "Recorded source state may include the instrumented harness before commit.",
+        ],
+    })
     rows = payload["rows"]
     if not rows:
         print("no body-resident tasks mined")
         return 1
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    digest = hashlib.sha256(args.out.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    args.out.with_suffix(args.out.suffix + ".sha256").write_text(digest + "\n", encoding="ascii")
 
     n = len(rows)
     print("\n  BODY-RESIDENT regime: gold = the exception a function raises")
