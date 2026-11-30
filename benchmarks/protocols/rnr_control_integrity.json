@@ -1,0 +1,13 @@
+{
+  "schema": "entroly.rnr-control-integrity.v1",
+  "question": "Do control pairing and score averaging change the reported evidence sensitivity?",
+  "seed": 42,
+  "items": 48,
+  "shuffles": 5,
+  "baseline": "RNRAnalyzer on main before this change",
+  "candidate": "content-deranged controls and mutual information over individual scores",
+  "arms": ["evidence_sensitive", "claim_only", "direction_reversed", "esg"],
+  "metrics": ["mutual_information", "auroc_real", "auroc_null", "necessity_fraction", "same_content_pairs"],
+  "decision": "Every null pair must change evidence content. Reject impossible pools before scoring. Claim-only scores must produce zero mutual information. Report reversed direction accuracy alongside sensitivity.",
+  "scope": "Synthetic measurement diagnostic with equal-length evidence. No task-success, selector-quality or provider-cost claim."
+}

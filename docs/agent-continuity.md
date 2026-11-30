@@ -142,6 +142,11 @@ decisions:
   is unreadable, or when the record is missing or is not the one the host
   bound.
 
+Retrying a valid acceptance for the current epoch returns `already-accepted`
+and checks evidence again. The `evidence`, `evidence_details`, and
+`next_actions` fields all describe the current check. The authority log
+keeps the decisions recorded when the epoch was first accepted.
+
 Afterwards, writes to the workstream need the current holder's assertion. That
 covers `handoff` and `evidence run --workstream`. The previous agent's writes,
 and the holder's own writes after its assertion expires, are refused, and the
