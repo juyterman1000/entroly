@@ -313,6 +313,25 @@ Frozen evidence-selection benchmark (opt-in PRISM-R research prototype, not the 
 
 Recovery, latency, and head-to-head frontier results are in **[docs/BENCHMARKS.md](docs/BENCHMARKS.md)** with raw artifacts linked. None of these numbers are a universal or production-savings guarantee for your workload — reproduce them on your own repo with `entroly simulate` and `entroly value`.
 
+### Read less while keeping the evidence you need
+
+Entroly's `smart_read` MCP tool supports structure views for navigation,
+exact line ranges for implementation details, and diffs against a supplied
+baseline. An identical repeated read within the same session returns a short
+handle. Use `fresh=true` to expand it again.
+
+| Recorded Entroly workload | Result | What was measured |
+| --- | --- | --- |
+| 20 function-body evidence probes | Signature index 0/20, selected source spans 20/20 | Required exception name present in the delivered text |
+| 13 public SDK recovery probes | 13/13 exact recoveries | Recovered bytes matched their original source spans |
+
+These recorded workloads measure evidence presence and source fidelity.
+For workflow efficiency, also measure completed-task quality, model turns,
+tool-return bytes, cache usage, and elapsed time on the same tasks.
+[Inspect the function-body artifact](benchmarks/results/regime_boundary.json) ·
+[Inspect the SDK artifact](benchmarks/results/receipt_public_integrity.json) ·
+[Read modes and measurement guide](docs/tool-read-efficiency.md)
+
 ---
 ## Accuracy Retention
 
