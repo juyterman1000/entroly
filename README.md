@@ -7,8 +7,6 @@
 <p align="center">Select context for coding agents and LLM apps, recover omitted evidence, check answers
 against source, and pick up work in another agent.</p>
 
-## Which line was left out?
-
 An agent can see where checkout starts and still miss the line that rounds the
 invoice. In this staged two-file example, a 20-token budget leaves `tax.py` out
 of the selected context. The Entroly receipt records why it was omitted and
