@@ -219,6 +219,67 @@ class LoopStats:
     last_10_mean: float = 0.0
 
 
+def feedback_to_episodes(
+    items: list[SelectionFeedback],
+    dims: tuple[str, ...],
+    win: int,
+    *,
+    block_offset: int = 0,
+) -> list[Any]:
+    """Convert consecutive ``win``-sized feedback blocks into replay ``TaskEpisode``s.
+
+    The exploration probe is seeded by the GLOBAL block index ``block_offset + b``.
+    Stage 2 passes the number of Stage-1 blocks as ``block_offset``; seeding by the
+    local index instead gives confirm block ``j`` the same noise as explore block
+    ``j``, so "independent" confirmation would replay selection data.
+    """
+    from .verified_meta_optimizer import TaskEpisode, stable_hash64
+
+    d_len = len(dims)
+    eps: list[TaskEpisode] = []
+    n_blocks = len(items) // win
+    for b_idx in range(n_blocks):
+        global_idx = block_offset + b_idx
+        chunk = items[b_idx * win : (b_idx + 1) * win]
+        targets: list[tuple[float, ...]] = []
+        noises: list[tuple[float, ...]] = []
+        for step_i, fb in enumerate(chunk):
+            raw_c = [
+                max(0.01, float(fb.contributions.get(dim_k, 1.0 / d_len)))
+                for dim_k in dims
+            ]
+            s_c = sum(raw_c)
+            c_norm = [v / s_c for v in raw_c]
+            r_val = max(0.0, min(1.0, float(fb.reward)))
+            # Convex target in simplex: align with c_norm when rewarded, move toward
+            # complementary simplex mass when contradicted / penalized:
+            t_vec = tuple(
+                r_val * c_norm[j] + (1.0 - r_val) * ((1.0 - c_norm[j]) / max(1, d_len - 1))
+                for j in range(d_len)
+            )
+            t_sum = sum(t_vec)
+            targets.append(tuple(v / t_sum for v in t_vec))
+            # Deterministic unit-variance exploration probe seeded from feedback index:
+            noises.append(
+                tuple(
+                    1.73205 * (((stable_hash64((global_idx, step_i, j)) & 0xFFFF) / 32767.5) - 1.0)
+                    for j in range(d_len)
+                )
+            )
+        eps.append(
+            TaskEpisode(
+                regime_name="recorded_feedback",
+                adapt_targets=tuple(targets),
+                adapt_noise=tuple(noises),
+                eval_initial_target=targets[0],
+                eval_final_target=targets[-1],
+                transfer_target=targets[-1],
+                step_costs=tuple(1.0 for _ in range(win)),
+            )
+        )
+    return eps
+
+
 class SelfImprovingLoop:
     """Wires WITNESS verdicts + receipt recoveries → PRISM weight updates.
 
@@ -250,6 +311,10 @@ class SelfImprovingLoop:
         self._max_history = max_history
         self._history: list[SelectionFeedback] = []
         self._stats = LoopStats()
+        self._meta_generation: int = 0
+        self._meta_head_digest: str = "sha256:" + ("0" * 64)
+        self._meta_certificates: list[dict[str, Any]] = []
+        self._active_operator_id: str = "dirichlet_legacy"
 
         # Lazy import to avoid circular deps
         if learner is not None:
@@ -523,3 +588,195 @@ class SelfImprovingLoop:
             f"  Current weights: {', '.join(f'{k}={v:.3f}' for k, v in w.items())}",
         ]
         return "\n".join(lines)
+
+    # ── Level-2/3 Verified Meta-Upgrade (MFRI VMO-2 Integration) ──────
+
+    @property
+    def active_operator_id(self) -> str:
+        """Identifier of the currently active online learning operator."""
+        return self._active_operator_id
+
+    @property
+    def meta_certificates(self) -> tuple[dict[str, Any], ...]:
+        """Hash-chained MFRI confirmation certificates for operator upgrade attempts."""
+        with self._lock:
+            return tuple(self._meta_certificates)
+
+    def rollback_learning_operator(self) -> None:
+        """Revert ``OnlinePrism`` to the prior operator (or legacy Dirichlet learner)."""
+        with self._lock:
+            learner = self._ensure_learner()
+            rollback_fn = getattr(learner, "rollback_verified_operator", None)
+            if callable(rollback_fn):
+                rollback_fn()
+            self._active_operator_id = "rolled_back"
+
+    def ingest_feedback_batch(self, feedbacks: list[SelectionFeedback]) -> None:
+        """Ingest a chronological batch of feedback observations without per-step disk churn."""
+        with self._lock:
+            learner = self._ensure_learner()
+            for fb in feedbacks:
+                learner.observe(reward=fb.reward, contributions=fb.contributions or None)
+                self._history.append(fb)
+                self._update_stats(fb)
+            if len(self._history) > self._max_history:
+                self._history = self._history[-self._max_history :]
+
+    def maybe_upgrade_learning_operator(
+        self,
+        *,
+        min_episodes: int = 256,
+        window_len: int = 32,
+        total_delta: float = 0.05,
+        capability_floors: tuple[float, float, float] = (0.40, 0.42, 0.45),
+    ) -> dict[str, Any] | None:
+        """Chronologically split recorded feedback into disjoint Stage-1 explore and
+        Stage-2 ONS confirmation blocks to certify and promote a total Bregman operator.
+
+        Preserves the strict two-stage MFRI filtration:
+        - First 40% of ``self._history`` selects a single candidate ``L'_t`` in ``L_total``.
+        - Remaining 60% (untouched during candidate selection) runs sequential ONS
+          ``BettingEProcess`` tests on paired replay utility + 3 paired capability
+          barriers (adaptation, transfer, stability) under ``delta_t = 6*delta/(pi^2*t^2)``.
+        """
+        from .e_value import BettingEProcess
+        from .verified_meta_optimizer import (
+            BASELINE_OPERATOR,
+            ArchitectureSpec,
+            BregmanOperatorSpec,
+            TaskEpisode,
+            evaluate_architecture_episode,
+            verify_operator_totality,
+        )
+
+        with self._lock:
+            snapshot = list(self._history)
+            learner = self._ensure_learner()
+            dims = tuple(getattr(learner, "_dims", ("w_recency", "w_frequency", "w_semantic", "w_entropy")))
+
+        d_len = len(dims)
+        win = max(4, int(window_len))
+        if len(snapshot) < max(min_episodes, win * 8):
+            return None
+
+        split_idx = max(win * 3, int(len(snapshot) * 0.40))
+        explore_eps = feedback_to_episodes(snapshot[:split_idx], dims, win)
+        confirm_eps = feedback_to_episodes(
+            snapshot[split_idx:], dims, win, block_offset=len(explore_eps)
+        )
+        if len(explore_eps) < 2 or len(confirm_eps) < 5:
+            return None
+
+        init_w = tuple(1.0 / d_len for _ in range(d_len))
+        inc_spec = (
+            learner._verified_learner.spec
+            if getattr(learner, "_verified_learner", None) is not None
+            else BASELINE_OPERATOR
+        )
+        inc_arch = ArchitectureSpec(init_weights=init_w, operator=inc_spec)
+
+        # Stage 1 (strictly on explore_eps): screen structured candidate pool in L_total
+        candidate_pool = [
+            BregmanOperatorSpec("raw_reinforce", "adagrad_rms", "surprise_adaptive", "none"),
+            BregmanOperatorSpec("natural_score", "sherman_morrison_kalman", "surprise_adaptive", "none"),
+            BregmanOperatorSpec("natural_score", "adagrad_rms", "surprise_adaptive", "surprise_homeostasis"),
+            BregmanOperatorSpec("momentum_score", "sherman_morrison_kalman", "constant_floor", "surprise_homeostasis"),
+            BregmanOperatorSpec("natural_score", "identity", "constant_floor", "none"),
+            # Every other entry floors eta; without a decaying-step candidate the first
+            # promotion would remove learning-rate decay with no certified way back.
+            BregmanOperatorSpec("natural_score", "adagrad_rms", "robbins_monro", "none"),
+        ]
+        candidate_pool = [op for op in candidate_pool if op.spec_id() != inc_spec.spec_id()]
+        if not candidate_pool:
+            return None
+
+        def _mean_u(arch: ArchitectureSpec, episodes: list[TaskEpisode]) -> float:
+            return sum(evaluate_architecture_episode(arch, ep).composite_utility for ep in episodes) / len(episodes)
+
+        inc_exp_u = _mean_u(inc_arch, explore_eps)
+        best_op = max(
+            candidate_pool,
+            key=lambda op: _mean_u(ArchitectureSpec(init_weights=init_w, operator=op), explore_eps),
+        )
+        cand_arch = ArchitectureSpec(init_weights=init_w, operator=best_op)
+        explore_gain = _mean_u(cand_arch, explore_eps) - inc_exp_u
+
+        # Stage 2 (strictly on disjoint confirm_eps): Theorem B + ONS transfer & paired barriers
+        with self._lock:
+            self._meta_generation += 1
+            t = self._meta_generation
+            prev_digest = self._meta_head_digest
+
+        delta_t = (6.0 * total_delta) / ((math.pi ** 2) * (t ** 2))
+        delta_tr = 0.50 * delta_t
+        delta_bar = (0.50 * delta_t) / 3.0
+
+        static_rep = verify_operator_totality(cand_arch)
+        if not static_rep.passed:
+            return None
+
+        tr_proc = BettingEProcess(null_risk=0.50, delta=delta_tr)
+        kap = 0.25
+        bar_procs: list[BettingEProcess] = []
+        bar_bounds: list[tuple[float, float]] = []
+        for c_min in capability_floors:
+            lo_j = -c_min - (1.0 - kap) * (1.0 - c_min)
+            span_j = 2.0 - kap
+            bar_bounds.append((lo_j, span_j))
+            bar_procs.append(BettingEProcess(null_risk=(-lo_j) / span_j, delta=delta_bar))
+        # The paired margin only contracts a floor deficit, so each capability's own
+        # level is tested against its floor as well (intersection-union, same delta).
+        floor_procs = [BettingEProcess(null_risk=c_min, delta=delta_bar) for c_min in capability_floors]
+
+        cap_indices = (0, 1, 3)  # (g_total adaptation, g_transfer, stability)
+        u_diffs: list[float] = []
+        used = 0
+        for ep in confirm_eps:
+            used += 1
+            ev_c = evaluate_architecture_episode(cand_arch, ep)
+            ev_i = evaluate_architecture_episode(inc_arch, ep)
+            diff = ev_c.composite_utility - ev_i.composite_utility
+            u_diffs.append(diff)
+            tr_proc.update(max(0.0, min(1.0, 0.5 * (1.0 + diff))))
+            for idx_b, cap_i in enumerate(cap_indices):
+                c_min = capability_floors[idx_b]
+                b_val = (ev_c.capabilities[cap_i] - c_min) - (1.0 - kap) * (ev_i.capabilities[cap_i] - c_min)
+                lo_j, span_j = bar_bounds[idx_b]
+                bar_procs[idx_b].update(max(0.0, min(1.0, (b_val - lo_j) / span_j)))
+                floor_procs[idx_b].update(max(0.0, min(1.0, ev_c.capabilities[cap_i])))
+            barriers_ok = all(bp.rejected for bp in bar_procs) and all(fp.rejected for fp in floor_procs)
+            if tr_proc.rejected and barriers_ok:
+                break
+
+        barriers_ok = all(bp.rejected for bp in bar_procs) and all(fp.rejected for fp in floor_procs)
+        promoted = tr_proc.rejected and barriers_ok
+        cert_body = {
+            "barrier_e_max": [round(bp.max_wealth, 6) for bp in bar_procs],
+            "barriers_certified": barriers_ok,
+            "floor_e_max": [round(fp.max_wealth, 6) for fp in floor_procs],
+            "candidate_operator": best_op.spec_id(),
+            "confirm_blocks_used": used,
+            "confirm_gain": round(sum(u_diffs) / max(1, len(u_diffs)), 6),
+            "delta_total": round(delta_t, 8),
+            "explore_gain": round(explore_gain, 6),
+            "generation": t,
+            "incumbent_operator": inc_spec.spec_id(),
+            "prev_cert_digest": prev_digest,
+            "promoted": promoted,
+            "transfer_certified": tr_proc.rejected,
+            "transfer_e_max": round(tr_proc.max_wealth, 6),
+        }
+        import hashlib as _hl
+
+        raw_json = json.dumps(cert_body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        cert_digest = "sha256:" + _hl.sha256(raw_json).hexdigest()
+        cert_record = {**cert_body, "cert_digest": cert_digest}
+
+        with self._lock:
+            self._meta_head_digest = cert_digest
+            self._meta_certificates.append(cert_record)
+            if promoted:
+                learner.promote_verified_operator(best_op)
+                self._active_operator_id = best_op.spec_id()
+
+        return cert_record

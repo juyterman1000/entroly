@@ -351,8 +351,9 @@ jobs:
     # the line on ordinary runner variance and cancelled the job mid-suite:
     # 3825 tests passing, nothing broken, main red. The per-test `--timeout=60`
     # below is the real hang guard; this number only has to stay clear of
-    # normal variance.
-    timeout-minutes: 30
+    # normal variance. Raised 30 -> 40 on 2026-11-30: entries were finishing in
+    # 28-29 minutes, and the 3.10 entry was cancelled at 89% with nothing failing.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
