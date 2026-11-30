@@ -259,7 +259,6 @@ def test_online_prism_conformal_shift_reset_accelerates_post_shift_adaptation():
     adaptive_prism = OnlinePrism(
         eta=1.2,
         enable_conformal_shift_reset=True,
-        shift_arl_threshold=25.0,
     )
 
     # Phase 1: 65 observations favoring w_recency with high reward (~0.88)
@@ -269,9 +268,11 @@ def test_online_prism_conformal_shift_reset_accelerates_post_shift_adaptation():
         frozen_prism.observe(r, c_phase1)
         adaptive_prism.observe(r, c_phase1)
 
-    # Phase 2: abrupt shift! 10 low-reward mismatch steps (~0.12), then w_semantic rewards (~0.85)
+    # Phase 2: abrupt shift! 15 low-reward mismatch steps (~0.12), then w_semantic rewards (~0.85).
+    # The calibrated PFA arm needs a few post-change samples before it rejects; with only
+    # 10 mismatch steps the reset lands too late to leave room for adaptation.
     c_mismatch = {"w_recency": 0.85, "w_frequency": 0.05, "w_semantic": 0.05, "w_entropy": 0.05}
-    for _ in range(10):
+    for _ in range(15):
         r_drop = 0.12 + 0.03 * (rng.random() - 0.5)
         frozen_prism.observe(r_drop, c_mismatch)
         adaptive_prism.observe(r_drop, c_mismatch)
@@ -286,3 +287,28 @@ def test_online_prism_conformal_shift_reset_accelerates_post_shift_adaptation():
     assert st["shift_resets"] >= 1
     assert st["last_shift_step"] >= 66
     assert adaptive_prism.weights()["w_semantic"] > frozen_prism.weights()["w_semantic"] + 0.05
+
+
+def test_online_prism_shift_reset_keeps_type_i_control_on_a_stationary_stream():
+    """With no shift present, resets must be as rare as the level-alpha test allows.
+    The uncalibrated SR/ARL arm used to fire in every run (first reset near t = 14 on a
+    constant stream); each reset restarts eta, so a stationary learner never settled."""
+    contrib = {"w_recency": 0.85, "w_frequency": 0.05, "w_semantic": 0.05, "w_entropy": 0.05}
+
+    constant = OnlinePrism(eta=1.2, enable_conformal_shift_reset=True)
+    for _ in range(150):
+        constant.observe(0.88, contrib)
+    assert constant.stats()["shift_resets"] == 0
+
+    runs, steps = 150, 150
+    runs_with_reset = 0
+    for seed in range(runs):
+        rng = random.Random(seed)
+        prism = OnlinePrism(eta=1.2)
+        prism.enable_shift_detector(alpha=0.05, seed=10_000 + seed)
+        for _ in range(steps):
+            prism.observe(0.88 + 0.04 * (rng.random() - 0.5), contrib)
+        runs_with_reset += prism.stats()["shift_resets"] > 0
+    # alpha = 0.05 bounds the per-run false-reset rate; allow binomial slack, but an
+    # always-firing arm (150/150) must fail.
+    assert runs_with_reset <= 0.10 * runs, f"{runs_with_reset}/{runs} stationary runs reset"

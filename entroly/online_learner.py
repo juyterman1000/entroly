@@ -26,6 +26,12 @@ Weight update:
   conditions therefore require additional analysis for this schedule.
   Normalization and decaying steps alone do not establish optimality.
 
+  Two opt-in paths change this. ``enable_conformal_shift_reset`` restarts n
+  (and tempers alpha toward the prior) when a level-alpha conformal test
+  rejects "no downward reward shift". ``promote_verified_operator`` hands
+  updates to a ``TotalSimplexLearner`` whose step rule is the promoted
+  operator's, so the schedule above then no longer applies.
+
 Usage:
   learner = OnlinePrism(prior_weights={...})
   # After each optimize_context():
@@ -94,7 +100,6 @@ class OnlinePrism:
         dims: list[str] | None = None,
         *,
         enable_conformal_shift_reset: bool = False,
-        shift_arl_threshold: float = 80.0,
         shift_alpha: float = 0.05,
     ):
         self._dims = dims or WEIGHT_DIMS
@@ -125,10 +130,7 @@ class OnlinePrism:
         self._last_shift_step = 0
 
         if enable_conformal_shift_reset:
-            self.enable_shift_detector(
-                arl_threshold=shift_arl_threshold,
-                alpha=shift_alpha,
-            )
+            self.enable_shift_detector(alpha=shift_alpha)
 
         logger.debug(
             "OnlinePrism initialized: dims=%s, prior_strength=%.1f, "
@@ -139,18 +141,16 @@ class OnlinePrism:
     def enable_shift_detector(
         self,
         *,
-        arl_threshold: float = 80.0,
         alpha: float = 0.05,
         calibrator: Any = None,
         seed: int = 20260901,
     ) -> None:
-        """Enable distribution-free conformal e-detector / e-process shift resets."""
+        """Enable conformal shift resets, fired only by the level-``alpha`` PFA test."""
         from .e_value import RestartedConformalChangeDetector
 
         with self._lock:
             self._shift_detector = RestartedConformalChangeDetector(
                 alpha=alpha,
-                arl_threshold=arl_threshold,
                 direction="lower",
                 calibrator=calibrator,
                 seed=seed,
@@ -159,7 +159,7 @@ class OnlinePrism:
     # ── Public API ─────────────────────────────────────────────────
 
     def weights(self) -> dict[str, float]:
-        """Current posterior mean (Dirichlet mean = α_i / Σα, or certified mirror learner)."""
+        """Normalized weights ``α_i / Σα``, or the promoted verified learner's weights."""
         with self._lock:
             if self._verified_learner is not None:
                 return dict(zip(self._dims, self._verified_learner.weights))
@@ -242,7 +242,11 @@ class OnlinePrism:
 
             if self._shift_detector is not None:
                 det_rec = self._shift_detector.update(reward)
-                if det_rec.arl_detected or det_rec.pfa_rejected:
+                # Only the PFA arm has Type-I control. The ARL arm compares an SR
+                # statistic with E_0[D_t] = t to a fixed threshold, so on a stationary
+                # stream it fires near t = threshold every time; each firing tempers the
+                # weights and resets eta, pinning the learner in its warmup transient.
+                if det_rec.pfa_rejected:
                     cur_total = sum(self._alphas.values())
                     cur_mean = (
                         {d: self._alphas[d] / cur_total for d in self._dims}

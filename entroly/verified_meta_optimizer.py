@@ -18,8 +18,11 @@ simplex learning DSL:
   Tests exact linear paired barrier margins
   ``b_{t,j,i} = (c_j(A'_t) - c_j^min) - (1 - kappa_j)(c_j(A_{t-1}) - c_j^min)``
   via ONS predictable-betting e-processes with disjoint budgets
-  ``delta_{t,j}^{barrier}``, certifying simultaneous exponential margin control
-  and strict floor forward invariance across generations.
+  ``delta_{t,j}^{barrier}``. A positive margin alone only contracts the floor
+  deficit: with an incumbent below ``c_j^min`` it is satisfiable by a candidate
+  that is still below the floor. Each dimension therefore also runs a floor
+  process on ``c_j(A'_t) > c_j^min`` directly, and a barrier is certified only
+  when both reject (intersection-union, so no extra budget split).
 - **Theorem D & Unified Theorem 1* (`ImmutableVerifierV0.certify`):**
   Strictly isolates Stage-1 exploration (`G_t`) from Stage-2 independent
   confirmation (`H_{t,n}`), testing ``J_poly(A'_t) > J_poly(A_{t-1})`` via
@@ -994,6 +997,7 @@ class GenerationCertificate:
     barriers_certified: bool
     regime_e_max: dict[str, float]
     barrier_e_max: list[float]
+    floor_e_max: list[float]
     confirm_minimax_gain: float
     resolution_wall: float
     diagnosis: str
@@ -1173,6 +1177,7 @@ class ImmutableVerifierV0:
                 barriers_certified=False,
                 regime_e_max={r: 1.0 for r in regimes},
                 barrier_e_max=[1.0] * m_dims,
+                floor_e_max=[1.0] * m_dims,
                 confirm_minimax_gain=0.0,
                 diagnosis=f"static_rejected:{static_rep.reason}",
             )
@@ -1191,12 +1196,34 @@ class ImmutableVerifierV0:
                 BettingEProcess(
                     null_risk=alpha_bar_j,
                     delta=delta_per_barrier,
-                    max_bet_fraction=0.75,
                 )
             )
 
+        # The contraction margin above is vacuous as a floor guarantee when the
+        # incumbent sits below c_min, so the candidate's own level is tested too.
+        floor_procs = [
+            BettingEProcess(null_risk=self._floors[j], delta=delta_per_barrier)
+            for j in range(m_dims)
+        ]
+
         bar_sums = [0.0] * m_dims
         samples = 0
+
+        def _update_barriers(ev_cand: EpisodeEvaluation, ev_inc: EpisodeEvaluation) -> None:
+            for j in range(m_dims):
+                c_min = self._floors[j]
+                h_new = ev_cand.capabilities[j] - c_min
+                h_old = ev_inc.capabilities[j] - c_min
+                b_val = h_new - (1.0 - self._kappas[j]) * h_old
+                bar_sums[j] += b_val
+                lo_j, span_j = barrier_bounds[j]
+                barrier_procs[j].update(_clip((b_val - lo_j) / span_j, 0.0, 1.0))
+                floor_procs[j].update(_clip(ev_cand.capabilities[j], 0.0, 1.0))
+
+        def _barriers_certified() -> bool:
+            return all(bp.rejected for bp in barrier_procs) and all(
+                fp.rejected for fp in floor_procs
+            )
 
         if self.ambiguity_mode == "polytopic":
             # Theorem D: R parallel ONS BettingEProcess instances (no 1/R Bonferroni penalty!)
@@ -1212,17 +1239,7 @@ class ImmutableVerifierV0:
                 seed_i = self._confirm_rng.getrandbits(62)
 
                 anc_ep = self._family.sample_anchor(self._confirm_rng)
-                ev_cand_anc = eval_fn(candidate, anc_ep)
-                ev_inc_anc = eval_fn(incumbent, anc_ep)
-                for j in range(m_dims):
-                    c_min = self._floors[j]
-                    kap = self._kappas[j]
-                    h_new = ev_cand_anc.capabilities[j] - c_min
-                    h_old = ev_inc_anc.capabilities[j] - c_min
-                    bar_sums[j] += h_new - (1.0 - kap) * h_old
-                    b_val = h_new - (1.0 - kap) * h_old
-                    lo_j, span_j = barrier_bounds[j]
-                    barrier_procs[j].update(_clip((b_val - lo_j) / span_j, 0.0, 1.0))
+                _update_barriers(eval_fn(candidate, anc_ep), eval_fn(incumbent, anc_ep))
 
                 witness_ep = self._family.sample_regime(witness_regime, seed_i)
                 u_inc_witness = eval_fn(incumbent, witness_ep).composite_utility
@@ -1239,9 +1256,7 @@ class ImmutableVerifierV0:
                     d_val = _clip(0.5 * (1.0 + u_cand_r - u_inc_witness), 0.0, 1.0)
                     transfer_procs[r].update(d_val)
 
-                if all(p.rejected for p in transfer_procs.values()) and all(
-                    bp.rejected for bp in barrier_procs
-                ):
+                if all(p.rejected for p in transfer_procs.values()) and _barriers_certified():
                     break
 
             transfer_ok = all(p.rejected for p in transfer_procs.values())
@@ -1294,7 +1309,6 @@ class ImmutableVerifierV0:
 
             if self.ambiguity_mode == "nominal":
                 lo_tr, span_tr, alpha_tr = -1.0, 2.0, 0.50
-                bet_frac = 0.50
                 witness_label = "pi0_nominal"
             elif self.ambiguity_mode == "cvar":
                 eta_fixed = _clip(float(eta_cvar or 0.5), 1e-3, 1.0)
@@ -1304,7 +1318,6 @@ class ImmutableVerifierV0:
                 hi_tr = eta_fixed
                 span_tr = hi_tr - lo_tr
                 alpha_tr = (-lo_tr) / span_tr
-                bet_frac = 0.75
                 witness_label = f"pi0_cvar_eta={eta_fixed:.4f}"
             else:  # "kl"
                 beta_fixed, eta_fixed = kl_pair or (1.0, 0.5)
@@ -1324,14 +1337,12 @@ class ImmutableVerifierV0:
                 hi_tr = max(b_cand, 1e-3)
                 span_tr = hi_tr - lo_tr
                 alpha_tr = (-lo_tr) / span_tr
-                bet_frac = 0.75
                 witness_label = f"pi0_kl_b={beta_fixed:.3f}_e={eta_fixed:.3f}"
 
             witness_regime = witness_label
             sandwich_proc = BettingEProcess(
                 null_risk=alpha_tr,
                 delta=delta_transfer,
-                max_bet_fraction=bet_frac,
             )
             diff_sum = 0.0
             b_size = 1 if self.ambiguity_mode == "nominal" else self.minibatch_size
@@ -1339,17 +1350,7 @@ class ImmutableVerifierV0:
             for step_idx in range(1, step_cap + 1):
                 samples = step_idx
                 anc_ep = self._family.sample_anchor(self._confirm_rng)
-                ev_cand_anc = eval_fn(candidate, anc_ep)
-                ev_inc_anc = eval_fn(incumbent, anc_ep)
-                for j in range(m_dims):
-                    c_min = self._floors[j]
-                    kap = self._kappas[j]
-                    h_new = ev_cand_anc.capabilities[j] - c_min
-                    h_old = ev_inc_anc.capabilities[j] - c_min
-                    bar_sums[j] += h_new - (1.0 - kap) * h_old
-                    b_val = h_new - (1.0 - kap) * h_old
-                    lo_j, span_j = barrier_bounds[j]
-                    barrier_procs[j].update(_clip((b_val - lo_j) / span_j, 0.0, 1.0))
+                _update_barriers(eval_fn(candidate, anc_ep), eval_fn(incumbent, anc_ep))
 
                 u_cand_batch: list[float] = []
                 u_inc_batch: list[float] = []
@@ -1378,14 +1379,14 @@ class ImmutableVerifierV0:
                 y_tr = _clip((d_raw - lo_tr) / span_tr, 0.0, 1.0)
                 sandwich_proc.update(y_tr)
 
-                if sandwich_proc.rejected and all(bp.rejected for bp in barrier_procs):
+                if sandwich_proc.rejected and _barriers_certified():
                     break
 
             transfer_ok = sandwich_proc.rejected
             regime_e_max = {self.ambiguity_mode: round(sandwich_proc.max_wealth, 6)}
             confirm_gain = diff_sum / max(1, samples)
 
-        barriers_ok = all(bp.rejected for bp in barrier_procs)
+        barriers_ok = _barriers_certified()
         promoted = transfer_ok and barriers_ok
 
         if promoted:
@@ -1417,6 +1418,7 @@ class ImmutableVerifierV0:
             barriers_certified=barriers_ok,
             regime_e_max=regime_e_max,
             barrier_e_max=[round(bp.max_wealth, 6) for bp in barrier_procs],
+            floor_e_max=[round(fp.max_wealth, 6) for fp in floor_procs],
             confirm_minimax_gain=round(confirm_gain, 6),
             diagnosis=diagnosis,
         )
@@ -1439,6 +1441,7 @@ class ImmutableVerifierV0:
         barriers_certified: bool,
         regime_e_max: dict[str, float],
         barrier_e_max: list[float],
+        floor_e_max: list[float],
         confirm_minimax_gain: float,
         diagnosis: str,
     ) -> GenerationCertificate:
@@ -1455,6 +1458,7 @@ class ImmutableVerifierV0:
             "delta_total": delta_total,
             "delta_transfer": delta_transfer,
             "diagnosis": diagnosis,
+            "floor_e_max": floor_e_max,
             "generation": t,
             "incumbent_digest": incumbent.digest(),
             "mode": mode,
@@ -2051,19 +2055,29 @@ class VerifiedMetaOptimizer:
         kappas = self.verifier.barrier_kappas
         _, delta_bar, n_max = self.verifier.upcoming_budgets()
         log_thr = math.log(1.0 / delta_bar)
-        bet_frac = 0.75  # Matches V_0 barrier BettingEProcess max_bet_fraction
+        # Matches V_0's barrier processes, which keep BettingEProcess's default 0.50
+        # so every bet stays inside the exp-concave domain ONS needs.
+        bet_frac = 0.50
         m = len(floors)
         n = len(anchors)
         sums = [0.0] * m
         sqs = [0.0] * m
+        level_sums = [0.0] * m
         for ep, caps_old in zip(anchors, inc_caps):
             caps_new = evaluate_architecture_episode(cand, ep).capabilities
             for j in range(m):
                 b = (caps_new[j] - floors[j]) - (1.0 - kappas[j]) * (caps_old[j] - floors[j])
                 sums[j] += b
                 sqs[j] += b * b
+                level_sums[j] += caps_new[j]
         worst = math.inf
         for j in range(m):
+            # V_0 also tests the candidate's own level against the floor; a candidate
+            # below it cannot certify however large its contraction margin.
+            floor_gap = level_sums[j] / n - floors[j]
+            if floor_gap <= 0.0:
+                worst = min(worst, -1.0 + floor_gap)
+                continue
             mean = sums[j] / n
             var = max(1e-8, (sqs[j] / n - mean * mean) * n / max(1, n - 1))
             if mean <= 0.0:

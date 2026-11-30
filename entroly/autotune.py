@@ -2220,12 +2220,13 @@ class DreamingLoop:
 class VerifiedAutotuneGate:
     """Sequential ONS betting e-process gate preventing multi-iteration benchmark p-hacking.
 
-    Replaces uncalibrated ``score > best_score`` acceptance across ``T`` autotune
-    proposals with summable Basel error spending ``delta_t = 6 * delta / (pi^2 * t^2)``
-    split between:
+    A calibrated alternative to ``score > best_score`` acceptance across ``T`` autotune
+    proposals. ``run_autotune`` does not call it yet; it still accepts on raw score.
+    Uses summable Basel error spending ``delta_t = 6 * delta / (pi^2 * t^2)`` split between:
     1. Paired per-case efficiency-recall composite gain ``E[s_cand - s_inc] > 0``, and
-    2. Paired per-case recall control-barrier margin ``(r_cand - r_min) >= (1 - kappa)(r_inc - r_min)``
-       enforcing simultaneous high-probability floor invariance ``E[recall] >= recall_floor``.
+    2. Recall: the paired control-barrier margin
+       ``(r_cand - r_min) > (1 - kappa)(r_inc - r_min)`` AND the candidate's own level
+       ``E[r_cand] > recall_floor``. The margin alone only contracts a deficit.
     """
 
     def __init__(
@@ -2297,7 +2298,7 @@ class VerifiedAutotuneGate:
             )
         else:
             score_proc = BettingEProcess(
-                null_risk=0.50, delta=delta_score, max_bet_fraction=0.75
+                null_risk=0.50, delta=delta_score
             )
         lo_b = -self.recall_floor - (1.0 - self.barrier_kappa) * (1.0 - self.recall_floor)
         span_b = 2.0 - self.barrier_kappa
@@ -2312,8 +2313,11 @@ class VerifiedAutotuneGate:
             recall_proc = BettingEProcess(
                 null_risk=(-lo_b) / span_b,
                 delta=delta_recall,
-                max_bet_fraction=0.75,
             )
+        # A positive margin only shrinks the recall deficit; from an incumbent below the
+        # floor it admits a candidate that is still below it. Test the level directly too
+        # (intersection-union with the margin, so it shares delta_recall).
+        floor_proc = BettingEProcess(null_risk=self.recall_floor, delta=delta_recall)
 
         diffs: list[float] = []
         for cid in shared_ids:
@@ -2335,11 +2339,13 @@ class VerifiedAutotuneGate:
                 recall_proc.update(b_val)
             else:
                 recall_proc.update(max(0.0, min(1.0, (b_val - lo_b) / span_b)))
+            floor_proc.update(r_c)
 
-            if score_proc.rejected and recall_proc.rejected:
+            if score_proc.rejected and recall_proc.rejected and floor_proc.rejected:
                 break
 
-        promoted = score_proc.rejected and recall_proc.rejected
+        recall_ok = recall_proc.rejected and floor_proc.rejected
+        promoted = score_proc.rejected and recall_ok
         return {
             "generation": t,
             "promoted": promoted,
@@ -2347,7 +2353,8 @@ class VerifiedAutotuneGate:
             "mean_utility_gain": round(sum(diffs) / max(1, len(diffs)), 6),
             "score_e_max": round(score_proc.max_wealth, 6),
             "recall_barrier_e_max": round(recall_proc.max_wealth, 6),
+            "recall_floor_e_max": round(floor_proc.max_wealth, 6),
             "score_certified": score_proc.rejected,
-            "recall_certified": recall_proc.rejected,
+            "recall_certified": recall_ok,
             "delta_total": round(delta_t, 8),
         }

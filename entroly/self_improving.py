@@ -219,6 +219,67 @@ class LoopStats:
     last_10_mean: float = 0.0
 
 
+def feedback_to_episodes(
+    items: list[SelectionFeedback],
+    dims: tuple[str, ...],
+    win: int,
+    *,
+    block_offset: int = 0,
+) -> list[Any]:
+    """Convert consecutive ``win``-sized feedback blocks into replay ``TaskEpisode``s.
+
+    The exploration probe is seeded by the GLOBAL block index ``block_offset + b``.
+    Stage 2 passes the number of Stage-1 blocks as ``block_offset``; seeding by the
+    local index instead gives confirm block ``j`` the same noise as explore block
+    ``j``, so "independent" confirmation would replay selection data.
+    """
+    from .verified_meta_optimizer import TaskEpisode, stable_hash64
+
+    d_len = len(dims)
+    eps: list[TaskEpisode] = []
+    n_blocks = len(items) // win
+    for b_idx in range(n_blocks):
+        global_idx = block_offset + b_idx
+        chunk = items[b_idx * win : (b_idx + 1) * win]
+        targets: list[tuple[float, ...]] = []
+        noises: list[tuple[float, ...]] = []
+        for step_i, fb in enumerate(chunk):
+            raw_c = [
+                max(0.01, float(fb.contributions.get(dim_k, 1.0 / d_len)))
+                for dim_k in dims
+            ]
+            s_c = sum(raw_c)
+            c_norm = [v / s_c for v in raw_c]
+            r_val = max(0.0, min(1.0, float(fb.reward)))
+            # Convex target in simplex: align with c_norm when rewarded, move toward
+            # complementary simplex mass when contradicted / penalized:
+            t_vec = tuple(
+                r_val * c_norm[j] + (1.0 - r_val) * ((1.0 - c_norm[j]) / max(1, d_len - 1))
+                for j in range(d_len)
+            )
+            t_sum = sum(t_vec)
+            targets.append(tuple(v / t_sum for v in t_vec))
+            # Deterministic unit-variance exploration probe seeded from feedback index:
+            noises.append(
+                tuple(
+                    1.73205 * (((stable_hash64((global_idx, step_i, j)) & 0xFFFF) / 32767.5) - 1.0)
+                    for j in range(d_len)
+                )
+            )
+        eps.append(
+            TaskEpisode(
+                regime_name="recorded_feedback",
+                adapt_targets=tuple(targets),
+                adapt_noise=tuple(noises),
+                eval_initial_target=targets[0],
+                eval_final_target=targets[-1],
+                transfer_target=targets[-1],
+                step_costs=tuple(1.0 for _ in range(win)),
+            )
+        )
+    return eps
+
+
 class SelfImprovingLoop:
     """Wires WITNESS verdicts + receipt recoveries → PRISM weight updates.
 
@@ -585,7 +646,6 @@ class SelfImprovingLoop:
             BregmanOperatorSpec,
             TaskEpisode,
             evaluate_architecture_episode,
-            stable_hash64,
             verify_operator_totality,
         )
 
@@ -599,52 +659,11 @@ class SelfImprovingLoop:
         if len(snapshot) < max(min_episodes, win * 8):
             return None
 
-        def _to_episodes(items: list[SelectionFeedback]) -> list[TaskEpisode]:
-            eps: list[TaskEpisode] = []
-            n_blocks = len(items) // win
-            for b_idx in range(n_blocks):
-                chunk = items[b_idx * win : (b_idx + 1) * win]
-                targets: list[tuple[float, ...]] = []
-                noises: list[tuple[float, ...]] = []
-                for step_i, fb in enumerate(chunk):
-                    raw_c = [
-                        max(0.01, float(fb.contributions.get(dim_k, 1.0 / d_len)))
-                        for dim_k in dims
-                    ]
-                    s_c = sum(raw_c)
-                    c_norm = [v / s_c for v in raw_c]
-                    r_val = max(0.0, min(1.0, float(fb.reward)))
-                    # Convex target in simplex: align with c_norm when rewarded, move toward
-                    # complementary simplex mass when contradicted / penalized:
-                    t_vec = tuple(
-                        r_val * c_norm[j] + (1.0 - r_val) * ((1.0 - c_norm[j]) / max(1, d_len - 1))
-                        for j in range(d_len)
-                    )
-                    t_sum = sum(t_vec)
-                    targets.append(tuple(v / t_sum for v in t_vec))
-                    # Deterministic unit-variance exploration probe seeded from feedback index:
-                    noises.append(
-                        tuple(
-                            1.73205 * (((stable_hash64((b_idx, step_i, j)) & 0xFFFF) / 32767.5) - 1.0)
-                            for j in range(d_len)
-                        )
-                    )
-                eps.append(
-                    TaskEpisode(
-                        regime_name="recorded_feedback",
-                        adapt_targets=tuple(targets),
-                        adapt_noise=tuple(noises),
-                        eval_initial_target=targets[0],
-                        eval_final_target=targets[-1],
-                        transfer_target=targets[-1],
-                        step_costs=tuple(1.0 for _ in range(win)),
-                    )
-                )
-            return eps
-
         split_idx = max(win * 3, int(len(snapshot) * 0.40))
-        explore_eps = _to_episodes(snapshot[:split_idx])
-        confirm_eps = _to_episodes(snapshot[split_idx:])
+        explore_eps = feedback_to_episodes(snapshot[:split_idx], dims, win)
+        confirm_eps = feedback_to_episodes(
+            snapshot[split_idx:], dims, win, block_offset=len(explore_eps)
+        )
         if len(explore_eps) < 2 or len(confirm_eps) < 5:
             return None
 
@@ -663,6 +682,9 @@ class SelfImprovingLoop:
             BregmanOperatorSpec("natural_score", "adagrad_rms", "surprise_adaptive", "surprise_homeostasis"),
             BregmanOperatorSpec("momentum_score", "sherman_morrison_kalman", "constant_floor", "surprise_homeostasis"),
             BregmanOperatorSpec("natural_score", "identity", "constant_floor", "none"),
+            # Every other entry floors eta; without a decaying-step candidate the first
+            # promotion would remove learning-rate decay with no certified way back.
+            BregmanOperatorSpec("natural_score", "adagrad_rms", "robbins_monro", "none"),
         ]
         candidate_pool = [op for op in candidate_pool if op.spec_id() != inc_spec.spec_id()]
         if not candidate_pool:
@@ -693,7 +715,7 @@ class SelfImprovingLoop:
         if not static_rep.passed:
             return None
 
-        tr_proc = BettingEProcess(null_risk=0.50, delta=delta_tr, max_bet_fraction=0.75)
+        tr_proc = BettingEProcess(null_risk=0.50, delta=delta_tr)
         kap = 0.25
         bar_procs: list[BettingEProcess] = []
         bar_bounds: list[tuple[float, float]] = []
@@ -701,7 +723,10 @@ class SelfImprovingLoop:
             lo_j = -c_min - (1.0 - kap) * (1.0 - c_min)
             span_j = 2.0 - kap
             bar_bounds.append((lo_j, span_j))
-            bar_procs.append(BettingEProcess(null_risk=(-lo_j) / span_j, delta=delta_bar, max_bet_fraction=0.75))
+            bar_procs.append(BettingEProcess(null_risk=(-lo_j) / span_j, delta=delta_bar))
+        # The paired margin only contracts a floor deficit, so each capability's own
+        # level is tested against its floor as well (intersection-union, same delta).
+        floor_procs = [BettingEProcess(null_risk=c_min, delta=delta_bar) for c_min in capability_floors]
 
         cap_indices = (0, 1, 3)  # (g_total adaptation, g_transfer, stability)
         u_diffs: list[float] = []
@@ -718,13 +743,17 @@ class SelfImprovingLoop:
                 b_val = (ev_c.capabilities[cap_i] - c_min) - (1.0 - kap) * (ev_i.capabilities[cap_i] - c_min)
                 lo_j, span_j = bar_bounds[idx_b]
                 bar_procs[idx_b].update(max(0.0, min(1.0, (b_val - lo_j) / span_j)))
-            if tr_proc.rejected and all(bp.rejected for bp in bar_procs):
+                floor_procs[idx_b].update(max(0.0, min(1.0, ev_c.capabilities[cap_i])))
+            barriers_ok = all(bp.rejected for bp in bar_procs) and all(fp.rejected for fp in floor_procs)
+            if tr_proc.rejected and barriers_ok:
                 break
 
-        promoted = tr_proc.rejected and all(bp.rejected for bp in bar_procs)
+        barriers_ok = all(bp.rejected for bp in bar_procs) and all(fp.rejected for fp in floor_procs)
+        promoted = tr_proc.rejected and barriers_ok
         cert_body = {
             "barrier_e_max": [round(bp.max_wealth, 6) for bp in bar_procs],
-            "barriers_certified": all(bp.rejected for bp in bar_procs),
+            "barriers_certified": barriers_ok,
+            "floor_e_max": [round(fp.max_wealth, 6) for fp in floor_procs],
             "candidate_operator": best_op.spec_id(),
             "confirm_blocks_used": used,
             "confirm_gain": round(sum(u_diffs) / max(1, len(u_diffs)), 6),

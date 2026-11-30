@@ -4,7 +4,7 @@ Verifies Theorems A, B, C, D, E, Unified Theorem 1*, and preregistered
 hypotheses H1*, H2*, and H3*:
 
 - **Theorem B:** totality, zero-sum dual gauge, simplex floor invariance, and
-  explicit per-step Lipschitz drift bound across all 108 operators in ``L_total``.
+  explicit per-step Lipschitz drift bound across all 144 operators in ``L_total``.
 - **H1* (De Novo Discovery + Out-of-Grammar Replication):** seeded ONLY with
   the stationary baseline ``L_0``, ``VMO-2`` discovers a non-baseline operator
   structure, passes Stage-2 confirmation under ``delta = 0.05``, and replicates
@@ -364,7 +364,8 @@ def test_mode2_architecture_cooptimization_vs_mode1_frozen_state():
         family,
         capability_floors=(0.38, 0.40, 0.40, 0.35, 0.38),
         total_delta=0.05,
-        max_confirm_samples=180,
+        # Bets capped at 0.5 (inside the ONS domain) need ~230 paired samples here.
+        max_confirm_samples=260,
         confirm_seed=919191,
     )
     v_mode2.initialize(skewed_init)
@@ -483,11 +484,13 @@ def test_self_improving_loop_verified_operator_upgrade_and_rollback(tmp_path):
     loop = SelfImprovingLoop(persist_dir=tmp_path, max_history=10000)
     assert loop.active_operator_id == "dirichlet_legacy"
 
-    # Simulate 200 multi-turn task windows of length 32 (80 Stage-1, 120 Stage-2)
-    # where turns 0..19 focus on debugging (recency) then switch at turn 20 to security (entropy):
+    # Simulate 300 multi-turn task windows of length 32 (120 Stage-1, 180 Stage-2)
+    # where turns 0..19 focus on debugging (recency) then switch at turn 20 to security (entropy).
+    # With bets held inside the ONS domain (max_bet_fraction 0.5) the stability barrier needs
+    # ~130 independent confirmation blocks; 120 is not enough.
     now = 1_700_000_000.0
     batch: list[SelectionFeedback] = []
-    for win_idx in range(200):
+    for win_idx in range(300):
         for step_k in range(32):
             if step_k < 20:
                 contrib = {"w_recency": 0.70, "w_frequency": 0.10, "w_semantic": 0.10, "w_entropy": 0.10}
@@ -524,7 +527,7 @@ def test_verified_autotune_gate_blocks_placebo_and_recall_erosion():
     while certifying genuine per-case efficiency + recall gains."""
     from entroly.autotune import BenchResult, VerifiedAutotuneGate
 
-    n_cases = 90
+    n_cases = 120  # 0.5-capped bets certify the score gain at case 91
     inc_cases = [
         {"case_id": f"c{i}", "recall": 0.80, "tokens_used": 400, "selected": ["a", "b", "c"]}
         for i in range(n_cases)
@@ -553,3 +556,83 @@ def test_verified_autotune_gate_blocks_placebo_and_recall_erosion():
     assert r_better["promoted"] is True
     assert r_better["score_certified"] is True
     assert r_better["recall_certified"] is True
+
+
+def test_barriers_refuse_a_candidate_still_below_its_floor_after_contracting_the_deficit():
+    """A positive paired margin only shrinks the floor deficit. From an incumbent at
+    0.40 against a 0.70 floor, a 0.55 candidate satisfies it while still violating the
+    floor, so certification must also require the candidate's own level above c_min."""
+    family = TaskRegimeFamily(dims=4, horizon=16)
+    init_arch = ArchitectureSpec(init_weights=(0.25, 0.25, 0.25, 0.25), operator=BASELINE_OPERATOR)
+    retention_by_level = {0: 0.40, 1: 0.55, 2: 0.655, 3: 0.80}
+
+    def eval_fn(arch: ArchitectureSpec, _ep: TaskEpisode) -> EpisodeEvaluation:
+        lvl = round((arch.operator.eta_floor - 0.28) / 0.01)
+        u = min(0.99, 0.60 + 0.08 * lvl)
+        return EpisodeEvaluation(
+            0.60, u, u, u, u, u, (0.80, 0.80, retention_by_level[lvl], 0.80, 0.80)
+        )
+
+    verifier = ImmutableVerifierV0(
+        family,
+        capability_floors=(0.50, 0.50, 0.70, 0.50, 0.50),
+        # Generation 3's Basel share needs ~200 samples on the unchanged dimensions.
+        max_confirm_samples=240,
+        confirm_seed=8888,
+    )
+    verifier.initialize(init_arch)
+
+    def candidate(lvl: int) -> ArchitectureSpec:
+        op = BregmanOperatorSpec(eta_base=0.90, eta_floor=round(0.28 + 0.01 * lvl, 4))
+        return ArchitectureSpec(init_weights=init_arch.init_weights, operator=op)
+
+    for lvl in (1, 2):
+        cert = verifier.certify_and_maybe_promote(
+            candidate(lvl), witness_regime="stationary_specialist", custom_evaluator=eval_fn
+        )
+        assert not cert.promoted, f"level {lvl} is below the 0.70 floor"
+        assert not cert.barriers_certified
+        assert cert.floor_e_max[2] < 1.0 / cert.delta_per_barrier
+
+    # A candidate that clears the floor is still promotable from the same incumbent,
+    # so the floor test blocks violations rather than all progress.
+    cert = verifier.certify_and_maybe_promote(
+        candidate(3), witness_regime="stationary_specialist", custom_evaluator=eval_fn
+    )
+    assert cert.promoted and cert.barriers_certified
+
+
+def test_stage2_confirmation_episodes_are_disjoint_from_stage1_selection_episodes():
+    """Confirmation blocks must not replay the exploration blocks that chose the
+    candidate. Identical feedback windows on both sides of the 40/60 split used to
+    produce byte-identical episodes because each half re-numbered its blocks from 0."""
+    from entroly.self_improving import SelectionFeedback, feedback_to_episodes
+
+    dims = ("w_recency", "w_frequency", "w_semantic", "w_entropy")
+    win = 32
+    contrib = {"w_recency": 0.70, "w_frequency": 0.10, "w_semantic": 0.10, "w_entropy": 0.10}
+    history = [
+        SelectionFeedback(
+            timestamp=1_700_000_000.0 + i,
+            source="witness",
+            witness_score=0.92,
+            n_grounded=4,
+            evidence_adequacy=0.90,
+            utilization=0.85,
+            reward=0.95,
+            contributions=contrib,
+        )
+        for i in range(200 * win)
+    ]
+    split_idx = int(len(history) * 0.40)
+    explore = feedback_to_episodes(history[:split_idx], dims, win)
+    confirm = feedback_to_episodes(history[split_idx:], dims, win, block_offset=len(explore))
+    assert (len(explore), len(confirm)) == (80, 120)
+
+    explore_keys = {(ep.adapt_targets, ep.adapt_noise) for ep in explore}
+    replayed = [ep for ep in confirm if (ep.adapt_targets, ep.adapt_noise) in explore_keys]
+    assert replayed == [], f"{len(replayed)} confirmation episodes replay Stage-1 data"
+
+    # Without the global offset the same split replays 80 of 120 episodes.
+    unsalted = feedback_to_episodes(history[split_idx:], dims, win)
+    assert sum((ep.adapt_targets, ep.adapt_noise) in explore_keys for ep in unsalted) == 80
