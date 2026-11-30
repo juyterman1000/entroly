@@ -1,0 +1,237 @@
+{
+  "budget": 6000,
+  "probes": 20,
+  "rows": [
+    {
+      "func": "empirical_kl_dro_upper",
+      "file": "entroly/verified_meta_optimizer.py",
+      "exception": "ValueError",
+      "index_tokens": 7014,
+      "qccr_tokens": 4673,
+      "raw_tokens": 242892,
+      "index_carries": false,
+      "qccr_carries": true,
+      "raw_carries": true
+    },
+    {
+      "func": "certify_selection",
+      "file": "entroly/sufficiency.py",
+      "exception": "RuntimeError",
+      "index_tokens": 7987,
+      "qccr_tokens": 4598,
+      "raw_tokens": 343312,
+      "index_carries": true,
+      "qccr_carries": true,
+      "raw_carries": true
+    },
+    {
+      "func": "_bounded_ref",
+      "file": "entroly/work_graph_mcp.py",
+      "exception": "ValueError",
+      "index_tokens": 6424,
+      "qccr_tokens": 5374,
+      "raw_tokens": 254278,
+      "index_carries": false,
+      "qccr_carries": true,
+      "raw_carries": true
+    },
+    {
+      "func": "_resolved_nonexistent_path",
+      "file": "entroly/compression_mcp.py",
+      "exception": "ValueError",
+      "index_tokens": 5548,
+      "qccr_tokens": 5507,
+      "raw_tokens": 175522,
+      "index_carries": false,
+      "qccr_carries": true,
+      "raw_carries": true
+    },
+    {
+      "func": "energy_for_tokens",
+      "file": "entroly/energy_value.py",
+      "exception": "ValueError",
+      "index_tokens": 5610,
+      "qccr_tokens": 5778,
+      "raw_tokens": 179057,
+      "index_carries": false,
+      "qccr_carries": true,
+      "raw_carries": true
+    },
+    {
+      "func": "cmd_wrap",
+      "file": "entroly/cli.py",
+      "exception": "FileNotFoundError",
+      "index_tokens": 8234,
+      "qccr_tokens": 5659,
+      "raw_tokens": 292569,
+      "index_carries": false,
+      "qccr_carries": true,
+      "raw_carries": true
+    },
+    {
+      "func": "_project_version",
+      "file": "scripts/ci_install_exact_head.py",
+      "exception": "RuntimeError",
+      "index_tokens": 4388,
+      "qccr_tokens": 5211,
+      "raw_tokens": 165003,
+      "index_carries": false,
+      "qccr_carries": true,
+      "raw_carries": true
+    },
+    {
+      "func": "_communication_fail_action",
+      "file": "entroly/openclaw_bridge.py",
+      "exception": "ValueError",
+      "index_tokens": 6185,
+      "qccr_tokens": 5344,
+      "raw_tokens": 233501,
+      "index_carries": false,
+      "qccr_carries": true,
+      "raw_carries": true
+    },
+    {
+      "func": "split_output",
+      "file": "entroly/output_formats.py",
+      "exception": "ValueError",
+      "index_tokens": 6674,
+      "qccr_tokens": 5106,
+      "raw_tokens": 218732,
+      "index_carries": false,
+      "qccr_carries": true,
+      "raw_carries": true
+    },
+    {
+      "func": "sanitized_environment",
+      "file": "entroly/process_safety.py",
+      "exception": "ValueError",
+      "index_tokens": 5585,
+      "qccr_tokens": 5058,
+      "raw_tokens": 237503,
+      "index_carries": false,
+      "qccr_carries": true,
+      "raw_carries": true
+    },
+    {
+      "func": "acknowledge",
+      "file": "entroly/work_graph_recovery_ack.py",
+      "exception": "ValueError",
+      "index_tokens": 7010,
+      "qccr_tokens": 4843,
+      "raw_tokens": 262371,
+      "index_carries": false,
+      "qccr_carries": true,
+      "raw_carries": true
+    },
+    {
+      "func": "apply_verified_file_move_plan",
+      "file": "entroly/repository_intelligence/verified_move_impl.py",
+      "exception": "ValueError",
+      "index_tokens": 5411,
+      "qccr_tokens": 5850,
+      "raw_tokens": 198419,
+      "index_carries": false,
+      "qccr_carries": true,
+      "raw_carries": true
+    },
+    {
+      "func": "build_action_receipt",
+      "file": "entroly/communication/receipts.py",
+      "exception": "CommunicationStateError",
+      "index_tokens": 5821,
+      "qccr_tokens": 5596,
+      "raw_tokens": 173490,
+      "index_carries": true,
+      "qccr_carries": true,
+      "raw_carries": true
+    },
+    {
+      "func": "_proof_prepare_route",
+      "file": "entroly/proxy.py",
+      "exception": "ValueError",
+      "index_tokens": 6081,
+      "qccr_tokens": 5628,
+      "raw_tokens": 256095,
+      "index_carries": false,
+      "qccr_carries": true,
+      "raw_carries": true
+    },
+    {
+      "func": "beta_cdf",
+      "file": "entroly/ravs/beta_bounds.py",
+      "exception": "ValueError",
+      "index_tokens": 6069,
+      "qccr_tokens": 2411,
+      "raw_tokens": 200888,
+      "index_carries": false,
+      "qccr_carries": true,
+      "raw_carries": true
+    },
+    {
+      "func": "assure_context",
+      "file": "entroly/sdk.py",
+      "exception": "ValueError",
+      "index_tokens": 6060,
+      "qccr_tokens": 4785,
+      "raw_tokens": 202897,
+      "index_carries": false,
+      "qccr_carries": true,
+      "raw_carries": true
+    },
+    {
+      "func": "_docker_image",
+      "file": "entroly/_docker_launcher.py",
+      "exception": "RuntimeError",
+      "index_tokens": 6187,
+      "qccr_tokens": 5959,
+      "raw_tokens": 255960,
+      "index_carries": false,
+      "qccr_carries": true,
+      "raw_carries": true
+    },
+    {
+      "func": "_apply_mcp_access_policy",
+      "file": "entroly/server.py",
+      "exception": "RuntimeError",
+      "index_tokens": 6635,
+      "qccr_tokens": 5426,
+      "raw_tokens": 336895,
+      "index_carries": false,
+      "qccr_carries": true,
+      "raw_carries": true
+    },
+    {
+      "func": "launch",
+      "file": "entroly/docker_launcher_safe.py",
+      "exception": "SystemExit",
+      "index_tokens": 8214,
+      "qccr_tokens": 5813,
+      "raw_tokens": 245711,
+      "index_carries": false,
+      "qccr_carries": true,
+      "raw_carries": true
+    },
+    {
+      "func": "configure_kiro_hook",
+      "file": "entroly/agent_activation.py",
+      "exception": "ValueError",
+      "index_tokens": 6185,
+      "qccr_tokens": 6013,
+      "raw_tokens": 240811,
+      "index_carries": false,
+      "qccr_carries": true,
+      "raw_carries": true
+    }
+  ],
+  "benchmark_module": "benchmarks/regime_boundary.py",
+  "harness_sha256": "c86b0ef7c44cc2e2badaf95c6e1f8ac0982b92d3c1d1114d5e6a20c0e4e1a831",
+  "source_commit": "5494c0eb3fa63ccf7419dc2890350823b939c981",
+  "source_dirty": true,
+  "native_version": "unknown",
+  "seed": 20260807,
+  "limitations": [
+    "Locally mined evidence-presence probes on one repository.",
+    "No generated answers, live provider calls or billing measurements.",
+    "Recorded source state may include the instrumented harness before commit."
+  ]
+}

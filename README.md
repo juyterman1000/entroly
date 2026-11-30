@@ -16,7 +16,7 @@ lets you recover and verify the exact source span from a local store.
 commands from the download folder.
 
 ```bash
-python -m pip install "entroly==1.0.91"
+python -m pip install "entroly==1.0.92"
 python missing_line_demo.py
 ```
 
@@ -195,7 +195,7 @@ only optional workspace, offline, provider, and proxy settings.
 | **"I have an API key and my own app."** *(proxy user)* | `entroly proxy` → point `ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL` / `GOOGLE_GEMINI_BASE_URL` at `localhost:9377` | Requests sent through the proxy are eligible for optimization; inspect receipts and provider-observed usage after a real request |
 
 Cursor MCP users can also use this one-click install link (no marketplace
-account required): [Add Entroly to Cursor](cursor://anysphere.cursor-deeplink/mcp/install?name=entroly&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImVudHJvbHktbWNwQDEuMC45MSIsInNlcnZlIl0sImVudiI6eyJFTlRST0xZX05PX0RPQ0tFUiI6IjEiLCJFTlRST0xZX01DUF9QQVNTSVZFIjoiMSIsIkVOVFJPTFlfTUNQX1BST0ZJTEUiOiJwdWJsaWMiLCJFTlRST0xZX01BWF9GSUxFUyI6IjIwMCJ9fQ).
+account required): [Add Entroly to Cursor](cursor://anysphere.cursor-deeplink/mcp/install?name=entroly&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImVudHJvbHktbWNwQDEuMC45MiIsInNlcnZlIl0sImVudiI6eyJFTlRST0xZX05PX0RPQ0tFUiI6IjEiLCJFTlRST0xZX01DUF9QQVNTSVZFIjoiMSIsIkVOVFJPTFlfTUNQX1BST0ZJTEUiOiJwdWJsaWMiLCJFTlRST0xZX01BWF9GSUxFUyI6IjIwMCJ9fQ).
 
 <sub>**Runaway-session rescue — automatic on the proxy, callable everywhere else.**
 When a long agent session approaches the provider's context limit, bulky tool
@@ -312,6 +312,31 @@ Hallucination detection (WITNESS, local, no API): **84.92%** accuracy / **0.7976
 Frozen evidence-selection benchmark (opt-in PRISM-R research prototype, not the default compressor): a disagreement guard kept the answer-bearing passage in 298 of 300 cases while selecting an average of 1.02 of 16 passages (paired exact McNemar p=0.21875 vs. BM25 alone) — this experiment measures retrieval of the known-answer passage, not generated-answer quality. Full protocol: [PRISM-R neural evidence frontier](docs/benchmarks/neural-evidence-frontier.md).
 
 Recovery, latency, and head-to-head frontier results are in **[docs/BENCHMARKS.md](docs/BENCHMARKS.md)** with raw artifacts linked. None of these numbers are a universal or production-savings guarantee for your workload — reproduce them on your own repo with `entroly simulate` and `entroly value`.
+
+### Read less while keeping the evidence you need
+
+Entroly's `smart_read` MCP tool supports structure views for navigation,
+exact line ranges for implementation details, and diffs against a supplied
+baseline. An identical repeated read within the same session returns a short
+handle. Use `fresh=true` to expand it again.
+
+| Recorded Entroly workload | Result | What was measured |
+| --- | --- | --- |
+| 20 function-body evidence probes | Signature index 2/20, selected source spans 20/20 | Required exception name present in the delivered text |
+| 13 public SDK recovery probes | 13/13 exact recoveries | Recovered bytes matched their original source spans |
+
+These recorded workloads measure evidence presence and source fidelity.
+For workflow efficiency, also measure completed-task quality, model turns,
+tool-return bytes, cache usage, and elapsed time on the same tasks.
+[Inspect the function-body artifact](benchmarks/results/tool_read_evidence.json) ·
+[Inspect the SDK artifact](benchmarks/results/receipt_public_integrity.json) ·
+[Read modes and measurement guide](docs/tool-read-efficiency.md)
+
+Before measuring a workflow, run `entroly activation status --json` from your
+project and inspect its latest receipt and age. For routed provider traffic,
+`entroly usage --json` reports recorded usage and spend. Include cache reads,
+cache writes, retries, and recovery when comparing costs.
+[Activation and cache-cost examples](docs/tool-read-efficiency.md#check-activation-before-a-comparison)
 
 ---
 ## Accuracy Retention
@@ -442,7 +467,7 @@ Tools → AI Assistant → Model Context Protocol (MCP)**:
   "mcpServers": {
     "entroly": {
       "command": "npx",
-      "args": ["-y", "entroly-mcp@1.0.91", "serve"],
+      "args": ["-y", "entroly-mcp@1.0.92", "serve"],
       "env": {
         "ENTROLY_NO_DOCKER": "1",
         "ENTROLY_MCP_PASSIVE": "1",

@@ -117,6 +117,7 @@ TARGETS = [
     ("lhm.plugin.json", r'"version"\s*:\s*"[^"]+"', '"version": "{v}"'),
     (".mcp.json", r'entroly-mcp@[0-9]+\.[0-9]+\.[0-9]+', 'entroly-mcp@{v}'),
     ("README.md", r'entroly-mcp@[0-9]+\.[0-9]+\.[0-9]+', 'entroly-mcp@{v}'),
+    ("README.md", r'entroly==[0-9]+\.[0-9]+\.[0-9]+', 'entroly=={v}'),
     ("integrations/README.md",
         r'entroly-mcp@[0-9]+\.[0-9]+\.[0-9]+', 'entroly-mcp@{v}'),
     # Agent bundles and per-host extension manifests. Each declares the product

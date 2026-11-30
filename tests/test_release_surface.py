@@ -14,7 +14,7 @@ from scripts._release_artifacts import MCPB_BUNDLE, MCPB_MANIFEST, rebuild_mcpb
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RELEASE_VERSION = "1.0.91"
+RELEASE_VERSION = "1.0.92"
 HOMEBREW_FORMULA_VERSION = "1.0.91"
 HOMEBREW_FORMULA_URL = (
     "https://files.pythonhosted.org/packages/56/35/33de8bd8f0c0ea8dbf711df24c"
@@ -42,7 +42,7 @@ def _read_project_metadata(path: str) -> dict[str, object]:
     return read_project_metadata(path)
 
 
-def test_public_package_versions_are_1_0_91() -> None:
+def test_public_package_versions_are_1_0_92() -> None:
     assert _read_project_metadata("pyproject.toml")["version"] == RELEASE_VERSION
     assert _read_project_metadata("entroly/pyproject.toml")["version"] == RELEASE_VERSION
     assert _read_json("entroly/npm/package.json")["version"] == RELEASE_VERSION
