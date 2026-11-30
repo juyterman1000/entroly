@@ -50,6 +50,81 @@ backing store and source bytes remaining available.
 
 ## Measure a workflow change on your own tasks
 
+### Check activation before a comparison
+
+Run these commands from the project you intend to measure.
+
+```bash
+entroly doctor --json
+entroly activation status --json
+entroly usage --json
+```
+
+`activation status` reports hook receipts for the current project. Read
+`state`, `latest`, `latest_age_seconds`, `active_freshness_seconds`, and
+`inactive_reason` together.
+
+| State | Interpretation |
+| --- | --- |
+| `active` | The latest qualifying native hook receipt is within its freshness window and the recorded lifecycle checks pass |
+| `stale` | The latest qualifying receipt is older than that window |
+| `observed_degraded` | Receipts exist, but the latest considered run did not qualify |
+| `inactive` | A later uninstall or runtime check invalidates the recent receipt |
+| `unobserved` | The project has no recorded hook events |
+
+The current window is seven days. For a new experiment, inspect a receipt
+from the actual run and its host. A `no_match` receipt can qualify as active
+when native selection ran successfully and found no matching context.
+[Status implementation](../entroly/agent_activation.py) ·
+[Activation lifecycle tests](../tests/test_activation_status_inactive.py)
+
+`usage` reads the configured provider usage ledger. If the command reports
+that the ledger is missing, configure `ENTROLY_USAGE_LEDGER` on the proxy
+process that will record traffic. Read the same ledger when collecting
+results.
+[Usage guide](gateway-accounting.md)
+
+### Include cache categories and recovery
+
+This worked example uses assumed input rates of $10 per million uncached
+tokens and $1 per million cached-read tokens. It covers input charges only.
+
+| Input category | Baseline | Changed request |
+| --- | ---: | ---: |
+| Cached-read tokens | 1,000 | 200 |
+| Uncached tokens | 0 | 200 |
+| Total input tokens | 1,000 | 400 |
+| Calculated input charge | $0.001 | $0.0022 |
+
+Input falls by 60%, while the calculated input charge rises by 120%.
+The calculation illustrates a possible cache tradeoff. The rates are
+assumptions, and the example represents no measured provider bill.
+
+Reproduce the arithmetic with Entroly's ledger pricing function.
+
+```python
+from entroly.usage_ledger import TokenUsage, UsagePricing, price_usage
+
+rates = UsagePricing.from_values(
+    input_per_million=10,
+    cache_read_per_million=1,
+    output_per_million=0,
+)
+baseline = TokenUsage(cache_read_tokens=1000)
+changed = TokenUsage(cache_read_tokens=200, uncached_input_tokens=200)
+print(price_usage(baseline, rates)[0])  # 1000 microdollars
+print(price_usage(changed, rates)[0])   # 2200 microdollars
+```
+
+For an actual comparison, include cache-write charges, output, retries,
+verification calls, and follow-up recovery reads. Report priced-request
+coverage and any requests without a known price. A receipt's byte fidelity
+and a task's successful completion are separate measurements.
+[Traffic receipt accounting](traffic-receipts.md) ·
+[Usage ledger implementation](../entroly/usage_ledger.py)
+
+### Collect paired task results
+
 Freeze the task set, source revision, model, tool permissions, and completion
 tests before comparing your existing read workflow with one using explicit
 read modes. Alternate execution order and use fresh sessions for independent

@@ -332,6 +332,12 @@ tool-return bytes, cache usage, and elapsed time on the same tasks.
 [Inspect the SDK artifact](benchmarks/results/receipt_public_integrity.json) ·
 [Read modes and measurement guide](docs/tool-read-efficiency.md)
 
+Before measuring a workflow, run `entroly activation status --json` from your
+project and inspect its latest receipt and age. For routed provider traffic,
+`entroly usage --json` reports recorded usage and spend. Include cache reads,
+cache writes, retries, and recovery when comparing costs.
+[Activation and cache-cost examples](docs/tool-read-efficiency.md#check-activation-before-a-comparison)
+
 ---
 ## Accuracy Retention
 
