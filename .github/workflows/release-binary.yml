@@ -23,6 +23,12 @@ jobs:
   build:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
+    # A macos-15 runner once accepted this job and never started it:
+    # cancelled after 15 minutes with zero steps recorded, which skipped
+    # finalize-release and left the 1.0.92 release stuck as a draft. Cap it
+    # so a runner that never picks up the work fails loudly instead of
+    # silently gating the release.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:

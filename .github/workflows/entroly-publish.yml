@@ -352,6 +352,43 @@ jobs:
           overwrite: true
           retention-days: 1
 
+      - name: Verify the npm credential can publish before building
+        run: |
+          set -uo pipefail
+          # Fail in seconds on a credential problem instead of after a full
+          # build. Two distinct failures have cost a release here:
+          #
+          #   E404 on PUT  -- npm hides package existence from unauthenticated
+          #                   callers, so a dead token looks like a missing
+          #                   package rather than an auth error.
+          #   EOTP         -- a *classic* token of type "Publish" authenticates
+          #                   fine (`npm whoami` succeeds) but every write wants
+          #                   an authenticator code, which CI cannot supply.
+          #
+          # `npm profile get` is the discriminator: it is OTP-gated for a
+          # Publish token and OTP-free for an Automation or granular token, so
+          # it tells the two apart without attempting a publish.
+          if ! who=$(npm whoami 2>&1); then
+            echo "::error::npm credential is not authenticated: ${who}"
+            echo "::error::Set secret LATEST_TOKEN to a valid npm token."
+            exit 1
+          fi
+          echo "authenticated as ${who}"
+          if ! profile=$(npm profile get 2>&1); then
+            if printf '%s' "${profile}" | grep -q 'EOTP\|one-time password'; then
+              echo "::error::LATEST_TOKEN is a classic token of type 'Publish'."
+              echo "::error::It needs an authenticator code for every write, which CI cannot provide."
+              echo "::error::Replace it with a classic 'Automation' token, or a Granular Access"
+              echo "::error::Token with read-and-write on entroly-mcp, entroly-wasm and"
+              echo "::error::entroly-openclaw. Both bypass 2FA by design."
+              exit 1
+            fi
+            echo "::warning::npm profile get failed for a non-OTP reason: ${profile}"
+          fi
+          echo "credential can write without an interactive code"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.latest_token }}
+
       - name: Publish to npm
         working-directory: entroly-wasm
         run: |
@@ -384,6 +421,43 @@ jobs:
         working-directory: entroly/npm
         run: |
           node -e "const p=require('./package.json'); p.version=process.env.RELEASE_VERSION; require('fs').writeFileSync('package.json', JSON.stringify(p, null, 2)+'\n')"
+
+      - name: Verify the npm credential can publish before building
+        run: |
+          set -uo pipefail
+          # Fail in seconds on a credential problem instead of after a full
+          # build. Two distinct failures have cost a release here:
+          #
+          #   E404 on PUT  -- npm hides package existence from unauthenticated
+          #                   callers, so a dead token looks like a missing
+          #                   package rather than an auth error.
+          #   EOTP         -- a *classic* token of type "Publish" authenticates
+          #                   fine (`npm whoami` succeeds) but every write wants
+          #                   an authenticator code, which CI cannot supply.
+          #
+          # `npm profile get` is the discriminator: it is OTP-gated for a
+          # Publish token and OTP-free for an Automation or granular token, so
+          # it tells the two apart without attempting a publish.
+          if ! who=$(npm whoami 2>&1); then
+            echo "::error::npm credential is not authenticated: ${who}"
+            echo "::error::Set secret LATEST_TOKEN to a valid npm token."
+            exit 1
+          fi
+          echo "authenticated as ${who}"
+          if ! profile=$(npm profile get 2>&1); then
+            if printf '%s' "${profile}" | grep -q 'EOTP\|one-time password'; then
+              echo "::error::LATEST_TOKEN is a classic token of type 'Publish'."
+              echo "::error::It needs an authenticator code for every write, which CI cannot provide."
+              echo "::error::Replace it with a classic 'Automation' token, or a Granular Access"
+              echo "::error::Token with read-and-write on entroly-mcp, entroly-wasm and"
+              echo "::error::entroly-openclaw. Both bypass 2FA by design."
+              exit 1
+            fi
+            echo "::warning::npm profile get failed for a non-OTP reason: ${profile}"
+          fi
+          echo "credential can write without an interactive code"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.latest_token }}
 
       - name: Publish entroly-mcp to npm
         working-directory: entroly/npm
@@ -441,6 +515,43 @@ jobs:
           node scripts/smoke_portable_plugin.js entroly/npm-alias
           cd entroly/npm-alias
           npm pack --dry-run
+
+      - name: Verify the npm credential can publish before building
+        run: |
+          set -uo pipefail
+          # Fail in seconds on a credential problem instead of after a full
+          # build. Two distinct failures have cost a release here:
+          #
+          #   E404 on PUT  -- npm hides package existence from unauthenticated
+          #                   callers, so a dead token looks like a missing
+          #                   package rather than an auth error.
+          #   EOTP         -- a *classic* token of type "Publish" authenticates
+          #                   fine (`npm whoami` succeeds) but every write wants
+          #                   an authenticator code, which CI cannot supply.
+          #
+          # `npm profile get` is the discriminator: it is OTP-gated for a
+          # Publish token and OTP-free for an Automation or granular token, so
+          # it tells the two apart without attempting a publish.
+          if ! who=$(npm whoami 2>&1); then
+            echo "::error::npm credential is not authenticated: ${who}"
+            echo "::error::Set secret LATEST_TOKEN to a valid npm token."
+            exit 1
+          fi
+          echo "authenticated as ${who}"
+          if ! profile=$(npm profile get 2>&1); then
+            if printf '%s' "${profile}" | grep -q 'EOTP\|one-time password'; then
+              echo "::error::LATEST_TOKEN is a classic token of type 'Publish'."
+              echo "::error::It needs an authenticator code for every write, which CI cannot provide."
+              echo "::error::Replace it with a classic 'Automation' token, or a Granular Access"
+              echo "::error::Token with read-and-write on entroly-mcp, entroly-wasm and"
+              echo "::error::entroly-openclaw. Both bypass 2FA by design."
+              exit 1
+            fi
+            echo "::warning::npm profile get failed for a non-OTP reason: ${profile}"
+          fi
+          echo "credential can write without an interactive code"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.latest_token }}
 
       - name: Publish entroly alias to npm
         working-directory: entroly/npm-alias
@@ -512,6 +623,43 @@ jobs:
           plugin_tarball="$(npm pack --pack-destination "$smoke_dir")"
           npm install --prefix "$smoke_dir" --no-save --ignore-scripts --package-lock=false openclaw@2026.9.8 "$smoke_dir/$plugin_tarball"
           node --input-type=module -e "await import('file://$smoke_dir/node_modules/entroly-openclaw/index.js')"
+
+      - name: Verify the npm credential can publish before building
+        run: |
+          set -uo pipefail
+          # Fail in seconds on a credential problem instead of after a full
+          # build. Two distinct failures have cost a release here:
+          #
+          #   E404 on PUT  -- npm hides package existence from unauthenticated
+          #                   callers, so a dead token looks like a missing
+          #                   package rather than an auth error.
+          #   EOTP         -- a *classic* token of type "Publish" authenticates
+          #                   fine (`npm whoami` succeeds) but every write wants
+          #                   an authenticator code, which CI cannot supply.
+          #
+          # `npm profile get` is the discriminator: it is OTP-gated for a
+          # Publish token and OTP-free for an Automation or granular token, so
+          # it tells the two apart without attempting a publish.
+          if ! who=$(npm whoami 2>&1); then
+            echo "::error::npm credential is not authenticated: ${who}"
+            echo "::error::Set secret LATEST_TOKEN to a valid npm token."
+            exit 1
+          fi
+          echo "authenticated as ${who}"
+          if ! profile=$(npm profile get 2>&1); then
+            if printf '%s' "${profile}" | grep -q 'EOTP\|one-time password'; then
+              echo "::error::LATEST_TOKEN is a classic token of type 'Publish'."
+              echo "::error::It needs an authenticator code for every write, which CI cannot provide."
+              echo "::error::Replace it with a classic 'Automation' token, or a Granular Access"
+              echo "::error::Token with read-and-write on entroly-mcp, entroly-wasm and"
+              echo "::error::entroly-openclaw. Both bypass 2FA by design."
+              exit 1
+            fi
+            echo "::warning::npm profile get failed for a non-OTP reason: ${profile}"
+          fi
+          echo "credential can write without an interactive code"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.latest_token }}
 
       - name: Publish entroly-openclaw to npm
         working-directory: integrations/openclaw
