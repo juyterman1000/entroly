@@ -1,12 +1,12 @@
 {
-    "version": "1.0.91",
+    "version": "1.0.92",
     "description": "Single-binary context compressor for AI coding agents. Knapsack-optimal token budgeting with auditable receipts; no Python runtime required.",
     "homepage": "https://github.com/juyterman1000/entroly",
     "license": "Apache-2.0",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/juyterman1000/entroly/releases/download/entroly-v1.0.91/entroly-rs-x86_64-pc-windows-msvc.zip",
-            "hash": "02d3ec58de4d86ce907a7a0a8234f476ebb986466b74b756a640b0491b4d1485"
+            "url": "https://github.com/juyterman1000/entroly/releases/download/entroly-v1.0.92/entroly-rs-x86_64-pc-windows-msvc.zip",
+            "hash": "9c3400234557de613c58c16a20954c4daaffef04dc97aad86ac20f9e896fec26"
         }
     },
     "bin": "entroly-rs.exe",

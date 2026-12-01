@@ -125,6 +125,11 @@ and a task's successful completion are separate measurements.
 [Traffic receipt accounting](traffic-receipts.md) ·
 [Usage ledger implementation](../entroly/usage_ledger.py)
 
+For the reported GPT-6.2 Responses instruction-cache regression, the proxy
+offers a model-scoped, opt-in request-shaping workaround. Check the
+applicability rules and compare usage counters on your own repeated requests.
+[Responses instruction caching](responses-instructions-cache.md)
+
 ### Collect paired task results
 
 Freeze the task set, source revision, model, tool permissions, and completion
