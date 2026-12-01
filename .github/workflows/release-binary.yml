@@ -11,6 +11,10 @@ name: Release Binary (entroly-rs)
 on:
   workflow_call:
     inputs:
+      source_sha:
+        description: Immutable source commit resolved by the coordinated release
+        required: true
+        type: string
       tag:
         description: Existing GitHub Release tag to attach binaries to
         required: true
@@ -39,6 +43,8 @@ jobs:
           - { os: windows-latest, target: x86_64-pc-windows-msvc,  ext: ".exe" }
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_sha }}
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
