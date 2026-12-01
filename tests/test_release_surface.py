@@ -15,14 +15,14 @@ from scripts._release_artifacts import MCPB_BUNDLE, MCPB_MANIFEST, rebuild_mcpb
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE_VERSION = "1.0.92"
-HOMEBREW_FORMULA_VERSION = "1.0.91"
+HOMEBREW_FORMULA_VERSION = "1.0.92"
 HOMEBREW_FORMULA_URL = (
-    "https://files.pythonhosted.org/packages/56/35/33de8bd8f0c0ea8dbf711df24c"
-    "f60b7cc3da37232623c4b33add4ff8f97e/entroly-1.0.91.tar.gz"
+    "https://files.pythonhosted.org/packages/19/95/40f449679786dfe9e2eaed085c"
+    "73c4a4d8817e6e7864a74d6397c841e2d9/entroly-1.0.92.tar.gz"
 )
-HOMEBREW_FORMULA_SHA256 = "84d7ac46745539bf39341c14bbb92af89707e6c368b2872acf37d4fa3988ad0c"
-SCOOP_MANIFEST_VERSION = "1.0.91"
-SCOOP_MANIFEST_SHA256 = "02d3ec58de4d86ce907a7a0a8234f476ebb986466b74b756a640b0491b4d1485"
+HOMEBREW_FORMULA_SHA256 = "210c7aa0c595b0ec8fbdbb130a6b791a61887f0db3252e3ea85f0d7b73cbf453"
+SCOOP_MANIFEST_VERSION = "1.0.92"
+SCOOP_MANIFEST_SHA256 = "9c3400234557de613c58c16a20954c4daaffef04dc97aad86ac20f9e896fec26"
 CANONICAL_MCP_NAME = "io.github.juyterman1000/entroly"
 CANONICAL_REPOSITORY = "https://github.com/juyterman1000/entroly"
 
