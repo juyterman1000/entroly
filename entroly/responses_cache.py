@@ -15,7 +15,7 @@ def relocate_instructions(body: dict[str, Any], base_url: str) -> tuple[dict[str
         return body, "skipped-upstream"
     if not _AFFECTED_MODEL.fullmatch(str(body.get("model", ""))):
         return body, "skipped-model"
-    if any(key in body for key in ("previous_response_id", "conversation", "prompt")):
+    if any(body.get(key) is not None for key in ("previous_response_id", "conversation", "prompt")):
         return body, "skipped-stateful"
     instructions = body.get("instructions")
     if not isinstance(instructions, str) or not instructions:

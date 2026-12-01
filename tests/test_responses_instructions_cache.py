@@ -45,6 +45,14 @@ def test_stateful_requests_are_skipped(field):
     assert result is body and status == "skipped-stateful"
 
 
+@pytest.mark.parametrize("field", ["previous_response_id", "conversation", "prompt"])
+def test_null_optional_state_fields_do_not_create_a_continuation(field):
+    body = {**request_body(), field: None}
+    updated, status = relocate_instructions(body, "https://api.openai.com")
+    assert status == "applied"
+    assert updated[field] is None
+
+
 @pytest.mark.parametrize("model", ["gpt-6.1-sol", "gpt-6.2-sol-other", "gpt-4o"])
 def test_unaffected_models_are_skipped(model):
     body = {**request_body(), "model": model}
