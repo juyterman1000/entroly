@@ -96,7 +96,7 @@ def test_finalize_release_publishes_only_after_binaries() -> None:
     assert "always()" not in body
 
 
-def test_binary_upload_does_not_publish_the_draft() -> None:
+def test_binary_upload_preserves_release_visibility() -> None:
     """softprops/action-gh-release defaults `draft` to false.
 
     The action PATCHes the release with whatever it is given, so omitting the
@@ -112,9 +112,22 @@ def test_binary_upload_does_not_publish_the_draft() -> None:
     )
 
     assert match is not None, "Attach to release step not found"
-    assert re.search(r"(?m)^\s+draft:\s*true\s*$", match.group("body")), (
-        "the upload step must set draft: true so only finalize-release publishes"
+    assert "draft: ${{ inputs.release_draft }}" in match.group("body"), (
+        "uploads must preserve the caller's existing release visibility"
     )
+    draft_input = re.search(
+        r"(?ms)^      release_draft:\n(?P<body>.*?)(?=^      [a-z_]+:)", workflow
+    )
+    assert draft_input is not None
+    assert "default: true" in draft_input.group("body")
+    assert "type: boolean" in draft_input.group("body")
+
+    coordinated = (ROOT / ".github/workflows/entroly-publish.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "release_draft: ${{ needs.github-release.outputs.is_draft == 'true' }}" in coordinated
+    assert "is_draft: ${{ steps.create.outputs.is_draft }}" in coordinated
+    assert '\'"is_draft=" + (.isDraft | tostring)\'' in coordinated
 
 
 def test_every_security_scan_is_enforced() -> None:

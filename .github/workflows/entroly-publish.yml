@@ -31,11 +31,12 @@ jobs:
       should_publish: ${{ steps.release.outputs.should_publish }}
       version: ${{ steps.release.outputs.version }}
       tag: ${{ steps.release.outputs.tag }}
+      source_sha: ${{ steps.release.outputs.source_sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -99,6 +100,23 @@ jobs:
           echo "should_publish=$SHOULD_PUBLISH" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=entroly-v$VERSION" >> "$GITHUB_OUTPUT"
+          # Workflow repairs may land after a version was tagged. Reconcile
+          # that version from its original source; never move a release tag.
+          SOURCE_SHA="$GITHUB_SHA"
+          if [[ "$SHOULD_PUBLISH" == true ]] && git show-ref --verify --quiet "refs/tags/entroly-v$VERSION"; then
+            SOURCE_SHA="$(git rev-parse "entroly-v${VERSION}^{commit}")"
+          fi
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$SOURCE_SHA" origin/main; then
+            echo "Release source $SOURCE_SHA is not contained in canonical main." >&2
+            exit 1
+          fi
+          SOURCE_VERSION="$(git show "${SOURCE_SHA}:pyproject.toml" | python -c 'import sys, tomllib; print(tomllib.loads(sys.stdin.read())["project"]["version"])')"
+          if [[ "$SOURCE_VERSION" != "$VERSION" ]]; then
+            echo "Release source version $SOURCE_VERSION does not match $VERSION." >&2
+            exit 1
+          fi
+          echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
 
   build-and-push:
     needs: [release-metadata, quality-gate, release-anchor]
@@ -111,6 +129,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.release-metadata.outputs.source_sha }}
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v4
@@ -147,11 +167,13 @@ jobs:
           cache-to: type=gha,mode=max
 
   quality-gate:
+    needs: release-metadata
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v6
         with:
+          ref: ${{ needs.release-metadata.outputs.source_sha }}
           # Receipt-fidelity tests compare against a pinned historical corpus.
           fetch-depth: 0
 
@@ -190,12 +212,13 @@ jobs:
       - name: Checkout immutable release source
         uses: actions/checkout@v6
         with:
+          ref: ${{ needs.release-metadata.outputs.source_sha }}
           fetch-depth: 0
 
       - name: Create or verify the canonical release tag
         shell: bash
         env:
-          RELEASE_SHA: ${{ github.sha }}
+          RELEASE_SHA: ${{ needs.release-metadata.outputs.source_sha }}
           RELEASE_TAG: ${{ needs.release-metadata.outputs.tag }}
           SHOULD_PUBLISH: ${{ needs.release-metadata.outputs.should_publish }}
         run: |
@@ -232,6 +255,8 @@ jobs:
       contents: read
       id-token: write
     uses: ./.github/workflows/publish-core-wheels.yml
+    with:
+      source_sha: ${{ needs.release-metadata.outputs.source_sha }}
     secrets: inherit
 
   publish-pypi:
@@ -245,6 +270,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.release-metadata.outputs.source_sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -275,6 +302,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.release-metadata.outputs.source_sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -309,9 +338,8 @@ jobs:
     needs: [release-metadata, build-and-push, quality-gate]
     if: needs.release-metadata.outputs.should_publish == 'true'
     permissions:
-      # Same OIDC grant publish-pypi already uses. npm restricted
-      # 2FA-bypass tokens for direct publishing, so Trusted Publishing
-      # is the only credential CI can present.
+      # npm exchanges the workflow identity for a short-lived publish token.
+      # Configure this workflow as a trusted publisher on each npm package.
       id-token: write
       contents: read
     env:
@@ -319,17 +347,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.release-metadata.outputs.source_sha }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '24'
           registry-url: 'https://registry.npmjs.org'
-
-      - name: Upgrade npm for Trusted Publishing
-        # OIDC trusted publishing needs npm >= 11.5.1; node 20 ships npm 10.x,
-        # which ignores the id-token permission and falls back to the token.
-        run: npm install -g npm@^11.5.1 && npm --version
 
       - name: Install Rust + wasm-pack
         run: |
@@ -363,45 +388,6 @@ jobs:
           overwrite: true
           retention-days: 1
 
-      - name: Verify the npm credential can publish before building
-        run: |
-          set -uo pipefail
-          # Fail in seconds on a credential problem instead of after a full
-          # build. Two distinct failures have cost a release here:
-          #
-          #   E404 on PUT  -- npm hides package existence from unauthenticated
-          #                   callers, so a dead token looks like a missing
-          #                   package rather than an auth error.
-          #   EOTP         -- a *classic* token of type "Publish" authenticates
-          #                   fine (`npm whoami` succeeds) but every write wants
-          #                   an authenticator code, which CI cannot supply.
-          #
-          # `npm profile get` is the discriminator: it is OTP-gated for a
-          # Publish token and OTP-free for an Automation or granular token, so
-          # it tells the two apart without attempting a publish.
-          if ! who=$(npm whoami 2>&1); then
-            echo "::error::npm credential is not authenticated: ${who}"
-            echo "::error::Set secret LATEST_TOKEN to a valid npm token."
-            exit 1
-          fi
-          echo "authenticated as ${who}"
-          if ! profile=$(npm profile get 2>&1); then
-            if printf '%s' "${profile}" | grep -q 'EOTP\|one-time password'; then
-              echo "::error::LATEST_TOKEN cannot publish from CI."
-              echo "::error::npm has restricted 2FA-bypass tokens for direct publishing, so"
-              echo "::error::neither a 'Publish' nor an 'Automation' classic token works here"
-              echo "::error::any more -- both were measured returning EOTP on this account."
-              echo "::error::Use Trusted Publishing instead: add a trusted publisher for this"
-              echo "::error::repository and workflow on each package's npm settings page."
-              echo "::error::See https://gh.io/npm-gat-bypass2fa-deprecation"
-              exit 1
-            fi
-            echo "::warning::npm profile get failed for a non-OTP reason: ${profile}"
-          fi
-          echo "credential can write without an interactive code"
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.latest_token }}
-
       - name: Publish to npm
         working-directory: entroly-wasm
         run: |
@@ -412,16 +398,13 @@ jobs:
             exit 0
           fi
           npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.latest_token }}
 
   publish-npm-mcp:
     needs: [release-metadata, build-and-push, quality-gate]
     if: needs.release-metadata.outputs.should_publish == 'true'
     permissions:
-      # Same OIDC grant publish-pypi already uses. npm restricted
-      # 2FA-bypass tokens for direct publishing, so Trusted Publishing
-      # is the only credential CI can present.
+      # npm exchanges the workflow identity for a short-lived publish token.
+      # Configure this workflow as a trusted publisher on each npm package.
       id-token: write
       contents: read
     env:
@@ -429,59 +412,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.release-metadata.outputs.source_sha }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '24'
           registry-url: 'https://registry.npmjs.org'
-
-      - name: Upgrade npm for Trusted Publishing
-        # OIDC trusted publishing needs npm >= 11.5.1; node 20 ships npm 10.x,
-        # which ignores the id-token permission and falls back to the token.
-        run: npm install -g npm@^11.5.1 && npm --version
 
       - name: Update package.json version
         working-directory: entroly/npm
         run: |
           node -e "const p=require('./package.json'); p.version=process.env.RELEASE_VERSION; require('fs').writeFileSync('package.json', JSON.stringify(p, null, 2)+'\n')"
-
-      - name: Verify the npm credential can publish before building
-        run: |
-          set -uo pipefail
-          # Fail in seconds on a credential problem instead of after a full
-          # build. Two distinct failures have cost a release here:
-          #
-          #   E404 on PUT  -- npm hides package existence from unauthenticated
-          #                   callers, so a dead token looks like a missing
-          #                   package rather than an auth error.
-          #   EOTP         -- a *classic* token of type "Publish" authenticates
-          #                   fine (`npm whoami` succeeds) but every write wants
-          #                   an authenticator code, which CI cannot supply.
-          #
-          # `npm profile get` is the discriminator: it is OTP-gated for a
-          # Publish token and OTP-free for an Automation or granular token, so
-          # it tells the two apart without attempting a publish.
-          if ! who=$(npm whoami 2>&1); then
-            echo "::error::npm credential is not authenticated: ${who}"
-            echo "::error::Set secret LATEST_TOKEN to a valid npm token."
-            exit 1
-          fi
-          echo "authenticated as ${who}"
-          if ! profile=$(npm profile get 2>&1); then
-            if printf '%s' "${profile}" | grep -q 'EOTP\|one-time password'; then
-              echo "::error::LATEST_TOKEN is a classic token of type 'Publish'."
-              echo "::error::It needs an authenticator code for every write, which CI cannot provide."
-              echo "::error::Replace it with a classic 'Automation' token, or a Granular Access"
-              echo "::error::Token with read-and-write on entroly-mcp, entroly-wasm and"
-              echo "::error::entroly-openclaw. Both bypass 2FA by design."
-              exit 1
-            fi
-            echo "::warning::npm profile get failed for a non-OTP reason: ${profile}"
-          fi
-          echo "credential can write without an interactive code"
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.latest_token }}
 
       - name: Publish entroly-mcp to npm
         working-directory: entroly/npm
@@ -493,16 +436,13 @@ jobs:
             exit 0
           fi
           npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.latest_token }}
 
   publish-npm-alias:
     needs: [release-metadata, build-and-push, quality-gate, publish-npm]
     if: needs.release-metadata.outputs.should_publish == 'true'
     permissions:
-      # Same OIDC grant publish-pypi already uses. npm restricted
-      # 2FA-bypass tokens for direct publishing, so Trusted Publishing
-      # is the only credential CI can present.
+      # npm exchanges the workflow identity for a short-lived publish token.
+      # Configure this workflow as a trusted publisher on each npm package.
       id-token: write
       contents: read
     env:
@@ -510,17 +450,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.release-metadata.outputs.source_sha }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '24'
           registry-url: 'https://registry.npmjs.org'
-
-      - name: Upgrade npm for Trusted Publishing
-        # OIDC trusted publishing needs npm >= 11.5.1; node 20 ships npm 10.x,
-        # which ignores the id-token permission and falls back to the token.
-        run: npm install -g npm@^11.5.1 && npm --version
 
       - name: Update package.json version
         working-directory: entroly/npm-alias
@@ -551,43 +488,6 @@ jobs:
           cd entroly/npm-alias
           npm pack --dry-run
 
-      - name: Verify the npm credential can publish before building
-        run: |
-          set -uo pipefail
-          # Fail in seconds on a credential problem instead of after a full
-          # build. Two distinct failures have cost a release here:
-          #
-          #   E404 on PUT  -- npm hides package existence from unauthenticated
-          #                   callers, so a dead token looks like a missing
-          #                   package rather than an auth error.
-          #   EOTP         -- a *classic* token of type "Publish" authenticates
-          #                   fine (`npm whoami` succeeds) but every write wants
-          #                   an authenticator code, which CI cannot supply.
-          #
-          # `npm profile get` is the discriminator: it is OTP-gated for a
-          # Publish token and OTP-free for an Automation or granular token, so
-          # it tells the two apart without attempting a publish.
-          if ! who=$(npm whoami 2>&1); then
-            echo "::error::npm credential is not authenticated: ${who}"
-            echo "::error::Set secret LATEST_TOKEN to a valid npm token."
-            exit 1
-          fi
-          echo "authenticated as ${who}"
-          if ! profile=$(npm profile get 2>&1); then
-            if printf '%s' "${profile}" | grep -q 'EOTP\|one-time password'; then
-              echo "::error::LATEST_TOKEN is a classic token of type 'Publish'."
-              echo "::error::It needs an authenticator code for every write, which CI cannot provide."
-              echo "::error::Replace it with a classic 'Automation' token, or a Granular Access"
-              echo "::error::Token with read-and-write on entroly-mcp, entroly-wasm and"
-              echo "::error::entroly-openclaw. Both bypass 2FA by design."
-              exit 1
-            fi
-            echo "::warning::npm profile get failed for a non-OTP reason: ${profile}"
-          fi
-          echo "credential can write without an interactive code"
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.latest_token }}
-
       - name: Publish entroly alias to npm
         working-directory: entroly/npm-alias
         run: |
@@ -598,16 +498,13 @@ jobs:
             exit 0
           fi
           npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.latest_token }}
 
   publish-npm-openclaw:
     needs: [release-metadata, build-and-push, quality-gate, probe-pypi-openclaw-bridge]
     if: needs.release-metadata.outputs.should_publish == 'true'
     permissions:
-      # Same OIDC grant publish-pypi already uses. npm restricted
-      # 2FA-bypass tokens for direct publishing, so Trusted Publishing
-      # is the only credential CI can present.
+      # npm exchanges the workflow identity for a short-lived publish token.
+      # Configure this workflow as a trusted publisher on each npm package.
       id-token: write
       contents: read
     env:
@@ -615,11 +512,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.release-metadata.outputs.source_sha }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '22.19.0'
+          node-version: '24'
           registry-url: 'https://registry.npmjs.org'
 
       - name: Set up Python
@@ -665,43 +564,6 @@ jobs:
           npm install --prefix "$smoke_dir" --no-save --ignore-scripts --package-lock=false openclaw@2026.9.8 "$smoke_dir/$plugin_tarball"
           node --input-type=module -e "await import('file://$smoke_dir/node_modules/entroly-openclaw/index.js')"
 
-      - name: Verify the npm credential can publish before building
-        run: |
-          set -uo pipefail
-          # Fail in seconds on a credential problem instead of after a full
-          # build. Two distinct failures have cost a release here:
-          #
-          #   E404 on PUT  -- npm hides package existence from unauthenticated
-          #                   callers, so a dead token looks like a missing
-          #                   package rather than an auth error.
-          #   EOTP         -- a *classic* token of type "Publish" authenticates
-          #                   fine (`npm whoami` succeeds) but every write wants
-          #                   an authenticator code, which CI cannot supply.
-          #
-          # `npm profile get` is the discriminator: it is OTP-gated for a
-          # Publish token and OTP-free for an Automation or granular token, so
-          # it tells the two apart without attempting a publish.
-          if ! who=$(npm whoami 2>&1); then
-            echo "::error::npm credential is not authenticated: ${who}"
-            echo "::error::Set secret LATEST_TOKEN to a valid npm token."
-            exit 1
-          fi
-          echo "authenticated as ${who}"
-          if ! profile=$(npm profile get 2>&1); then
-            if printf '%s' "${profile}" | grep -q 'EOTP\|one-time password'; then
-              echo "::error::LATEST_TOKEN is a classic token of type 'Publish'."
-              echo "::error::It needs an authenticator code for every write, which CI cannot provide."
-              echo "::error::Replace it with a classic 'Automation' token, or a Granular Access"
-              echo "::error::Token with read-and-write on entroly-mcp, entroly-wasm and"
-              echo "::error::entroly-openclaw. Both bypass 2FA by design."
-              exit 1
-            fi
-            echo "::warning::npm profile get failed for a non-OTP reason: ${profile}"
-          fi
-          echo "credential can write without an interactive code"
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.latest_token }}
-
       - name: Publish entroly-openclaw to npm
         working-directory: integrations/openclaw
         run: |
@@ -712,8 +574,6 @@ jobs:
             exit 0
           fi
           npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.latest_token }}
 
   probe-npm-runners:
     needs: [release-metadata, publish-npm-alias]
@@ -736,7 +596,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '22.19.0'
+          node-version: '24'
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -878,7 +738,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '22.19.0'
+          node-version: '24'
 
       - name: Probe the published npm plugin and minimum OpenClaw host
         shell: bash
@@ -915,6 +775,7 @@ jobs:
     if: github.repository == 'juyterman1000/entroly' && needs.release-metadata.outputs.should_publish == 'true'
     env:
       RELEASE_VERSION: ${{ needs.release-metadata.outputs.version }}
+      RELEASE_SHA: ${{ needs.release-metadata.outputs.source_sha }}
     runs-on: ubuntu-latest
     # Public indexing has exceeded 25 minutes after a successful publish.
     # Keep this above the verifier's ~35-minute bounded backoff window.
@@ -924,11 +785,13 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.release-metadata.outputs.source_sha }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '22.19.0'
+          node-version: '24'
 
       - name: Update and validate OpenClaw plugin
         working-directory: integrations/openclaw
@@ -970,7 +833,7 @@ jobs:
             --version "$RELEASE_VERSION" \
             --tags latest \
             --source-repo "$GITHUB_REPOSITORY" \
-            --source-commit "$GITHUB_SHA" \
+            --source-commit "$RELEASE_SHA" \
             --source-ref "entroly-v${RELEASE_VERSION}" \
             --source-path "integrations/openclaw" \
             --changelog "GitHub Actions coordinated Entroly ${RELEASE_VERSION} release after live PyPI and npm probes" \
@@ -1150,6 +1013,8 @@ jobs:
     uses: ./.github/workflows/release-binary.yml
     with:
       tag: ${{ needs.release-metadata.outputs.tag }}
+      source_sha: ${{ needs.release-metadata.outputs.source_sha }}
+      release_draft: ${{ needs.github-release.outputs.is_draft == 'true' }}
 
   # The release stays a draft until every platform archive is attached, so the
   # visible release is either complete or absent -- never a Latest tag that
@@ -1190,18 +1055,22 @@ jobs:
     needs: [release-metadata, quality-gate, release-anchor]
     if: needs.release-metadata.outputs.should_publish == 'true'
     runs-on: ubuntu-latest
+    outputs:
+      is_draft: ${{ steps.create.outputs.is_draft }}
     permissions:
       contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v6
         with:
+          ref: ${{ needs.release-metadata.outputs.source_sha }}
           fetch-depth: 0
 
       - name: Create GitHub Release
+        id: create
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_SHA: ${{ github.sha }}
+          RELEASE_SHA: ${{ needs.release-metadata.outputs.source_sha }}
           RELEASE_TAG: ${{ needs.release-metadata.outputs.tag }}
           RELEASE_VERSION: ${{ needs.release-metadata.outputs.version }}
         run: |
@@ -1227,6 +1096,8 @@ jobs:
             gh release create "${RELEASE_TAG}" \
               --draft \
               --title "v${RELEASE_VERSION}" \
-              --target "${GITHUB_SHA}" \
+              --target "${RELEASE_SHA}" \
               --generate-notes
           fi
+          gh release view "${RELEASE_TAG}" --json isDraft \
+            --jq '"is_draft=" + (.isDraft | tostring)' >> "$GITHUB_OUTPUT"

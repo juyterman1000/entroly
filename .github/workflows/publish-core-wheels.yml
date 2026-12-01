@@ -2,6 +2,11 @@ name: Publish entroly-core wheels to PyPI
 
 on:
   workflow_call:
+    inputs:
+      source_sha:
+        description: Immutable source commit resolved by the coordinated release
+        required: true
+        type: string
 
 jobs:
   # ── ABI3 wheels ──────────────────────────────────────────────────────
@@ -21,6 +26,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_sha }}
       - uses: PyO3/maturin-action@v1
         with:
           command: build
@@ -37,6 +44,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_sha }}
       - uses: PyO3/maturin-action@v1
         with:
           command: build
@@ -59,6 +68,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_sha }}
       - uses: PyO3/maturin-action@v1
         with:
           command: build
@@ -75,6 +86,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_sha }}
       - uses: PyO3/maturin-action@v1
         with:
           command: build
@@ -91,6 +104,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_sha }}
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -109,6 +124,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_sha }}
       - uses: PyO3/maturin-action@v1
         with:
           command: build
@@ -130,6 +147,8 @@ jobs:
         working-directory: entroly-core
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_sha }}
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
       - name: Clippy (-D warnings)

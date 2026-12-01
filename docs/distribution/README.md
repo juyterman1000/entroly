@@ -24,6 +24,25 @@ entry needs a reproducible install path.
 
 ## Status rules
 
+### Retrying npm and OpenClaw releases
+
+The coordinated publisher uses npm OIDC trusted publishing. Configure a GitHub
+trusted publisher in the npm settings for **each** of `entroly`, `entroly-mcp`,
+`entroly-wasm`, and `entroly-openclaw`: owner `juyterman1000`, repository
+`entroly`, workflow filename `entroly-publish.yml`, and no environment name.
+Enter only `entroly` in the repository field, and enable **Allow npm publish**.
+See the [npm trusted publishing documentation](https://docs.npmjs.com/trusted-publishers/).
+`npm whoami` and `npm profile get` do not validate OIDC publication permissions.
+
+After setup, dispatch `entroly-publish.yml` from canonical main with
+`release_version` set to the committed package version. If its release tag
+already exists, all package builds, quality gates, and source metadata use that
+tag's original commit. The tag must belong to canonical main and contain the
+requested version; a retry never moves it. Bun installs the same npm artifacts.
+ClawHub publication follows the live Python and npm OpenClaw capability probes.
+
+### Recording external status
+
 - **prepared** means Entroly has the required repository-local assets. It does
   not mean an external submission exists.
 - **submitted** requires the external pull request or issue URL to be recorded

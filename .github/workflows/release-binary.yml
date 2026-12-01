@@ -11,6 +11,15 @@ name: Release Binary (entroly-rs)
 on:
   workflow_call:
     inputs:
+      release_draft:
+        description: Preserve the existing release visibility when attaching binaries
+        required: false
+        default: true
+        type: boolean
+      source_sha:
+        description: Immutable source commit resolved by the coordinated release
+        required: true
+        type: string
       tag:
         description: Existing GitHub Release tag to attach binaries to
         required: true
@@ -39,6 +48,8 @@ jobs:
           - { os: windows-latest, target: x86_64-pc-windows-msvc,  ext: ".exe" }
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_sha }}
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -118,6 +129,7 @@ jobs:
           # This action PATCHes the release with whatever it is given, and its
           # `draft` input defaults to false. Omitting it would publish the draft
           # from whichever matrix target finished first, re-exposing the empty
-          # release this draft-first flow exists to prevent. The caller's
-          # finalize-release job owns the transition to published.
-          draft: true
+          # release this draft-first flow exists to prevent. Preserve the
+          # caller's existing visibility: new releases stay drafts until
+          # finalize-release, while retries keep published releases public.
+          draft: ${{ inputs.release_draft }}
