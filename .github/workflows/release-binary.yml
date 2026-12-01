@@ -11,6 +11,11 @@ name: Release Binary (entroly-rs)
 on:
   workflow_call:
     inputs:
+      release_draft:
+        description: Preserve the existing release visibility when attaching binaries
+        required: false
+        default: true
+        type: boolean
       source_sha:
         description: Immutable source commit resolved by the coordinated release
         required: true
@@ -126,4 +131,4 @@ jobs:
           # from whichever matrix target finished first, re-exposing the empty
           # release this draft-first flow exists to prevent. The caller's
           # finalize-release job owns the transition to published.
-          draft: true
+          draft: ${{ inputs.release_draft }}

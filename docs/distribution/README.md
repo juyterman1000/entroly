@@ -30,6 +30,7 @@ The coordinated publisher uses npm OIDC trusted publishing. Configure a GitHub
 trusted publisher in the npm settings for **each** of `entroly`, `entroly-mcp`,
 `entroly-wasm`, and `entroly-openclaw`: owner `juyterman1000`, repository
 `entroly`, workflow filename `entroly-publish.yml`, and no environment name.
+Enter only `entroly` in the repository field, and enable **Allow npm publish**.
 See the [npm trusted publishing documentation](https://docs.npmjs.com/trusted-publishers/).
 `npm whoami` and `npm profile get` do not validate OIDC publication permissions.
 

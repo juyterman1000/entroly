@@ -1014,6 +1014,7 @@ jobs:
     with:
       tag: ${{ needs.release-metadata.outputs.tag }}
       source_sha: ${{ needs.release-metadata.outputs.source_sha }}
+      release_draft: ${{ needs.github-release.outputs.is_draft == 'true' }}
 
   # The release stays a draft until every platform archive is attached, so the
   # visible release is either complete or absent -- never a Latest tag that
@@ -1054,6 +1055,8 @@ jobs:
     needs: [release-metadata, quality-gate, release-anchor]
     if: needs.release-metadata.outputs.should_publish == 'true'
     runs-on: ubuntu-latest
+    outputs:
+      is_draft: ${{ steps.create.outputs.is_draft }}
     permissions:
       contents: write
     steps:
@@ -1064,6 +1067,7 @@ jobs:
           fetch-depth: 0
 
       - name: Create GitHub Release
+        id: create
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_SHA: ${{ needs.release-metadata.outputs.source_sha }}
@@ -1095,3 +1099,5 @@ jobs:
               --target "${RELEASE_SHA}" \
               --generate-notes
           fi
+          gh release view "${RELEASE_TAG}" --json isDraft \
+            --jq '"is_draft=" + (.isDraft | tostring)' >> "$GITHUB_OUTPUT"
