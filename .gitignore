@@ -187,3 +187,13 @@ docs/discoverability-registry.json
 # git repository, so staging it would create a broken gitlink, and whole-tree
 # scans (name policy, symbol walks) traverse it and stall.
 openclaw_repo/
+
+# Local credential files. `entroly-npm.txt` holds a live npm publish token in
+# plaintext; it was untracked but not ignored, so any `git add -A` would have
+# committed a working credential. Ignore the shapes, not the one filename,
+# because the next one will be called something else.
+entroly-npm.txt
+*-npm.txt
+*.token
+*_token.txt
+.npmrc
