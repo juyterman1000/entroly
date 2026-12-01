@@ -2778,6 +2778,15 @@ class PromptCompilerProxy:
                     or headers.get("x-goog-api-key", ""))
         client_key = hashlib.sha256(auth_raw.encode()).hexdigest()[:12] if auth_raw else "_default"
 
+        if (
+            _is_responses_api and provider == "openai" and path.rstrip("/").endswith("/responses")
+            and self.config.responses_instructions_cache_workaround
+        ):
+            from .responses_cache import relocate_instructions
+
+            body, instructions_cache_status = relocate_instructions(body, self.config.openai_base_url)
+            control_headers["X-Entroly-Instructions-Cache-Workaround"] = instructions_cache_status
+
         # Track selected fragment IDs for passive feedback attribution
         _selected_frag_ids: list = []
         _selected_fragments: list[dict[str, Any]] = []
