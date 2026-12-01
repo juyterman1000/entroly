@@ -483,6 +483,7 @@ class ProxyConfig:
     # an application whose prompts are not about this repository. The proxy
     # cannot tell those apart from the request, so the operator says which.
     context_injection: str = "off"
+    responses_instructions_cache_workaround: bool = False
 
     enable_query_refinement: bool = True
     enable_ltm: bool = True
@@ -612,6 +613,10 @@ class ProxyConfig:
             context_fraction=_env_float("ENTROLY_CONTEXT_FRACTION", 0.15),
             context_injection=resolve_context_injection(
                 os.environ.get("ENTROLY_CONTEXT_INJECTION", "off")
+            ),
+            responses_instructions_cache_workaround=(
+                os.environ.get("ENTROLY_RESPONSES_INSTRUCTIONS_CACHE_WORKAROUND", "0").lower()
+                in {"1", "true", "yes", "on"}
             ),
             enable_trajectory_convergence=(
                 os.environ.get("ENTROLY_TRAJECTORY_CONVERGENCE", "1") != "0"
