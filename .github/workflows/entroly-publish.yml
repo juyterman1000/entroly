@@ -308,6 +308,12 @@ jobs:
   publish-npm:
     needs: [release-metadata, build-and-push, quality-gate]
     if: needs.release-metadata.outputs.should_publish == 'true'
+    permissions:
+      # Same OIDC grant publish-pypi already uses. npm restricted
+      # 2FA-bypass tokens for direct publishing, so Trusted Publishing
+      # is the only credential CI can present.
+      id-token: write
+      contents: read
     env:
       RELEASE_VERSION: ${{ needs.release-metadata.outputs.version }}
     runs-on: ubuntu-latest
@@ -319,6 +325,11 @@ jobs:
         with:
           node-version: '20'
           registry-url: 'https://registry.npmjs.org'
+
+      - name: Upgrade npm for Trusted Publishing
+        # OIDC trusted publishing needs npm >= 11.5.1; node 20 ships npm 10.x,
+        # which ignores the id-token permission and falls back to the token.
+        run: npm install -g npm@^11.5.1 && npm --version
 
       - name: Install Rust + wasm-pack
         run: |
@@ -376,11 +387,13 @@ jobs:
           echo "authenticated as ${who}"
           if ! profile=$(npm profile get 2>&1); then
             if printf '%s' "${profile}" | grep -q 'EOTP\|one-time password'; then
-              echo "::error::LATEST_TOKEN is a classic token of type 'Publish'."
-              echo "::error::It needs an authenticator code for every write, which CI cannot provide."
-              echo "::error::Replace it with a classic 'Automation' token, or a Granular Access"
-              echo "::error::Token with read-and-write on entroly-mcp, entroly-wasm and"
-              echo "::error::entroly-openclaw. Both bypass 2FA by design."
+              echo "::error::LATEST_TOKEN cannot publish from CI."
+              echo "::error::npm has restricted 2FA-bypass tokens for direct publishing, so"
+              echo "::error::neither a 'Publish' nor an 'Automation' classic token works here"
+              echo "::error::any more -- both were measured returning EOTP on this account."
+              echo "::error::Use Trusted Publishing instead: add a trusted publisher for this"
+              echo "::error::repository and workflow on each package's npm settings page."
+              echo "::error::See https://gh.io/npm-gat-bypass2fa-deprecation"
               exit 1
             fi
             echo "::warning::npm profile get failed for a non-OTP reason: ${profile}"
@@ -405,6 +418,12 @@ jobs:
   publish-npm-mcp:
     needs: [release-metadata, build-and-push, quality-gate]
     if: needs.release-metadata.outputs.should_publish == 'true'
+    permissions:
+      # Same OIDC grant publish-pypi already uses. npm restricted
+      # 2FA-bypass tokens for direct publishing, so Trusted Publishing
+      # is the only credential CI can present.
+      id-token: write
+      contents: read
     env:
       RELEASE_VERSION: ${{ needs.release-metadata.outputs.version }}
     runs-on: ubuntu-latest
@@ -416,6 +435,11 @@ jobs:
         with:
           node-version: '20'
           registry-url: 'https://registry.npmjs.org'
+
+      - name: Upgrade npm for Trusted Publishing
+        # OIDC trusted publishing needs npm >= 11.5.1; node 20 ships npm 10.x,
+        # which ignores the id-token permission and falls back to the token.
+        run: npm install -g npm@^11.5.1 && npm --version
 
       - name: Update package.json version
         working-directory: entroly/npm
@@ -475,6 +499,12 @@ jobs:
   publish-npm-alias:
     needs: [release-metadata, build-and-push, quality-gate, publish-npm]
     if: needs.release-metadata.outputs.should_publish == 'true'
+    permissions:
+      # Same OIDC grant publish-pypi already uses. npm restricted
+      # 2FA-bypass tokens for direct publishing, so Trusted Publishing
+      # is the only credential CI can present.
+      id-token: write
+      contents: read
     env:
       RELEASE_VERSION: ${{ needs.release-metadata.outputs.version }}
     runs-on: ubuntu-latest
@@ -486,6 +516,11 @@ jobs:
         with:
           node-version: '20'
           registry-url: 'https://registry.npmjs.org'
+
+      - name: Upgrade npm for Trusted Publishing
+        # OIDC trusted publishing needs npm >= 11.5.1; node 20 ships npm 10.x,
+        # which ignores the id-token permission and falls back to the token.
+        run: npm install -g npm@^11.5.1 && npm --version
 
       - name: Update package.json version
         working-directory: entroly/npm-alias
@@ -569,6 +604,12 @@ jobs:
   publish-npm-openclaw:
     needs: [release-metadata, build-and-push, quality-gate, probe-pypi-openclaw-bridge]
     if: needs.release-metadata.outputs.should_publish == 'true'
+    permissions:
+      # Same OIDC grant publish-pypi already uses. npm restricted
+      # 2FA-bypass tokens for direct publishing, so Trusted Publishing
+      # is the only credential CI can present.
+      id-token: write
+      contents: read
     env:
       RELEASE_VERSION: ${{ needs.release-metadata.outputs.version }}
     runs-on: ubuntu-latest
