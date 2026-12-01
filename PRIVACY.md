@@ -28,6 +28,7 @@ This policy describes this revision; older releases may differ.
 | Update check | PyPI receives a version request, at most once per 24 hours. | `ENTROLY_ENABLE_UPDATE_CHECK=1`; `ENTROLY_DISABLE_UPDATE_CHECK=1` overrides. |
 | Container image | `ghcr.io` receives a pull request for the image matching the installed version. Entroly does not attach repository content. | **Not off by default.** `entroly serve` pulls when the native engine is unusable and Docker is available, or when `ENTROLY_DOCKER_IMAGE` asks for the container. `ENTROLY_NO_DOCKER=1` runs the installed engine instead. |
 | Product telemetry | Configured collector receives allowlisted coarse events and a rotating pseudonym. | `entroly telemetry on` gives consent; upload requires an endpoint. |
+| Provider usage metrics | Operator-configured OpenTelemetry exporter receives provider/model names, token/cache counts, pricing coverage, and catalog-priced cost. No prompt content or request identifiers. | `ENTROLY_PROVIDER_USAGE_OTEL=1`, a usage ledger, and a MeterProvider configured in the proxy process. Air-gap and telemetry-disable flags override it. See [configuration and limits](docs/provider-usage-metrics.md). |
 | Federation | Configured file exchange or GitHub receives noised weights and a random persisted client ID. Personal-token GitHub transport exposes the posting account. | `ENTROLY_FEDERATION=1` and configured transport. |
 | Notifications | Configured Slack/Discord webhooks or Telegram receive notification payloads. | Operator supplies webhook or bot configuration. |
 
