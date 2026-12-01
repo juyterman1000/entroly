@@ -9,8 +9,11 @@ cause in the issue thread reviewed for this change.
 [Issue and reported measurements](https://github.com/openai/codex/issues/62312)
 
 Entroly provides an explicit option for clients using its Responses proxy.
+This option was added after the 1.0.92 package release. Use a source checkout
+containing this change and install it before launching the proxy.
 
 ```bash
+python -m pip install .
 ENTROLY_RESPONSES_INSTRUCTIONS_CACHE_WORKAROUND=1 entroly proxy
 ```
 
