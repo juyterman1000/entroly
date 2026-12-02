@@ -1,12 +1,12 @@
 {
-    "version": "1.0.92",
-    "description": "Single-binary context compressor for AI coding agents. Knapsack-optimal token budgeting with auditable receipts; no Python runtime required.",
+    "version": "1.0.93",
+    "description": "Local context compression and proxy for AI coding agents with auditable receipts.",
     "homepage": "https://github.com/juyterman1000/entroly",
     "license": "Apache-2.0",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/juyterman1000/entroly/releases/download/entroly-v1.0.92/entroly-rs-x86_64-pc-windows-msvc.zip",
-            "hash": "9c3400234557de613c58c16a20954c4daaffef04dc97aad86ac20f9e896fec26"
+            "url": "https://github.com/juyterman1000/entroly/releases/download/entroly-v1.0.93/entroly-rs-x86_64-pc-windows-msvc.zip",
+            "hash": "0c3b8e0c2f3a1f10f9b959b81bea1476c6bdc99d6aedbcebac793f4f44fcd2c0"
         }
     },
     "bin": "entroly-rs.exe",
@@ -23,5 +23,6 @@
         "hash": {
             "url": "$url.sha256"
         }
-    }
+    },
+    "notes": "Requires the Microsoft Visual C++ v14 x64 runtime (VCRUNTIME140.dll). If it is missing, install the current x64 redistributable before launching Entroly: https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist"
 }

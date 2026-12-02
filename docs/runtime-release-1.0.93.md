@@ -1,6 +1,8 @@
 # 1.0.93 runtime release notes
 
-Publication is pending. Version strings alone do not establish availability.
+Published on 2026-12-02 from validated source `8ee805aafef0e93fe5f3382a28fbe69442cbdb7a`.
+
+[Release and platform archives](https://github.com/juyterman1000/entroly/releases/tag/entroly-v1.0.93). Python, native wheels, npm packages and the container are published.
 
 ## Changes
 
@@ -26,7 +28,7 @@ Publication is pending. Version strings alone do not establish availability.
   Disconnects clear previously observed numbers, and mobile status controls fit
   the viewport.
 
-## Upgrade and verify after publication
+## Upgrade and verify
 
 ```bash
 python -m pip install --upgrade 'entroly[core]==1.0.93'
@@ -53,7 +55,8 @@ doctor reported healthy with the expected warning for a stopped local proxy.
 The compiled WASM artifact passed 45 Node end-to-end checks, including the
 allocation grid and invalid-plan rejection, plus the cross-runtime receipt,
 recovery-handle, memory-record and continuation golden vectors.
-Hosted checks must also pass on the exact head before merge and publication.
+The reviewed head passed 68 hosted checks (five skipped); all post-merge
+validation workflows passed before coordinated publication.
 
 No new network calls, provider credentials, hosted service, telemetry exporter,
 or automatic agent launch is enabled by these changes. Local quota reservations
@@ -67,3 +70,6 @@ a mocked stats response followed by a disconnect; neither is live-provider
 evidence. The UI and release-focused regression selection passed 65 tests.
 
 See [runtime contracts](multiagent-runtime-contracts.md) for the exact boundary.
+
+The Windows archive imports `VCRUNTIME140.dll` and requires the Microsoft
+Visual C++ v14 x64 runtime. The Scoop manifest documents this prerequisite.
