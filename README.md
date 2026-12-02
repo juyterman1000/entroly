@@ -7,6 +7,14 @@
 <p align="center">Select context for coding agents and LLM apps, recover omitted evidence, check answers
 against source, and pick up work in another agent.</p>
 
+**Smaller context. Recoverable evidence. Costs you can inspect.**
+
+Start with a local proof, connect the agent you already use, and measure the
+requests that actually pass through Entroly. Context receipts explain what was
+kept and omitted; provider usage shows input, output, cache reads, and cache
+writes. Both help you investigate a bill without treating every removed token
+as a full-price saving.
+
 An agent can see where checkout starts and still miss the line that rounds the
 invoice. In this staged two-file example, a 20-token budget leaves `tax.py` out
 of the selected context. The Entroly receipt records why it was omitted and
@@ -81,6 +89,7 @@ on your own repository and keep your existing model and agent setup.
 | **Check an answer against the source** | Use WITNESS to flag unsupported claims. Exact recovery verifies source fidelity. Answer quality needs its own evaluation. [Read the verification results and limits](#benchmarks). |
 | **Pick up where another agent stopped** | Reconstruct unfinished work from repository evidence and review the recovered state. [Try agent continuity](docs/agent-continuity.md). |
 | **Manage model input costs** | Smaller requests can reduce input cost when routed through Entroly. Results depend on the workload and provider cache. [See the benchmarks](#benchmarks). |
+| **Use your existing metrics stack** | An optional OpenTelemetry bridge exports provider token/cache counters and catalog-priced cost without prompt content. Available on source main after 1.0.92. [Configure provider usage metrics](docs/provider-usage-metrics.md). |
 
 The [product guide](docs/product-surface.md) covers local memory, the provider
 gateway, privacy controls, and the available integrations.
@@ -337,6 +346,11 @@ project and inspect its latest receipt and age. For routed provider traffic,
 `entroly usage --json` reports recorded usage and spend. Include cache reads,
 cache writes, retries, and recovery when comparing costs.
 [Activation and cache-cost examples](docs/tool-read-efficiency.md#check-activation-before-a-comparison)
+
+For ongoing monitoring, [export provider usage to your configured OpenTelemetry
+meter](docs/provider-usage-metrics.md). Cache reads and writes remain subsets
+of input usage; unpriced requests stay visible without a fabricated dollar
+amount. Keep the same tasks and quality checks when comparing before and after.
 
 ---
 ## Accuracy Retention

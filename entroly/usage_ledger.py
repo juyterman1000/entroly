@@ -800,7 +800,8 @@ class UsageLedger:
         }
         cached = int(row["cache_read_tokens"])
         uncached = int(row["uncached_input_tokens"])
-        result["cache_hit_token_ratio"] = cached / max(1, cached + uncached)
+        written = int(row["cache_write_tokens"])
+        result["cache_hit_token_ratio"] = cached / max(1, cached + uncached + written)
         return result
 
     def query(

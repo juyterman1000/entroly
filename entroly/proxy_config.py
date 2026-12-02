@@ -484,6 +484,7 @@ class ProxyConfig:
     # cannot tell those apart from the request, so the operator says which.
     context_injection: str = "off"
     responses_instructions_cache_workaround: bool = False
+    provider_usage_otel: bool = False
 
     enable_query_refinement: bool = True
     enable_ltm: bool = True
@@ -616,6 +617,10 @@ class ProxyConfig:
             ),
             responses_instructions_cache_workaround=(
                 os.environ.get("ENTROLY_RESPONSES_INSTRUCTIONS_CACHE_WORKAROUND", "0").lower()
+                in {"1", "true", "yes", "on"}
+            ),
+            provider_usage_otel=(
+                os.environ.get("ENTROLY_PROVIDER_USAGE_OTEL", "0").strip().lower()
                 in {"1", "true", "yes", "on"}
             ),
             enable_trajectory_convergence=(

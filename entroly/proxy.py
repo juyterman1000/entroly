@@ -2189,6 +2189,13 @@ class PromptCompilerProxy:
                     if event.pricing_source.startswith("unpriced:"):
                         self._usage_unpriced += 1
                 self._debit_session_budget(event)
+                if self.config.provider_usage_otel:
+                    from .provider_usage_otel import emit_provider_usage
+
+                    operation = "generate_content" if provider == "gemini" else "chat"
+                    if path.endswith("/completions") and not path.endswith("/chat/completions"):
+                        operation = "text_completion"
+                    emit_provider_usage(event, operation=operation)
 
         if not inserted:
             return
