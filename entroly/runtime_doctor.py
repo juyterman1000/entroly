@@ -116,9 +116,7 @@ def runtime_doctor(
     # the native engine loaded. Anyone gating CI on `doctor --json` saw a
     # permanent false warning.
     #
-    # `healthy` is the right key rather than `installed`: a core that imports
-    # but is missing Work Graph symbols is installed and unusable, and calling
-    # that a pass is the fail-open direction.
+    # This is context-selection health. Work Graph has a distinct binding gate.
     if native.get("healthy"):
         version = native.get("version")
         detail = f"available ({version})" if version else "available"
@@ -133,6 +131,13 @@ def runtime_doctor(
         checks.append(_check("native_engine", "warning", detail))
     else:
         checks.append(_check("native_engine", "warning", "pure_python_fallback"))
+
+    work_graph = capabilities.get("multi_agent", {}).get("work_graph")
+    if work_graph is not None:
+        checks.append(_check(
+            "work_graph", "pass" if work_graph.get("available") else "warning",
+            str(work_graph.get("reason") or "unknown"),
+        ))
 
     if local_status.get("healthy"):
         checks.append(_check("local_proxy", "pass", "ready"))

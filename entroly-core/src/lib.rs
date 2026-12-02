@@ -6825,6 +6825,7 @@ fn entroly_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<compliance::ComplianceGate>()?;
     m.add_class::<pollination::PollinationEngine>()?;
     m.add_class::<nkbe::NkbeAllocator>()?;
+    m.add_class::<memory::MemoryManager>()?;
     m.add_function(wrap_pyfunction!(
         work_graph_bindings::work_graph_node_id,
         m

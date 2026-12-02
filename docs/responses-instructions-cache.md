@@ -9,8 +9,8 @@ cause in the issue thread reviewed for this change.
 [Issue and reported measurements](https://github.com/openai/codex/issues/62312)
 
 Entroly provides an explicit option for clients using its Responses proxy.
-This option was added after the 1.0.92 package release. Use a source checkout
-containing this change and install it before launching the proxy.
+This option requires 1.0.93 or later. Install the package or your source
+checkout before launching the proxy.
 
 ```bash
 python -m pip install .

@@ -224,6 +224,94 @@
       "package_surfaces": ["python-sdk", "mcp"],
       "public_entrypoints": ["entroly.image_compress.compress_image"],
       "limitations": "Requires Pillow optional dependency. OCR extraction requires pytesseract or easyocr."
+    },
+    {
+      "id": "multiagent_budget_coordination",
+      "status": "production",
+      "implementation": [
+        "entroly/context_bridge.py",
+        "entroly/harness_budget.py",
+        "entroly-engine/src/nkbe.rs",
+        "entroly-core/src/nkbe_bindings.rs",
+        "entroly-wasm/src/nkbe_bindings.rs"
+      ],
+      "tests": [
+        "tests/test_multiagent_budget_contract.py::test_skewed_feasible_allocations_respect_the_shared_budget",
+        "tests/test_multiagent_budget_contract.py::test_simultaneous_spawns_cannot_reserve_the_same_capacity",
+        "tests/test_harness_budget.py::test_impossible_mandatory_minima_fail_closed"
+      ],
+      "docs": [
+        "docs/multiagent-runtime-contracts.md"
+      ],
+      "package_surfaces": [
+        "python-sdk",
+        "rust",
+        "node-wasm"
+      ],
+      "public_entrypoints": [
+        "entroly.context_bridge.MultiAgentContext",
+        "entroly.harness_budget.CodingHarnessBudgetController",
+        "entroly_core.NkbeAllocator",
+        "WasmNkbeAllocator.allocateJSON"
+      ],
+      "limitations": "Local context quotas and caller-priced plans do not meter future provider spend or coordinate independent processes. Utility preferences are heuristic; no task-quality guarantee."
+    },
+    {
+      "id": "work_graph_continuity",
+      "status": "production",
+      "implementation": [
+        "entroly/work_graph.py",
+        "entroly/work_graph_store.py",
+        "entroly/work_graph_mcp.py",
+        "entroly/work_graph_cli.py",
+        "entroly/handoff_authority.py"
+      ],
+      "tests": [
+        "tests/test_work_graph_multiprocess.py::test_concurrent_agent_processes_merge_without_lost_work",
+        "tests/test_handoff_authority.py::test_20_valid_acceptance_moves_authority_by_one_epoch"
+      ],
+      "docs": [
+        "docs/agent-continuity.md"
+      ],
+      "package_surfaces": [
+        "python-sdk",
+        "cli",
+        "mcp",
+        "rust",
+        "node-wasm"
+      ],
+      "public_entrypoints": [
+        "entroly.WorkGraph",
+        "entroly-work",
+        "MCP work_resume",
+        "MCP work_handoff"
+      ],
+      "limitations": "Local state does not synchronize machines or authenticate vendor labels. Authority depends on protected host trust; supported write fences do not sandbox every filesystem operation. Live vendor-session outcomes need separate validation."
+    },
+    {
+      "id": "memory_fabric",
+      "status": "production",
+      "implementation": [
+        "entroly/memory_fabric.py",
+        "entroly/memory_kernels.py",
+        "entroly/memory_graph.py",
+        "entroly-core/src/memory/mod.rs"
+      ],
+      "tests": [
+        "tests/test_memory_fabric.py::test_memory_fabric_builtin_kernels_are_production_usable",
+        "tests/test_native_multiagent_contract.py::test_native_memory_export_roundtrips_and_is_agent_scoped"
+      ],
+      "docs": [
+        "docs/memory-fabric.md"
+      ],
+      "package_surfaces": [
+        "python-sdk"
+      ],
+      "public_entrypoints": [
+        "entroly.memory_fabric.MemoryFabric",
+        "entroly_core.MemoryManager"
+      ],
+      "limitations": "Public recall uses MemoryOS and its policy. The native manager is a low-level optional interface, not encrypted storage or proven higher-quality recall. Optional backends and native bindings must be inspected at runtime."
     }
   ]
 }

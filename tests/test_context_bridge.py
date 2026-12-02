@@ -152,9 +152,8 @@ class TestNkbeAllocator:
         alloc = NkbeAllocator(global_budget=2000, min_agent_budget=1024)
         alloc.register_agent("a", weight=1.0)
         alloc.register_agent("b", weight=1.0)
-        result = alloc.allocate()
-        assert result["a"] >= 1024
-        assert result["b"] >= 1024
+        with pytest.raises(ValueError, match="minima"):
+            alloc.allocate()
 
     def test_reinforce_adjusts_weights(self):
         alloc = NkbeAllocator(global_budget=10000, learning_rate=0.1)

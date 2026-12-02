@@ -64,7 +64,11 @@ impl NkbeAllocator {
     /// Returns `{agent_name: {budget, weight, utility}}`, unchanged from the
     /// previous implementation -- the engine builds the same object.
     pub fn allocate(&mut self, py: Python<'_>) -> PyResult<PyObject> {
-        json_to_py(py, &self.inner.allocate())
+        let result = self
+            .inner
+            .try_allocate()
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        json_to_py(py, &result)
     }
 
     pub fn reinforce(&mut self, outcomes_json: &str) -> bool {

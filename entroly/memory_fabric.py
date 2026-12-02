@@ -608,15 +608,15 @@ class MemoryFabric:
             self._long_term = None
 
     def _init_native_kernels(self) -> None:
-        try:
-            import entroly_core  # type: ignore[import-not-found]  # noqa: PLC0415
-        except Exception as exc:  # pragma: no cover
-            self._native_error = str(exc)
-            self._native_errors["rust_memory_manager"] = str(exc)
-            self._native_errors["schipc"] = str(exc)
-            self._native_errors["compliance_gate"] = str(exc)
-            self._native_errors["pollination"] = str(exc)
+        from .native_status import native_status, native_status_message
+
+        status = native_status()
+        if not status.ok:
+            self._native_error = native_status_message(status, feature="native memory kernels")
+            for layer in ("rust_memory_manager", "schipc", "compliance_gate", "pollination"):
+                self._native_errors[layer] = self._native_error
             return
+        entroly_core = status.module
 
         self._native_memory = self._instantiate_native(
             entroly_core,

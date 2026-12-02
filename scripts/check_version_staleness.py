@@ -130,7 +130,8 @@ DECLARATION_PATTERNS = (
     (re.compile(r'(?:for example|Example:)\s+v?(\d+\.\d+\.\d+)', re.I), "user-facing example"),
     # Hardcoded product/UI banners, including embedded desktop help and health
     # response strings that are not represented by a conventional manifest.
-    (re.compile(r'Entroly(?:\s+Core\s+Engine)?\s+v(\d+\.\d+\.\d+)'), "product banner"),
+    (re.compile(r'Entroly(?:\s+Core\s+Engine|\s+Desktop)?\s+v(\d+\.\d+\.\d+)'), "product banner"),
+    (re.compile(r"\bclient_version:\s*['\"](\d+\.\d+\.\d+)['\"]"), "desktop status version"),
     (re.compile(r'Entroly[^\n]{0,100}\[Version\s+(\d+\.\d+\.\d+)\]'), "product banner"),
     (re.compile(r'\bentroly version\s+(\d+\.\d+\.\d+)'), "product banner"),
     (re.compile(r'class=["\']version-tag["\']>v(\d+\.\d+\.\d+)'), "UI version tag"),

@@ -13,7 +13,7 @@ import sys
 from typing import Any
 
 from . import __version__
-from .native_status import QCCR_SYMBOLS, native_status
+from .native_status import MIN_ENTROLY_CORE_VERSION, QCCR_SYMBOLS, WORK_GRAPH_SYMBOLS, native_status
 
 _SCHEMA_VERSION = "entroly.runtime-capabilities.v1"
 
@@ -23,6 +23,23 @@ def _module_available(name: str) -> bool:
         return importlib.util.find_spec(name) is not None
     except (ImportError, AttributeError, ValueError):
         return False
+
+
+def _native_feature(symbols: tuple[str, ...]) -> dict[str, Any]:
+    status = native_status(symbols)
+    if status.ok:
+        reason = "available"
+    elif not status.available:
+        reason = "load_failed" if status.import_failed else "not_installed"
+    elif status.version_ok is False:
+        reason = "stale_version"
+    else:
+        reason = "missing_symbols"
+    return {
+        "available": bool(status.ok), "reason": reason,
+        "minimum_core_version": MIN_ENTROLY_CORE_VERSION,
+        "missing_symbol_count": len(status.missing_symbols),
+    }
 
 
 def runtime_capabilities() -> dict[str, Any]:
@@ -76,6 +93,15 @@ def runtime_capabilities() -> dict[str, Any]:
             "openai_responses": {"implemented": True, "connectivity_verified": False},
             "anthropic_messages": {"implemented": True, "connectivity_verified": False},
             "gemini_generate_content": {"implemented": True, "connectivity_verified": False},
+        },
+        "multi_agent": {
+            "work_graph": _native_feature(WORK_GRAPH_SYMBOLS),
+            "native_memory": _native_feature(("MemoryManager",)),
+            "native_messaging": _native_feature(("IpcBus", "ComplianceGate", "PollinationEngine")),
+            "coordination_scope": "shared_local_state",
+            "entrypoints": {"cli": "entroly-work", "sdk": "entroly.WorkGraph", "mcp": "work_state"},
+            "host_activation_verified": False,
+            "agent_identity_verified": False,
         },
         # Some protections are installed everywhere but can only be *active* in
         # the mode that sees the data they protect. Reporting them as a flat
@@ -151,6 +177,13 @@ def render_capabilities_text(report: dict[str, Any]) -> str:
             + session["entry_point"]
             + "`"
         )
+    multi_agent = report.get("multi_agent")
+    if multi_agent:
+        for key, label in (("work_graph", "Work Graph"), ("native_memory", "Native memory"),
+                           ("native_messaging", "Native agent messaging")):
+            feature = multi_agent[key]
+            lines.append(f"  {label}: {feature['reason']}")
+        lines.append("  Host activation: not checked; use `entroly activation status --host <label> --json`")
     lines += [
         "  Provider connectivity: not checked (offline report)",
         "  Benchmark leadership: not implied",

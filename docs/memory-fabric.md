@@ -60,10 +60,10 @@ fabric = MemoryFabric.load(".entroly/memory.json")
 |---|---|---|
 | MemoryOS | Active | Public runtime memory: local safety, budget-aware recall, decay, persistence, receipts |
 | Hippocampus bridge | Optional | Cross-session long-term retention when `hippocampus-sharp-memory` is installed |
-| Rust MemoryManager | Native adapter ready; wheel export pending | Native high-scale memory with hippocampal buffer, Kanerva SDM, LSH, sleep replay |
-| SCHIPC | Native adapter ready; wheel export pending | Suppresses redundant inter-agent messages before token explosion |
-| ComplianceGate | Native adapter ready; wheel export pending | Kernel memory-safety layer for PII, injection, and rate limiting |
-| Pollination | Native adapter ready; wheel export pending | TD(0)-learned agent lesson sharing and experience packs |
+| Rust MemoryManager | Exported from native 1.0.93; optional low-level API | Native memory with hippocampal buffer, Kanerva SDM, LSH and sleep replay |
+| SCHIPC | Native export or built-in Python fallback | Suppresses redundant inter-agent messages before token explosion |
+| ComplianceGate | Native export or built-in Python fallback | Sensitive-content, injection and rate checks for memory traffic |
+| Pollination | Native export or built-in Python fallback | Learned agent lesson sharing and experience packs |
 | Federation | Optional / explicit | Differentially private archetype-weight sharing |
 | Context Receipts + WITNESS | Active | Audit what was selected/omitted and verify generated answers against evidence |
 
@@ -94,6 +94,17 @@ for layer in fabric.capabilities():
 ```
 
 This matters for production because optional memory engines should not silently change behavior. Applications can log exactly which memory stack is active.
+
+`entroly capabilities --json` separately reports Work Graph, native memory and
+native messaging bindings. These checks describe the installed runtime; they
+do not establish host activation or agent identity. Native memory kernels use
+the shared version gate; stale or unloadable engines leave Python kernels
+available where implemented.
+
+The low-level `entroly_core.MemoryManager` is available from 1.0.93. Its
+presence does not replace MemoryFabric's public MemoryOS recall path, create
+cross-machine synchronization, encrypt retained originals, or prove recall
+quality. Use the public facade for its safety and receipt policy.
 
 ## Native kernel adapters
 

@@ -30,10 +30,7 @@
       tokensPruned: null,
       bankedUsd: null,
       latencyMs: null,
-      activeReceipts: 48,
-      totalRequests: 156,
-      healthGrade: 'A',
-      healthScore: 94
+      observedAt: null
     },
     weights: {
       recency: 0.30,
@@ -273,12 +270,7 @@ def handle_invoice_payment_succeeded(event_payload: Dict[str, Any]) -> bool:
 }`
       }
     },
-    receipts: [
-      { id: 'rcpt_9f2a01ce', agent: 'Claude Code', query: 'Trace ingestion worker', original: 184200, kept: 12450, savings: '93.2%', verified: true, time: '2m ago' },
-      { id: 'rcpt_8b411d0e', agent: 'Cursor', query: 'Refactor permission gate', original: 92400, kept: 8900, savings: '90.3%', verified: true, time: '8m ago' },
-      { id: 'rcpt_7c19a42f', agent: 'OpenClaw', query: 'Context assurance witness', original: 142000, kept: 14100, savings: '90.1%', verified: true, time: '14m ago' },
-      { id: 'rcpt_6a88b13d', agent: 'Codex', query: 'MemoryOS state verification', original: 64000, kept: 7200, savings: '88.7%', verified: true, time: '23m ago' }
-    ]
+    receipts: []
   };
 
   // --- Pricing Models ($ per 1M input tokens) ---
@@ -304,13 +296,8 @@ def handle_invoice_payment_succeeded(event_payload: Dict[str, Any]) -> bool:
       name: 'Context Engine',
       accent: 'var(--cyan-400)',
       glow: 'rgba(56, 189, 248, 0.25)',
-      status: 'ACTIVE',
-      statusColor: 'var(--emerald-400)',
       surfaces: ['engine.py', 'knapsack.rs', 'dopt_selector.py'],
       math: 'Soft bisection KKT relaxation (λ* marginal token value), SimHash diversity penalties, multi-resolution LOD tiers (full, skeleton, belief, reference).',
-      metric: '0.2ms P95 | 92.4% reduction',
-      telemetry: '0-1 Knapsack solver converged in 2 iterations; λ*=0.048 tokens/sec; SimHash Hamming radius <= 3 enforced.',
-      guarantee: 'Submodular context selection with bounded approximation ratio >= 1 - 1/e under strict token knapsack constraints.'
     },
     {
       id: 'L2',
@@ -318,13 +305,8 @@ def handle_invoice_payment_succeeded(event_payload: Dict[str, Any]) -> bool:
       name: 'Recovery Ledger',
       accent: 'var(--cyan-400)',
       glow: 'rgba(56, 189, 248, 0.25)',
-      status: 'ONLINE',
-      statusColor: 'var(--emerald-400)',
       surfaces: ['compression_retrieval_store.py', 'ccr.py'],
       math: 'Content-addressed storage issuing ccr:<24-hex> handles; guarantees zero loss by restoring omitted spans byte-for-byte on demand without querying the model.',
-      metric: '100% byte fidelity | 0 dropped spans',
-      telemetry: '14,820 active ccr: handles in local bloom filter; 0 cache collisions; exact byte-for-byte roundtrip verified.',
-      guarantee: 'Decoupled context compression is strictly reversible: any omitted token span can be refaulted via content-addressed digests.'
     },
     {
       id: 'L3',
@@ -332,13 +314,8 @@ def handle_invoice_payment_succeeded(event_payload: Dict[str, Any]) -> bool:
       name: 'Receipt System',
       accent: 'var(--emerald-400)',
       glow: 'rgba(16, 185, 129, 0.25)',
-      status: 'SYNCHRONIZED',
-      statusColor: 'var(--emerald-400)',
       surfaces: ['context_receipts/', 'auditable_receipts.py'],
       math: 'Cryptographic Merkle receipts explaining selected context, omitted context, marginal token costs (λ*), and decision rationales.',
-      metric: '48 verified receipts | SHA-256 Merkle',
-      telemetry: 'Root: sha256:7f83b165...9069; Merkle depth: 6; 0 tampering detections across all connected agent sessions.',
-      guarantee: 'Every context mutation emits an immutable SHA-256 receipt. Tampering breaks the cryptographic receipt chain immediately.'
     },
     {
       id: 'L4',
@@ -346,13 +323,8 @@ def handle_invoice_payment_succeeded(event_payload: Dict[str, Any]) -> bool:
       name: 'Verification Layer',
       accent: 'var(--emerald-400)',
       glow: 'rgba(16, 185, 129, 0.25)',
-      status: 'ENFORCED',
-      statusColor: 'var(--emerald-400)',
       surfaces: ['witness.py', 'eicv.py', 'verifiers/'],
       math: 'Fail-closed proof-carrying factuality: Suffix-automaton BIPT, Bayesian GRAPHS symbol resolution, Probabilistic Soft Logic ESG, and FORGE repair.',
-      metric: '0 hallucination leaks | Fail-closed',
-      telemetry: 'BIPT matching in 45us; 100% of LLM claims grounded in repository AST; zero ungrounded identifier hallucinations permitted.',
-      guarantee: 'Fail-closed invariant: if evidence cannot be established with posterior probability >= 0.98, the output is suppressed.'
     },
     {
       id: 'L5',
@@ -360,13 +332,8 @@ def handle_invoice_payment_succeeded(event_payload: Dict[str, Any]) -> bool:
       name: 'Gateway Control Plane',
       accent: 'var(--violet-400)',
       glow: 'rgba(168, 85, 247, 0.25)',
-      status: 'BOUND :9377',
-      statusColor: 'var(--cyan-400)',
       surfaces: ['proxy.py', 'gateway_control_plane.py', 'stable_prefix.py'],
       math: 'Transparent HTTP proxy (:9377), X-Entroly-Active-Tools tool schema deferral, deterministic prefix stabilization for provider prompt caching discounts.',
-      metric: ':9377 HTTP | Stable prefix 98.6%',
-      telemetry: 'Claude Code & Cursor connected via ANTHROPIC_BASE_URL; tool schema deferral saving 2,400 tokens per roundtrip.',
-      guarantee: 'Protocol-preserving transparent proxy guarantees zero disruption to provider APIs with guaranteed stable cache prefixes.'
     },
     {
       id: 'L6',
@@ -374,13 +341,8 @@ def handle_invoice_payment_succeeded(event_payload: Dict[str, Any]) -> bool:
       name: 'Learning & Memory (MemoryOS)',
       accent: 'var(--violet-400)',
       glow: 'rgba(168, 85, 247, 0.25)',
-      status: 'ACTIVE',
-      statusColor: 'var(--emerald-400)',
       surfaces: ['memory_fabric.py', 'memory.py', 'memory_kernels.py'],
       math: 'Multi-tier MemoryOS, associative long-term memory bridge, IPC bus (SchipcBus), and cross-agent memory pollination (PollinationKernel).',
-      metric: 'Episodic + Working | Cross-agent bus',
-      telemetry: 'Working memory: 32KB; episodic log: 420 events; pollination sync across Claude, Cursor, and Codex active.',
-      guarantee: 'Bounded working context memory guarantees agents never exceed context budget during multi-turn editing sessions.'
     },
     {
       id: 'L7',
@@ -388,13 +350,8 @@ def handle_invoice_payment_succeeded(event_payload: Dict[str, Any]) -> bool:
       name: 'Security Layer (ACF)',
       accent: 'var(--rose-400)',
       glow: 'rgba(244, 63, 94, 0.25)',
-      status: 'SECURE',
-      statusColor: 'var(--emerald-400)',
       surfaces: ['context_firewall.py', 'air_gap.py', 'sast.rs'],
       math: 'Adversarial Context Firewall (hash chain tracking: read -> inject), 20+ prompt injection detectors, Unicode steganography defense, 151 CWE SAST taint scanner.',
-      metric: '0 CWE/CVE flaws | 20+ tripwires',
-      telemetry: 'All intercepted prompts sanitized; Unicode steganography scanner active; AST taint analysis running in native Rust.',
-      guarantee: 'Zero untrusted input reaches execution context without passing through taint-tracking AST sanitization.'
     },
     {
       id: 'L8',
@@ -402,13 +359,8 @@ def handle_invoice_payment_succeeded(event_payload: Dict[str, Any]) -> bool:
       name: 'Multi-Runtime Packaging',
       accent: 'var(--cyan-400)',
       glow: 'rgba(56, 189, 248, 0.25)',
-      status: 'NATIVE',
-      statusColor: 'var(--cyan-400)',
       surfaces: ['entroly-core/', 'entroly-wasm/', 'packaging/', 'ui/desktop/'],
       math: 'Python abi3 wheels, standalone Rust binary (entroly.exe), Node WASM, Docker container, Homebrew, Scoop, AUR, Nix.',
-      metric: '411 KB Standalone | 0-dependency',
-      telemetry: 'Native x86_64 MSVC binary running standalone daemon; zero Python or Node runtime dependency required.',
-      guarantee: 'Complete runtime parity: Rust native engine, WASM, and Python wrappers execute identical deterministic context algorithms.'
     },
     {
       id: 'L9',
@@ -416,13 +368,8 @@ def handle_invoice_payment_succeeded(event_payload: Dict[str, Any]) -> bool:
       name: 'Self-Improvement Layer',
       accent: 'var(--amber-400)',
       glow: 'rgba(245, 158, 11, 0.25)',
-      status: 'OPTIMIZING',
-      statusColor: 'var(--amber-400)',
       surfaces: ['self_improving.py', 'evolution_daemon.py', 'skill_engine.py'],
       math: 'Closed-loop reinforcement learning (WITNESS -> PRISM RL radar), idle Dreaming Loop with world models, autonomous gap-driven skill synthesizer.',
-      metric: 'PRISM Radar active | Idle dreaming',
-      telemetry: 'Policy gradient updates running on verified test outcomes; weight shifts: recency 0.30, frequency 0.25.',
-      guarantee: 'Self-improvement policy updates are strictly monotonic: regressions on benchmark test suites trigger automatic rollback.'
     },
     {
       id: 'L10',
@@ -430,13 +377,8 @@ def handle_invoice_payment_succeeded(event_payload: Dict[str, Any]) -> bool:
       name: 'Session Intelligence & Value',
       accent: 'var(--emerald-400)',
       glow: 'rgba(16, 185, 129, 0.25)',
-      status: 'ACCOUNTING',
-      statusColor: 'var(--emerald-400)',
       surfaces: ['value_tracker.py', 'session_intelligence.py', 'session_rescue.py'],
       math: 'Classified token & dollar accounting (pricing.json), cross-model cost arbitrage, watermarked session rescue (soft/hard limits), behavioral waste detection.',
-      metric: '1.42M tokens banked | $14.28 saved',
-      telemetry: 'Continuous dollar accounting across 4 frontier model families; projected fleet annual run rate: $171,420.',
-      guarantee: 'Only measured token reductions on verified provider requests are priced; local operations strictly claim $0 to preserve honesty.'
     },
     {
       id: 'L11',
@@ -444,13 +386,8 @@ def handle_invoice_payment_succeeded(event_payload: Dict[str, Any]) -> bool:
       name: 'Multimodal Intake',
       accent: 'var(--violet-400)',
       glow: 'rgba(168, 85, 247, 0.25)',
-      status: 'READY',
-      statusColor: 'var(--cyan-400)',
       surfaces: ['multimodal.py', 'image_optimizer.py'],
       math: 'Translates UI screenshots (UGround spatial layout), Mermaid/ASCII architecture diagrams, git diffs, and voice notes into structured ModalContent.',
-      metric: 'UGround AST | Budgeted diff/diagram',
-      telemetry: 'Intake parser active; token cost estimation for high-res screenshots; ASCII diagram compression ratio: 4.2x.',
-      guarantee: 'Multimodal inputs are converted into budgetable structured evidence without losing coordinate or dependency relationships.'
     },
     {
       id: 'L12',
@@ -458,13 +395,8 @@ def handle_invoice_payment_succeeded(event_payload: Dict[str, Any]) -> bool:
       name: 'CogOps / Knowledge Vault',
       accent: 'var(--cyan-400)',
       glow: 'rgba(56, 189, 248, 0.25)',
-      status: 'INDEXED',
-      statusColor: 'var(--cyan-400)',
       surfaces: ['vault.py', 'belief_compiler.py', 'epistemic_router.py'],
       math: 'Obsidian-compatible atomic markdown vault, automated belief extraction and compiler, epistemic routing based on knowledge coverage and risk.',
-      metric: 'Atomic vault | Bitemporal sync',
-      telemetry: 'Vault synchronized; bitemporal transaction ledger tracking valid_time vs tx_time; epistemic risk score: 0.04.',
-      guarantee: 'Knowledge representation maintains bi-temporal tracking: facts remain verifiable against exact historical codebase states.'
     },
     {
       id: 'L13',
@@ -472,13 +404,8 @@ def handle_invoice_payment_succeeded(event_payload: Dict[str, Any]) -> bool:
       name: 'Integration & Event Layer',
       accent: 'var(--amber-400)',
       glow: 'rgba(245, 158, 11, 0.25)',
-      status: 'CONNECTED',
-      statusColor: 'var(--emerald-400)',
       surfaces: ['work_graph.py', 'openclaw_bridge.py', 'integrations/'],
       math: '6,290-line Rust Work Graph for multi-agent handoffs (Claude Code -> Codex/Cursor), OpenClaw JSONL bridge, Copilot CAPI virtualization, LangChain/Slack gateways.',
-      metric: 'Work Graph v3 | Multi-agent handoff',
-      telemetry: 'Claude Code -> Codex handoff verified; zero state corruption during context window exhaustion transfer.',
-      guarantee: 'Cross-agent handoffs preserve AST commitments, rejected hypotheses, and faulting handles with split-brain prevention.'
     }
   ];
 
@@ -494,6 +421,8 @@ def handle_invoice_payment_succeeded(event_payload: Dict[str, Any]) -> bool:
       latencyText: document.getElementById('latencyText'),
       topTokensPruned: document.getElementById('topTokensPruned'),
       topBankedUsd: document.getElementById('topBankedUsd'),
+      topReceiptsCount: document.getElementById('topReceiptsCount'),
+      heroTokensPruned: document.getElementById('heroTokensPruned'),
       budgetSlider: document.getElementById('budgetSlider'),
       budgetValue: document.getElementById('budgetValue'),
       agentSelect: document.getElementById('agentSelect'),
@@ -613,17 +542,8 @@ def handle_invoice_payment_succeeded(event_payload: Dict[str, Any]) -> bool:
     // Proof and Certificate Buttons
     if (els.btnCopyProof) {
       els.btnCopyProof.addEventListener('click', () => {
-        const proof = {
-          protocol: "Entroly Context Assurance v1",
-          session_root: "sha256:d6b000fb5c11503f962bcf33a3fae35db976c3fd",
-          status: "VERIFIED",
-          pruned_tokens: state.stats.tokensPruned,
-          banked_usd: state.stats.bankedUsd,
-          witness_valid: true,
-          timestamp: new Date().toISOString()
-        };
-        navigator.clipboard.writeText(JSON.stringify(proof, null, 2)).then(() => {
-          showToast("✓ Privacy-safe cryptographic proof copied to clipboard");
+        navigator.clipboard.writeText(JSON.stringify(desktopStatus(), null, 2)).then(() => {
+          showToast("Unsigned local status copied");
         });
       });
     }
@@ -647,19 +567,8 @@ def handle_invoice_payment_succeeded(event_payload: Dict[str, Any]) -> bool:
 
     if (els.btnCopyCertHash) {
       els.btnCopyCertHash.addEventListener('click', () => {
-        const cert = `ENTROLY WITNESS PROTOCOL COMPLIANCE CERTIFICATE
-============================================================
-LEDGER ROOT:    sha256:7f83b1657ff1fc53b92dc18148a1d65dfc2d4b1fa3d677284addd200126d9069
-STATUS:         CERTIFIED FAIL-CLOSED (100.0% VERIFIED)
-STANDARD:       CNCF TIER-1 CONTEXT CONTROL PLANE / 13-LAYER OS
-TOKENS PRUNED:  ${state.stats.tokensPruned.toLocaleString()}
-BANKED VALUE:   $${state.stats.bankedUsd.toFixed(2)} USD
-POISONING:      0 FAILURES
-TIMESTAMP:      ${new Date().toISOString()}
-============================================================
-Validated by Entroly Core Engine v1.0.92 for SOC2/ISO27001 audit.`;
-        navigator.clipboard.writeText(cert).then(() => {
-          showToast("✓ Context OS Architecture Audit Certificate copied to clipboard");
+        navigator.clipboard.writeText(JSON.stringify(desktopStatus(), null, 2)).then(() => {
+          showToast("Unsigned local status copied");
           toggleCertModal(false);
         });
       });
@@ -769,7 +678,7 @@ Validated by Entroly Core Engine v1.0.92 for SOC2/ISO27001 audit.`;
 
   function updateDynamicPricing(rawTokens, effectiveTokens, tokensSaved) {
     const scaleFactor = SCALE_MULTIPLIERS[state.costScale] || 1;
-    const scaleSuffix = state.costScale === 'session' ? 'per 50-turn task' : (state.costScale === 'monthly' ? '/mo fleet net cash' : 'per prompt turn');
+    const scaleSuffix = state.costScale === 'session' ? 'per hypothetical 50 turns' : (state.costScale === 'monthly' ? 'per hypothetical fleet month' : 'per sample');
 
     const models = [
       { name: 'Claude', rate: MODEL_PRICES['Claude 3.7 Sonnet'] },
@@ -790,7 +699,7 @@ Validated by Entroly Core Engine v1.0.92 for SOC2/ISO27001 audit.`;
 
       if (elRaw) elRaw.textContent = formatVal(rawVal);
       if (elComp) elComp.textContent = formatVal(compVal);
-      if (elSaved) elSaved.textContent = `+${formatVal(savedVal)} saved ${scaleSuffix}`;
+      if (elSaved) elSaved.textContent = `${formatVal(savedVal)} modeled difference ${scaleSuffix}`;
     });
   }
 
@@ -910,6 +819,10 @@ Validated by Entroly Core Engine v1.0.92 for SOC2/ISO27001 audit.`;
   // --- WITNESS Receipts Renderer ---
   function renderReceipts() {
     if (!els.receiptsTableBody) return;
+    if (!state.receipts.length) {
+      els.receiptsTableBody.innerHTML = '<tr><td colspan="8">No receipt records loaded. Use Entroly receipt and proof commands to inspect actual evidence.</td></tr>';
+      return;
+    }
     els.receiptsTableBody.innerHTML = state.receipts.map(r => `
       <tr>
         <td><span class="hash-token">${r.id}</span></td>
@@ -979,14 +892,14 @@ Validated by Entroly Core Engine v1.0.92 for SOC2/ISO27001 audit.`;
           <div>
             <div class="layer-card-top">
               <span class="layer-badge">${layer.id}</span>
-              <span class="layer-status-pill" style="color:${layer.statusColor}; border-color:${layer.statusColor}50">● ${layer.status}</span>
+              <span class="layer-status-pill">REFERENCE</span>
             </div>
             <div class="layer-title">${escapeHtml(layer.name)}</div>
             <div class="layer-surfaces">${surfaceBadges}</div>
             <div class="layer-desc">${escapeHtml(layer.math)}</div>
           </div>
           <div class="layer-footer">
-            <span class="layer-metric">${escapeHtml(layer.metric)}</span>
+            <span class="layer-metric">Runtime status not checked</span>
             <span class="layer-inspect-link">Inspect Spec &rarr;</span>
           </div>
         </div>
@@ -1020,14 +933,11 @@ Validated by Entroly Core Engine v1.0.92 for SOC2/ISO27001 audit.`;
 ============================================================
 LAYER:        ${l.id}: ${l.name}
 TIER:         ${l.tier.toUpperCase()}
-STATUS:       ${l.status}
-METRIC:       ${l.metric}
+STATUS:       REFERENCE ONLY; runtime status not checked
 SURFACES:     ${l.surfaces.join(', ')}
 FORMULATION:  ${l.math}
-INVARIANT:    ${l.guarantee}
-TELEMETRY:    ${l.telemetry}
 ============================================================
-Validated against entroly_master_intelligence_dossier.md`;
+Architecture reference; not a runtime audit or verification result.`;
         navigator.clipboard.writeText(spec).then(() => {
           showToast(`✓ Copied ${l.id} (${l.name}) specification to clipboard`);
           toggleLayerModal(false);
@@ -1061,7 +971,7 @@ Validated against entroly_master_intelligence_dossier.md`;
           `<span class="surface-tag" style="color:var(--text-main); font-size:11px; padding:3px 8px;">${s}</span>`
         ).join('');
       }
-      if (els.layerModalTelemetry) els.layerModalTelemetry.textContent = `● ${layer.telemetry}`;
+      if (els.layerModalTelemetry) els.layerModalTelemetry.textContent = 'Reference only. No runtime telemetry has been loaded for this layer.';
     }
     els.layerDetailModal.classList.toggle('active', show);
   }
@@ -1111,11 +1021,18 @@ Validated against entroly_master_intelligence_dossier.md`;
         state.stats.tokensPruned = Number.isFinite(banked.tokens_reduced) ? banked.tokens_reduced : null;
         state.stats.bankedUsd = Number.isFinite(banked.modeled_future_value_usd) ? banked.modeled_future_value_usd : null;
         state.stats.latencyMs = Number.isFinite(data && data.latency_ms) ? data.latency_ms : null;
+        state.stats.observedAt = new Date().toISOString();
       } else {
         state.connected = false;
       }
     } catch {
       state.connected = false;
+    }
+    if (!state.connected) {
+      state.stats.tokensPruned = null;
+      state.stats.bankedUsd = null;
+      state.stats.latencyMs = null;
+      state.stats.observedAt = null;
     }
     updateConnectionStatus();
   }
@@ -1125,7 +1042,7 @@ Validated against entroly_master_intelligence_dossier.md`;
     const known = (value) => state.connected && value !== null && value !== undefined;
     if (state.connected) {
       els.statusPill.classList.remove('offline');
-      els.statusText.textContent = 'DAEMON :9377 ACTIVE';
+      els.statusText.textContent = 'LOCAL STATS ACTIVE';
     } else {
       // The offline branch used to print the same "ACTIVE" and a 0.22ms p95.
       els.statusPill.classList.add('offline');
@@ -1134,6 +1051,22 @@ Validated against entroly_master_intelligence_dossier.md`;
     els.latencyText.textContent = known(state.stats.latencyMs) ? `${state.stats.latencyMs.toFixed(2)}ms` : '—';
     if (els.topTokensPruned) els.topTokensPruned.textContent = known(state.stats.tokensPruned) ? state.stats.tokensPruned.toLocaleString() : '—';
     if (els.topBankedUsd) els.topBankedUsd.textContent = known(state.stats.bankedUsd) ? `$${state.stats.bankedUsd.toFixed(2)}` : '—';
+    if (els.heroTokensPruned) els.heroTokensPruned.textContent = known(state.stats.tokensPruned) ? state.stats.tokensPruned.toLocaleString() : '—';
+    if (els.topReceiptsCount) els.topReceiptsCount.textContent = '—';
+  }
+
+  function desktopStatus() {
+    return {
+      schema_version: 'entroly.desktop-status.v1',
+      client_version: '1.0.93',
+      connected: state.connected,
+      observed_at: state.connected ? state.stats.observedAt : null,
+      tokens_reduced: state.connected ? state.stats.tokensPruned : null,
+      modeled_future_value_usd: state.connected ? state.stats.bankedUsd : null,
+      cryptographic_verification_performed: false,
+      provider_savings_verified: false,
+      classification: 'unsigned_local_status_not_a_proof_or_compliance_certificate'
+    };
   }
 
   function escapeHtml(str) {

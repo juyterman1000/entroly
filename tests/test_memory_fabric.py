@@ -170,6 +170,8 @@ def test_memory_fabric_uses_native_kernels_when_exported(monkeypatch) -> None:
         PollinationEngine=FakePollinationEngine,
     )
     monkeypatch.setitem(sys.modules, "entroly_core", fake_core)
+    from entroly import native_status
+    monkeypatch.setattr(native_status.metadata, "version", lambda _: native_status.MIN_ENTROLY_CORE_VERSION)
 
     fabric = MemoryFabric(enable_long_term=False, enable_native=True)
     layers = {layer.name: layer for layer in fabric.capabilities()}
@@ -200,3 +202,17 @@ def test_memory_fabric_uses_native_kernels_when_exported(monkeypatch) -> None:
     assert "ipc" in stats["kernels"]
     assert "compliance" in stats["kernels"]
     assert "pollination" in stats["kernels"]
+
+
+def test_stale_native_kernels_are_not_initialized(monkeypatch):
+    from entroly import native_status
+
+    def forbidden():
+        raise AssertionError("stale native constructor was called")
+
+    monkeypatch.setitem(sys.modules, "entroly_core", types.SimpleNamespace(
+        MemoryManager=forbidden, IpcBus=forbidden, ComplianceGate=forbidden, PollinationEngine=forbidden,
+    ))
+    monkeypatch.setattr(native_status.metadata, "version", lambda _: "0.0.1")
+    fabric = MemoryFabric(enable_long_term=False)
+    assert fabric.stats()["kernel_origins"]["schipc"] == "python_fallback"
