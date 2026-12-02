@@ -1,6 +1,6 @@
 {
   "name": "entroly",
-  "version": "1.0.92",
+  "version": "1.0.93",
   "description": "Evidence operations and exactly recoverable context for Codex tasks.",
   "author": {
     "name": "Entroly"

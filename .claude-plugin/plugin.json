@@ -1,6 +1,6 @@
 {
   "name": "entroly",
-  "version": "1.0.92",
+  "version": "1.0.93",
   "description": "Evidence operations, auditable context selection, and exact recovery for AI coding agents.",
   "author": {
     "name": "Entroly"

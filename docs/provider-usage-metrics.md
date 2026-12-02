@@ -1,8 +1,8 @@
 # Provider usage metrics
 
 Entroly can send the provider usage it records to an existing OpenTelemetry
-meter. This bridge was added after the published 1.0.92 package; install a
-source checkout containing it with `python -m pip install .`.
+meter. This bridge requires 1.0.93 or later. For a source checkout, install
+it with `python -m pip install .`.
 
 The bridge is off by default. It requires all three:
 

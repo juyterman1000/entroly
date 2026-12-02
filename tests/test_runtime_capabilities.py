@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+from types import ModuleType
 from pathlib import Path
 
 from entroly.runtime_capabilities import runtime_capabilities
@@ -55,3 +56,38 @@ def test_json_cli_is_offline_machine_readable_and_does_not_leak_paths(tmp_path: 
     assert report["claims"]["provider_connectivity_verified"] is False
     assert str(tmp_path) not in result.stdout
     assert "Traceback" not in result.stderr
+
+
+def test_work_graph_readiness_is_independent_of_context_selection(monkeypatch):
+    from entroly import native_status as ns
+
+    fake = ModuleType("entroly_core")
+    fake.__file__ = "/private/should-not-be-reported/core.so"
+    for symbol in ns.QCCR_SYMBOLS:
+        setattr(fake, symbol, lambda: None)
+    monkeypatch.setitem(sys.modules, "entroly_core", fake)
+    monkeypatch.setattr(ns.metadata, "version", lambda _: ns.MIN_ENTROLY_CORE_VERSION)
+    report = runtime_capabilities()
+    assert report["engine"]["native"]["healthy"]
+    assert report["multi_agent"]["work_graph"]["reason"] == "missing_symbols"
+    assert not report["multi_agent"]["work_graph"]["available"]
+    for symbol in ns.WORK_GRAPH_SYMBOLS:
+        setattr(fake, symbol, lambda: None)
+    report = runtime_capabilities()
+    assert report["multi_agent"]["work_graph"]["available"]
+    assert not report["multi_agent"]["host_activation_verified"]
+    assert not report["multi_agent"]["agent_identity_verified"]
+    assert "/private/" not in json.dumps(report)
+
+
+def test_stale_core_does_not_advertise_new_native_features(monkeypatch):
+    from entroly import native_status as ns
+
+    fake = ModuleType("entroly_core")
+    for symbol in (*ns.QCCR_SYMBOLS, *ns.WORK_GRAPH_SYMBOLS, "MemoryManager"):
+        setattr(fake, symbol, lambda: None)
+    monkeypatch.setitem(sys.modules, "entroly_core", fake)
+    monkeypatch.setattr(ns.metadata, "version", lambda _: "0.0.1")
+    report = runtime_capabilities()
+    assert report["multi_agent"]["work_graph"]["reason"] == "stale_version"
+    assert not report["multi_agent"]["native_memory"]["available"]

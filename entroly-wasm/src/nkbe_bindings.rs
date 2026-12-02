@@ -71,7 +71,11 @@ impl WasmNkbeAllocator {
     /// `{agent_name: {budget, weight, utility}}`, as the engine builds it.
     #[wasm_bindgen(js_name = allocateJSON)]
     pub fn allocate_json(&mut self) -> Result<String, JsValue> {
-        to_json_string(&self.inner.allocate())
+        let result = self
+            .inner
+            .try_allocate()
+            .map_err(|detail| JsValue::from_str(&detail))?;
+        to_json_string(&result)
     }
 
     #[wasm_bindgen(js_name = reinforce)]

@@ -88,7 +88,7 @@ impl NkbeAllocator {
         NkbeAllocator {
             agents: Vec::new(),
             global_budget,
-            tau: tau.max(1e-6),
+            tau,
             epsilon,
             max_iter,
             nash_iterations,
@@ -101,11 +101,12 @@ impl NkbeAllocator {
 
     /// Register an agent for budget allocation.
     pub fn register_agent(&mut self, name: &str, weight: f64, min_budget: u32) {
+        self.agents.retain(|agent| agent.name != name);
         self.agents.push(AgentBudgetState {
             name: name.to_string(),
             min_budget,
             fragments: Vec::new(),
-            weight: weight.max(0.01),
+            weight,
         });
     }
 
@@ -138,11 +139,38 @@ impl NkbeAllocator {
     ///
     /// Nash Bargaining refinement then adjusts for Pareto-optimal fairness.
     pub fn allocate(&mut self) -> serde_json::Value {
+        self.try_allocate().unwrap_or_else(
+            |detail| serde_json::json!({"error": "invalid_budget", "detail": detail}),
+        )
+    }
+
+    /// Checked boundary used by Python/WASM; infeasible plans never return quotas.
+    pub fn try_allocate(&mut self) -> Result<serde_json::Value, String> {
+        if !self.tau.is_finite()
+            || self.tau <= 0.0
+            || !self.epsilon.is_finite()
+            || self.epsilon <= 0.0
+        {
+            return Err("allocator parameters must be finite and positive".into());
+        }
+        if self
+            .agents
+            .iter()
+            .any(|a| a.name.is_empty() || !a.weight.is_finite() || a.weight <= 0.0)
+        {
+            return Err("agent name and finite positive weight are required".into());
+        }
+        self.agents.sort_by(|a, b| a.name.cmp(&b.name));
         let mut result = serde_json::Map::new();
         let n = self.agents.len();
 
         if n == 0 {
-            return serde_json::Value::Object(result);
+            return Ok(serde_json::Value::Object(result));
+        }
+
+        let total_min: u64 = self.agents.iter().map(|a| u64::from(a.min_budget)).sum();
+        if total_min > u64::from(self.global_budget) {
+            return Err("mandatory agent minima exceed global token budget".into());
         }
 
         self.total_allocations += 1;
@@ -154,11 +182,10 @@ impl NkbeAllocator {
             agent_dict.insert("weight".into(), agent.weight.into());
             agent_dict.insert("utility".into(), self.agent_utility(0, 0.0).into());
             result.insert(agent.name.clone(), serde_json::Value::Object(agent_dict));
-            return serde_json::Value::Object(result);
+            return Ok(serde_json::Value::Object(result));
         }
 
-        let total_min: u32 = self.agents.iter().map(|a| a.min_budget).sum();
-        if total_min >= self.global_budget {
+        if total_min == u64::from(self.global_budget) {
             for agent in &self.agents {
                 let mut d = serde_json::Map::new();
                 d.insert("budget".into(), agent.min_budget.into());
@@ -166,10 +193,10 @@ impl NkbeAllocator {
                 d.insert("utility".into(), serde_json::Value::from(0.0_f64));
                 result.insert(agent.name.clone(), serde_json::Value::Object(d));
             }
-            return serde_json::Value::Object(result);
+            return Ok(serde_json::Value::Object(result));
         }
 
-        let available = self.global_budget - total_min;
+        let available = self.global_budget - total_min as u32;
         let mut lo = 0.0_f64;
         let mut hi = 10.0_f64;
         while self.total_demand(hi) > 0.01 * available as f64 {
@@ -216,17 +243,42 @@ impl NkbeAllocator {
             let mean_grad: f64 = log_nash_grads.iter().sum::<f64>() / n as f64;
             for i in 0..n {
                 let delta = (0.1 * (log_nash_grads[i] - mean_grad) * available as f64) as i64;
-                let new_budget =
-                    (budgets[i] as i64 + delta).max(self.agents[i].min_budget as i64) as u32;
+                let new_budget = i64::from(budgets[i])
+                    .saturating_add(delta)
+                    .clamp(i64::from(self.agents[i].min_budget), i64::from(u32::MAX))
+                    as u32;
                 budgets[i] = new_budget;
             }
         }
 
-        let total: u64 = budgets.iter().map(|&b| b as u64).sum();
-        if total > 0 {
-            let scale = self.global_budget as f64 / total as f64;
-            for (i, budget) in budgets.iter_mut().enumerate().take(n) {
-                *budget = ((*budget as f64 * scale) as u32).max(self.agents[i].min_budget);
+        let extras: Vec<u64> = budgets
+            .iter()
+            .zip(&self.agents)
+            .map(|(b, a)| u64::from(b.saturating_sub(a.min_budget)))
+            .collect();
+        let total_extra: u64 = extras.iter().sum();
+        if total_extra > 0 {
+            let mut shares: Vec<u32> = extras
+                .iter()
+                .map(|extra| {
+                    (u128::from(*extra) * u128::from(available) / u128::from(total_extra)) as u32
+                })
+                .collect();
+            let remaining = available - shares.iter().sum::<u32>();
+            let mut order: Vec<usize> = (0..n).collect();
+            order.sort_by_key(|i| {
+                (
+                    std::cmp::Reverse(
+                        u128::from(extras[*i]) * u128::from(available) % u128::from(total_extra),
+                    ),
+                    self.agents[*i].name.as_str(),
+                )
+            });
+            for i in order.into_iter().take(remaining as usize) {
+                shares[i] += 1;
+            }
+            for i in 0..n {
+                budgets[i] = self.agents[i].min_budget + shares[i];
             }
         }
 
@@ -245,7 +297,7 @@ impl NkbeAllocator {
             result.insert(self.agents[i].name.clone(), serde_json::Value::Object(d));
         }
 
-        serde_json::Value::Object(result)
+        Ok(serde_json::Value::Object(result))
     }
 
     /// REINFORCE gradient: update agent weights based on outcomes.
@@ -407,6 +459,63 @@ fn softplus(x: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_budget_and_minima_hold_for_skewed_priorities() {
+        for count in 2..7 {
+            for extra in [0, 1, 7, 50, 500, 1000] {
+                for skewed in [false, true] {
+                    let budget = count * 128 + extra;
+                    let mut alloc = NkbeAllocator::new(budget, 0.1, 1e-4, 30, 5, 0.01);
+                    for i in 0..count {
+                        let weight = if skewed {
+                            if i == 0 {
+                                1000.0
+                            } else {
+                                0.001
+                            }
+                        } else {
+                            1.0
+                        };
+                        alloc.register_agent(&i.to_string(), weight, 128);
+                    }
+                    let result = alloc.try_allocate().unwrap();
+                    let values = result.as_object().unwrap();
+                    let total: u64 = values
+                        .values()
+                        .map(|value| value["budget"].as_u64().unwrap())
+                        .sum();
+                    assert!(total <= u64::from(budget), "{result}");
+                    assert!(values
+                        .values()
+                        .all(|value| value["budget"].as_u64().unwrap() >= 128));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn infeasible_minima_and_nonfinite_priorities_are_errors() {
+        let mut alloc = NkbeAllocator::new(1000, 0.1, 1e-4, 30, 5, 0.01);
+        alloc.register_agent("a", 1.0, 1024);
+        assert!(alloc.try_allocate().unwrap_err().contains("minima"));
+        assert_eq!(alloc.allocate()["error"], "invalid_budget");
+        let mut alloc = NkbeAllocator::new(u32::MAX, 0.1, 1e-4, 30, 5, 0.01);
+        alloc.register_agent("a", 1.0, u32::MAX);
+        alloc.register_agent("b", 1.0, u32::MAX);
+        assert!(alloc.try_allocate().is_err());
+        let mut alloc = NkbeAllocator::new(4096, 0.1, 1e-4, 30, 5, 0.01);
+        alloc.register_agent("a", f64::NAN, 0);
+        assert!(alloc.try_allocate().is_err());
+    }
+
+    #[test]
+    fn replacing_an_agent_does_not_allocate_two_quotas() {
+        let mut alloc = NkbeAllocator::new(1024, 0.1, 1e-4, 30, 5, 0.01);
+        alloc.register_agent("a", 1.0, 1024);
+        alloc.register_agent("a", 2.0, 1024);
+        assert_eq!(alloc.try_allocate().unwrap()["a"]["budget"], 1024);
+    }
 
     #[test]
     fn test_sigmoid_bounds() {

@@ -62,6 +62,21 @@ def test_runtime_doctor_fails_closed_on_invalid_configuration(tmp_path: Path) ->
     } in report["checks"]
 
 
+def test_doctor_separates_work_graph_from_context_engine_health(tmp_path):
+    report = runtime_doctor(
+        data_dir=tmp_path,
+        capability_factory=lambda: {
+            "engine": {"native": {"installed": True, "healthy": True}},
+            "multi_agent": {"work_graph": {"available": False, "reason": "missing_symbols"}},
+        },
+        status_factory=lambda **_: _status(True),
+    )
+    checks = {check["name"]: check for check in report["checks"]}
+    assert checks["native_engine"]["status"] == "pass"
+    assert checks["work_graph"]["status"] == "warning"
+    assert checks["work_graph"]["detail"] == "missing_symbols"
+
+
 def test_cmd_doctor_json_uses_machine_readable_exit_contract(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:

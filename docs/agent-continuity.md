@@ -8,9 +8,8 @@ required for a recovery attempt.
 
 ## Check each host before sharing work
 
-The host filter and `host_states` summaries below were added after published
-1.0.92; use a source checkout containing this change. In a project used by
-several hosts, inspect each host's activation evidence:
+The host filter and `host_states` summaries require 1.0.93 or later. In a
+project used by several hosts, inspect each host's activation evidence:
 
 ```bash
 entroly activation status --project . --host claude-code --json

@@ -32,6 +32,8 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -106,6 +108,14 @@ class NkbeAllocator:
         learning_rate: float = 0.01,
         nash_iterations: int = 5,
     ):
+        for name, value in (("global_budget", global_budget), ("min_agent_budget", min_agent_budget),
+                            ("nash_iterations", nash_iterations)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a nonnegative integer")
+        if not math.isfinite(tau) or tau <= 0:
+            raise ValueError("tau must be finite and positive")
+        if not math.isfinite(learning_rate) or learning_rate < 0:
+            raise ValueError("learning_rate must be finite and nonnegative")
         self.global_budget = global_budget
         self.min_agent_budget = min_agent_budget
         self.tau = tau
@@ -122,9 +132,14 @@ class NkbeAllocator:
         min_budget: int | None = None,
     ) -> None:
         """Register an agent for budget allocation."""
+        if not name or not math.isfinite(weight) or weight <= 0:
+            raise ValueError("agent name and finite positive weight are required")
+        minimum = self.min_agent_budget if min_budget is None else min_budget
+        if isinstance(minimum, bool) or not isinstance(minimum, int) or minimum < 0:
+            raise ValueError("min_budget must be a nonnegative integer")
         self._agents[name] = _AgentState(
             name=name,
-            min_budget=min_budget or self.min_agent_budget,
+            min_budget=minimum,
             fragment_count=0,
             total_tokens=0,
             utility_estimate=0.5,
@@ -153,8 +168,11 @@ class NkbeAllocator:
         if not self._agents:
             return {}
 
-        agents = list(self._agents.values())
+        agents = [self._agents[name] for name in sorted(self._agents)]
         n = len(agents)
+        total_min = sum(a.min_budget for a in agents)
+        if total_min > self.global_budget:
+            raise ValueError("mandatory agent minima exceed global token budget")
 
         # Single agent: gets everything
         if n == 1:
@@ -172,9 +190,7 @@ class NkbeAllocator:
                 utilities[a.name] = 0.5 * self._weights.get(a.name, 1.0)
 
         # Phase 1: KKT bisection for global λ*
-        total_min = sum(a.min_budget for a in agents)
-        if total_min >= self.global_budget:
-            # Budget too small — give everyone minimum
+        if total_min == self.global_budget:
             return {a.name: a.min_budget for a in agents}
 
         available = self.global_budget - total_min
@@ -226,12 +242,17 @@ class NkbeAllocator:
                 delta = int(0.1 * (log_nash_grad[a.name] - mean_grad) * available)
                 budgets[a.name] = max(a.min_budget, budgets[a.name] + delta)
 
-        # Normalize to exact global budget
-        total = sum(budgets.values())
-        if total > 0:
-            scale = self.global_budget / total
-            budgets = {k: max(self._agents[k].min_budget, int(v * scale))
-                       for k, v in budgets.items()}
+        # Reserve minima first. Scaling whole allocations and reapplying
+        # floors can exceed the cap; apportion only discretionary surplus.
+        extras = {a.name: max(0, budgets[a.name] - a.min_budget) for a in agents}
+        total_extra = sum(extras.values())
+        if total_extra:
+            shares = {name: value * available // total_extra for name, value in extras.items()}
+            remaining = available - sum(shares.values())
+            order = sorted(extras, key=lambda name: (-(extras[name] * available % total_extra), name))
+            for name in order[:remaining]:
+                shares[name] += 1
+            budgets = {a.name: a.min_budget + shares[a.name] for a in agents}
 
         return budgets
 
@@ -243,6 +264,8 @@ class NkbeAllocator:
         """
         if not outcomes:
             return
+        if any(not math.isfinite(value) for value in outcomes.values()):
+            raise ValueError("outcomes must be finite")
         mean_reward = sum(outcomes.values()) / len(outcomes)
         for name, reward in outcomes.items():
             if name in self._weights:
@@ -304,6 +327,10 @@ class CognitiveBus:
             rates={et: _RateCell() for et in self.EVENT_TYPES},
             inbox=[],
         )
+
+    def unsubscribe(self, agent_name: str) -> None:
+        """Release an agent's inbox and event subscription."""
+        self._subscribers.pop(agent_name, None)
 
     def publish(
         self,
@@ -1197,6 +1224,8 @@ class SubagentOrchestrator:
         self._lod = lod
         self._bus = bus
         self._spawn_count = 0
+        self._reservations: dict[str, tuple[str, int]] = {}
+        self._lock = threading.RLock()
 
     def can_spawn(self, parent_id: str) -> tuple[bool, str]:
         """Check if a parent agent can spawn a new subagent."""
@@ -1212,6 +1241,13 @@ class SubagentOrchestrator:
         return True, "ok"
 
     def spawn(
+        self, parent_id: str, child_id: str, task_query: str, budget_fraction: float = 0.2,
+    ) -> SessionContext | None:
+        """Reserve a child quota atomically within this coordinator."""
+        with self._lock:
+            return self._spawn(parent_id, child_id, task_query, budget_fraction)
+
+    def _spawn(
         self,
         parent_id: str,
         child_id: str,
@@ -1233,22 +1269,24 @@ class SubagentOrchestrator:
         if not can:
             logger.warning(f"Subagent spawn rejected: {reason}")
             return None
-
-        # Register in LOD
-        self._lod.register(child_id, parent_id=parent_id,
-                           initial_tier=LodTier.ACTIVE)
-
-        # Subscribe to cognitive bus
-        self._bus.subscribe(child_id, event_types=None)
+        if child_id in self._lod._agents:
+            raise ValueError("child agent is already registered")
+        if not math.isfinite(budget_fraction) or not 0 < budget_fraction <= 1:
+            raise ValueError("budget_fraction must be finite and within (0, 1]")
 
         # Compute subagent budget
         parent_state = self._lod._agents.get(parent_id)
-        child_budget = int(self._ctx.token_budget * budget_fraction)
+        capacity = self._reservations.get(parent_id, ("", self._ctx.token_budget))[1]
+        child_budget = int(capacity * budget_fraction)
         if parent_state:
             # Deeper agents get less budget (geometric decay)
             depth_factor = 0.7 ** parent_state.depth
             child_budget = int(child_budget * depth_factor)
         child_budget = max(1024, child_budget)  # Floor
+        reserved = sum(tokens for parent, tokens in self._reservations.values() if parent == parent_id)
+        if child_budget > capacity - reserved:
+            logger.warning("Subagent spawn rejected: parent context budget exhausted")
+            return None
 
         # Load context optimized for child's task
         context = self._ctx.load_session_context(
@@ -1256,6 +1294,10 @@ class SubagentOrchestrator:
             token_budget=child_budget,
             session_type="main",
         )
+        # Selection can fail: commit tree/inbox/quota changes only afterwards.
+        self._lod.register(child_id, parent_id=parent_id, initial_tier=LodTier.ACTIVE)
+        self._bus.subscribe(child_id, event_types=None)
+        self._reservations[child_id] = (parent_id, child_budget)
 
         # Publish spawn event on cognitive bus
         self._bus.publish(
@@ -1269,7 +1311,14 @@ class SubagentOrchestrator:
 
     def despawn(self, child_id: str) -> None:
         """Despawn a subagent and release its resources."""
-        self._lod.unregister(child_id)
+        with self._lock:
+            state = self._lod._agents.get(child_id)
+            if state is not None:
+                for descendant in list(state.children):
+                    self.despawn(descendant)
+            self._reservations.pop(child_id, None)
+            self._bus.unsubscribe(child_id)
+            self._lod.unregister(child_id)
 
     def get_tree(self, root_id: str) -> dict[str, Any]:
         """Get the subagent tree rooted at an agent."""
