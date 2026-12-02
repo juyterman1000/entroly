@@ -15,12 +15,12 @@ from scripts._release_artifacts import MCPB_BUNDLE, MCPB_MANIFEST, rebuild_mcpb
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE_VERSION = "1.0.93"
-HOMEBREW_FORMULA_VERSION = "1.0.92"
+HOMEBREW_FORMULA_VERSION = "1.0.93"
 HOMEBREW_FORMULA_URL = (
-    "https://files.pythonhosted.org/packages/19/95/40f449679786dfe9e2eaed085c"
-    "73c4a4d8817e6e7864a74d6397c841e2d9/entroly-1.0.92.tar.gz"
+    "https://files.pythonhosted.org/packages/c5/9f/6202890e3f08b56d5ac52561f3"
+    "adf9787fffe4593ecce3c7a70f415307db/entroly-1.0.93.tar.gz"
 )
-HOMEBREW_FORMULA_SHA256 = "210c7aa0c595b0ec8fbdbb130a6b791a61887f0db3252e3ea85f0d7b73cbf453"
+HOMEBREW_FORMULA_SHA256 = "eaf2011fd942b0c5b1397d662f9e640dc0c60947aa3bb004379a5587d528a391"
 SCOOP_MANIFEST_VERSION = "1.0.92"
 SCOOP_MANIFEST_SHA256 = "9c3400234557de613c58c16a20954c4daaffef04dc97aad86ac20f9e896fec26"
 CANONICAL_MCP_NAME = "io.github.juyterman1000/entroly"
