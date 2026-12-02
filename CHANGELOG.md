@@ -19,6 +19,10 @@ Targeted for 1.0.93 (publication pending):
   `capabilities`; include the Work Graph result in JSON doctor diagnostics.
 - Include per-host activation status, opt-in provider-usage metrics and the
   opt-in Responses instruction-cache workaround added since 1.0.92.
+- Desktop removes fabricated receipt fixtures, savings projections and
+  compliance certificates. Missing evidence stays unavailable, architecture
+  views are references, clipboard status is explicitly unsigned, and a
+  disconnect clears previously observed metrics.
 
 - `entroly trial --report` adds `comparison.statistics` once a trial has three
   or more matched runs per arm: an exact rank-sum test for fewer input tokens

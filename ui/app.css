@@ -1176,6 +1176,23 @@ code, pre, .mono {
 }
 
 @media (max-width: 768px) {
+  :root {
+    --topbar-height: 104px;
+  }
+  .topbar {
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+  .topbar-left,
+  .topbar-right {
+    width: 100%;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .status-cluster > .status-pill + .status-pill {
+    display: none;
+  }
   .sidebar {
     display: none;
   }

@@ -19,6 +19,12 @@ Publication is pending. Version strings alone do not establish availability.
 - Includes host-specific activation diagnostics, optional provider-usage
   metrics and the opt-in Responses instruction-cache workaround merged since
   1.0.92. See their linked guides in the README for activation and limits.
+- Desktop displays unknown receipt/security/health results as unavailable,
+  removes fixed savings projections and receipt fixtures, and marks architecture
+  and heuristic views as references. Clipboard exports are unsigned status
+  snapshots rather than fabricated verification or compliance certificates.
+  Disconnects clear previously observed numbers, and mobile status controls fit
+  the viewport.
 
 ## Upgrade and verify after publication
 
@@ -52,7 +58,9 @@ are not distributed spend enforcement. Host labels are not authenticated vendor
 identities. These tests do not establish live interrupted-session recovery,
 task-quality preservation, lower provider bills or competitive leadership.
 
-The dashboard recording in the pull request verifies only the offline version
-header. Existing dashboard sample metrics are not validation evidence.
+The dashboard recording covers offline unavailable values, an empty receipt
+view, the unsigned-status modal and mobile layout. Browser checks also exercise
+a mocked stats response followed by a disconnect; neither is live-provider
+evidence. The UI and release-focused regression selection passed 65 tests.
 
 See [runtime contracts](multiagent-runtime-contracts.md) for the exact boundary.

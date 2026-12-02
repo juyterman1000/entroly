@@ -154,13 +154,13 @@ TARGETS = [
     # dashboard, desktop CLI, installer, health endpoint, and architecture
     # explorer even though they are not conventional package manifests.
     ("ui/app.js",
-        r'Entroly Core Engine v[0-9]+\.[0-9]+\.[0-9]+',
-        'Entroly Core Engine v{v}'),
+        r"client_version: '[0-9]+\.[0-9]+\.[0-9]+'",
+        "client_version: '{v}'"),
     ("ui/index.html",
         r'(class="version-tag">v)[0-9]+\.[0-9]+\.[0-9]+', r'\g<1>{v}'),
     ("ui/index.html",
-        r'Entroly Core Engine v[0-9]+\.[0-9]+\.[0-9]+',
-        'Entroly Core Engine v{v}'),
+        r'Entroly Desktop v[0-9]+\.[0-9]+\.[0-9]+',
+        'Entroly Desktop v{v}'),
     ("ui/movie.html",
         r'(name = "entroly"\\nversion = ")[0-9]+\.[0-9]+\.[0-9]+', r'\g<1>{v}'),
     ("ui/desktop/src/main.rs",

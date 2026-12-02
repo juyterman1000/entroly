@@ -48,9 +48,13 @@ function element(id) {
   return proxy;
 }
 let ready;
+let poll;
+let copied;
 globalThis.window = globalThis;
 globalThis.addEventListener = () => {};
-globalThis.navigator = { clipboard: { writeText: async () => {} } };
+Object.defineProperty(globalThis, 'navigator', {
+  value: { clipboard: { writeText: async (text) => { copied = text; } } }, configurable: true
+});
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.document = {
   getElementById: (id) => els[id] || (els[id] = element(id)),
@@ -61,7 +65,7 @@ globalThis.document = {
   body: element('body'),
   documentElement: element('html'),
 };
-globalThis.setInterval = () => 0;
+globalThis.setInterval = (fn) => { poll = fn; return 0; };
 globalThis.setTimeout = (fn) => { fn(); return 0; };
 globalThis.requestAnimationFrame = () => 0;
 const MODE = process.argv[1];
@@ -70,10 +74,22 @@ globalThis.fetch = MODE === 'offline'
   : () => Promise.resolve({ ok: true, json: async () => JSON.parse(process.argv[2]) });
 require(process.argv[3]);
 ready();
-setImmediate(() => {
+setImmediate(async () => {
+  if (MODE === 'disconnect') {
+    globalThis.fetch = () => Promise.reject(new Error('connection lost'));
+    await poll();
+  }
   const out = {};
-  for (const id of ['statusText', 'latencyText', 'topTokensPruned', 'topBankedUsd']) {
-    out[id] = String(els[id].textContent);
+  for (const id of ['statusText', 'latencyText', 'topTokensPruned', 'topBankedUsd', 'topReceiptsCount', 'heroTokensPruned']) {
+    out[id] = String((els[id] || element(id)).textContent);
+  }
+  out.receipts = String(els.receiptsTableBody.innerHTML);
+  out.layers = String(els.layersMatrixGrid.innerHTML);
+  for (const id of ['btnCopyProof', 'btnCopyCertHash']) {
+    try {
+      for (const fn of els[id].listeners.click || []) fn({ preventDefault() {} });
+      out[id] = copied;
+    } catch (error) { out[id] = String(error); }
   }
   if (process.argv[4]) {
     els.inputEditor.value = process.argv[4];
@@ -132,3 +148,32 @@ def test_the_preview_reports_what_its_rules_removed_not_a_fixed_ratio() -> None:
     assert "0 semantic distortion" not in shown["outputPreview"]
     assert "78.0%" not in shown["toast"] and "0.22ms" not in shown["toast"], shown["toast"]
     assert "0.0%" in shown["toast"]
+
+
+def test_missing_receipt_evidence_is_not_a_verified_fixture():
+    shown = _run("offline")
+    assert shown["topReceiptsCount"] == "—"
+    assert "rcpt_9f2a01ce" not in shown["receipts"]
+    assert "No receipt records loaded" in shown["receipts"]
+    assert "REFERENCE" in shown["layers"]
+    assert "48 verified receipts" not in shown["layers"]
+
+
+@pytest.mark.parametrize("button", ["btnCopyProof", "btnCopyCertHash"])
+def test_clipboard_status_is_explicitly_unsigned(button):
+    shown = _run("offline")
+    report = json.loads(shown[button])
+    assert report["schema_version"] == "entroly.desktop-status.v1"
+    assert report["connected"] is False
+    assert report["cryptographic_verification_performed"] is False
+    assert report["provider_savings_verified"] is False
+    assert report["tokens_reduced"] is None
+    assert "session_root" not in report
+    assert "witness_valid" not in report
+
+
+def test_disconnect_clears_last_observed_values_and_status_exports():
+    shown = _run("disconnect", {"banked_value": {"tokens_reduced": 5321, "modeled_future_value_usd": .016}})
+    assert shown["topTokensPruned"] == "—"
+    assert shown["heroTokensPruned"] == "—"
+    assert json.loads(shown["btnCopyProof"])["tokens_reduced"] is None
