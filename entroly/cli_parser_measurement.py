@@ -221,6 +221,10 @@ def _add_lifecycle_and_measurement_commands(
     )
     activation_status_parser.add_argument("--project", default=None)
     activation_status_parser.add_argument(
+        "--host", default=None,
+        help="Filter evidence by recorded host label (e.g. codex or claude-code)",
+    )
+    activation_status_parser.add_argument(
         "--json", dest="json_output", action="store_true"
     )
     for action in ("install", "uninstall"):

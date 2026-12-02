@@ -100,6 +100,11 @@ tools that an agent may skip; API traffic is intercepted only when it is routed
 through the Entroly proxy. Check `entroly activation status --json` instead of
 assuming an installed integration is active.
 
+Using several hosts in one project? Source main after 1.0.92 supports
+`entroly activation status --host codex --json` and per-host `host_states`
+summaries. One host's receipt does not prove another host is active. Check the
+[history window and multi-agent setup limits](docs/agent-continuity.md#check-each-host-before-sharing-work).
+
 **Do I need to pay for anything to try it?** No. The two commands in the
 [Install](#install) section below run on your own machine, with no API key, and
 show you real numbers on your own project before you connect anything paid.

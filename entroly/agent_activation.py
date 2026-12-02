@@ -39,6 +39,7 @@ MAX_CONTEXT_CHARS = 32_000
 LOCK_WAIT_SECONDS = 2.0
 LOCK_STALE_SECONDS = 60.0
 ACTIVE_FRESHNESS_SECONDS = 7 * 24 * 60 * 60
+STATUS_RECEIPT_LIMIT = 500
 KIRO_HOOK_NAME = "Entroly pre-turn activation"
 KIRO_HOOK_RELATIVE_PATH = Path(".kiro/hooks/entroly-activation.json")
 CURSOR_HOOK_RELATIVE_PATH = Path(".claude/settings.local.json")
@@ -1078,46 +1079,14 @@ def parse_hook_input(raw: str) -> dict[str, Any]:
     return parsed
 
 
-def activation_status(
-    project_dir: Path | None = None,
-    *,
-    state_dir: Path | None = None,
+def _activation_summary(
+    receipts: list[dict[str, Any]], lifecycle: list[dict[str, Any]], now: float,
 ) -> dict[str, Any]:
-    project = (project_dir or Path.cwd()).resolve()
-    root = state_dir or _default_state_dir()
-    events_dir = root / _project_fingerprint(project) / "events"
-    receipts: list[dict[str, Any]] = []
-    if events_dir.is_dir():
-        # Receipt names are random activation ids, so sorting by name kept an
-        # arbitrary 500 once a project had more: the newest run could be
-        # dropped and `state` derived from older ones. Keep the newest written.
-        def _written_at(path: Path) -> float:
-            try:
-                return path.stat().st_mtime
-            except OSError:
-                return 0.0
-
-        newest_first = sorted(events_dir.glob("*.json"), key=_written_at, reverse=True)
-        for path in newest_first[:500]:
-            try:
-                item = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-                continue
-            if isinstance(item, dict):
-                receipts.append(item)
-
-    by_status: dict[str, int] = {}
-    by_host: dict[str, int] = {}
-    for item in receipts:
-        status = str(item.get("status") or "unknown")
-        host_name = str(item.get("host") or "unknown")
-        by_status[status] = by_status.get(status, 0) + 1
-        by_host[host_name] = by_host.get(host_name, 0) + 1
-
+    """Apply the same evidence rules to a project view or one host's view."""
     # A run whose event named no host (a manual `entroly activation hook`
     # test) is not evidence that any agent host runs the hook; judge by host
     # runs whenever there are any.
-    host_receipts = [item for item in receipts if item.get("host") != "unknown"]
+    host_receipts = [item for item in receipts if str(item.get("host") or "unknown") != "unknown"]
     considered = host_receipts or receipts
     latest = max(
         considered,
@@ -1132,7 +1101,7 @@ def activation_status(
     ]
     latest_is_effective = latest in effective_receipts
     latest_age_seconds = (
-        max(0.0, time.time() - float(latest.get("recorded_at_unix", 0) or 0))
+        max(0.0, now - float(latest.get("recorded_at_unix", 0) or 0))
         if latest is not None
         else None
     )
@@ -1151,22 +1120,15 @@ def activation_status(
 
     inactive_reason = None
     if state == "active":
-        inactive_reason = _inactive_reason(
-            latest, _lifecycle_events(root, project), bool(host_receipts)
-        )
+        inactive_reason = _inactive_reason(latest, lifecycle, bool(host_receipts))
         if inactive_reason is not None:
             state = "inactive"
 
     return {
-        "schema_version": SCHEMA_VERSION,
-        "project_fingerprint": _project_fingerprint(project),
-        "source_root": str(project),
         "state": state,
         "inactive_reason": inactive_reason,
         "activation_events": len(receipts),
         "effective_activation_events": len(effective_receipts),
-        "by_status": by_status,
-        "by_host": by_host,
         "latest": latest,
         "latest_effective": max(
             effective_receipts,
@@ -1175,11 +1137,81 @@ def activation_status(
         ),
         "latest_age_seconds": latest_age_seconds,
         "active_freshness_seconds": ACTIVE_FRESHNESS_SECONDS,
+    }
+
+
+def activation_status(
+    project_dir: Path | None = None,
+    *,
+    state_dir: Path | None = None,
+    host: str | None = None,
+) -> dict[str, Any]:
+    """Inspect a bounded project history, optionally scoped to one host label."""
+    project = (project_dir or Path.cwd()).resolve()
+    root = state_dir or _default_state_dir()
+    events_dir = root / _project_fingerprint(project) / "events"
+    receipts: list[dict[str, Any]] = []
+
+    def _written_at(path: Path) -> float:
+        try:
+            return path.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    # Bound reads before host filtering, so an absent host cannot force an
+    # unbounded scan. Expose the window: unobserved is not proof of absence.
+    newest_first = sorted(events_dir.glob("*.json"), key=_written_at, reverse=True)
+    examined = newest_first[:STATUS_RECEIPT_LIMIT]
+    for path in examined:
+        try:
+            item = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if isinstance(item, dict) and (host is None or str(item.get("host") or "unknown") == host):
+            receipts.append(item)
+
+    by_status: dict[str, int] = {}
+    by_host: dict[str, int] = {}
+    for item in receipts:
+        status = str(item.get("status") or "unknown")
+        host_name = str(item.get("host") or "unknown")
+        by_status[status] = by_status.get(status, 0) + 1
+        by_host[host_name] = by_host.get(host_name, 0) + 1
+
+    lifecycle = _lifecycle_events(root, project)
+    now = time.time()
+    host_states = {}
+    for name in sorted(set(by_host) | ({host} if host is not None else set())):
+        summary = _activation_summary(
+            [item for item in receipts if str(item.get("host") or "unknown") == name],
+            lifecycle, now,
+        )
+        host_states[name] = {key: summary[key] for key in (
+            "state", "inactive_reason", "activation_events", "effective_activation_events", "latest_age_seconds",
+        )}
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "project_fingerprint": _project_fingerprint(project),
+        "source_root": str(project),
+        **_activation_summary(receipts, lifecycle, now),
+        "requested_host": host,
+        "by_status": by_status,
+        "by_host": by_host,
+        "host_states": host_states,
+        "receipt_window": {
+            "scope": "project", "limit": STATUS_RECEIPT_LIMIT,
+            "candidate_files": len(newest_first), "files_examined": len(examined),
+            "truncated": len(newest_first) > STATUS_RECEIPT_LIMIT,
+        },
         "claim_boundary": (
             "Active requires a recent native hook run from an agent host that "
             "selected context or reached a valid no-match decision, with no later "
             "`entroly activation uninstall` for that host and the runtime that "
-            "ran it still present. Unobserved does not prove installation."
+            "ran it still present. Project state describes the latest observed "
+            "host; inspect host_states or request --host for a specific host. "
+            "Unobserved means no receipt in the bounded project window and "
+            "does not prove installation or absence. Host labels do not "
+            "identify individual agent processes."
         ),
     }
 
