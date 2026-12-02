@@ -1,5 +1,5 @@
 // Comprehensive E2E test for wasm engine methods
-const { WasmEntrolyEngine } = require('./pkg/entroly_wasm');
+const { WasmEntrolyEngine, WasmNkbeAllocator } = require('./pkg/entroly_wasm');
 const { spawnSync } = require('child_process');
 const path = require('path');
 
@@ -288,6 +288,49 @@ test('clear()', () => {
   engine.clear();
   assert(engine.fragment_count() === 0);
   assert(engine.get_turn() === 0 || engine.get_turn() >= 0); // turn may or may not reset
+});
+
+test('shared agent quotas respect minima and the global cap', () => {
+  for (let count = 2; count <= 6; count++) {
+    for (const extra of [0, 1, 7, 50, 500, 1000]) {
+      for (const skewed of [false, true]) {
+        const capacity = count * 128 + extra;
+        const allocator = new WasmNkbeAllocator(capacity);
+        try {
+          for (let i = 0; i < count; i++) {
+            allocator.registerAgent(String(i), skewed ? (i === 0 ? 1000 : .001) : 1, 128);
+          }
+          const quotas = Object.values(JSON.parse(allocator.allocateJSON())).map(row => row.budget);
+          assert(quotas.length === count);
+          assert(quotas.every(value => Number.isInteger(value) && value >= 128));
+          assert(quotas.reduce((sum, value) => sum + value, 0) <= capacity);
+        } finally { allocator.free(); }
+      }
+    }
+  }
+});
+
+test('infeasible or invalid agent plans reject instead of returning quotas', () => {
+  for (const weight of [1, NaN, Infinity, 0, -1]) {
+    const allocator = new WasmNkbeAllocator(1000);
+    try {
+      allocator.registerAgent('worker', weight, weight === 1 ? 1024 : 0);
+      let rejected = false;
+      try { allocator.allocateJSON(); } catch (_) { rejected = true; }
+      assert(rejected, 'invalid plan returned quotas');
+    } finally { allocator.free(); }
+  }
+});
+
+test('registering the same name replaces its quota', () => {
+  const allocator = new WasmNkbeAllocator(1024);
+  try {
+    allocator.registerAgent('worker', 1, 1024);
+    allocator.registerAgent('worker', 2, 1024);
+    const quotas = JSON.parse(allocator.allocateJSON());
+    assert(Object.keys(quotas).length === 1);
+    assert(quotas.worker.budget === 1024);
+  } finally { allocator.free(); }
 });
 
 // Summary

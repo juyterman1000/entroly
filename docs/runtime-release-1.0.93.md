@@ -50,6 +50,9 @@ memory recall, and independent capability gates. The shared engine suite passed
 Python tests passed. Native wheel and WASM release builds succeeded. Built Python
 wheel/source and native-wheel metadata passed validation; an installed-wheel
 doctor reported healthy with the expected warning for a stopped local proxy.
+The compiled WASM artifact passed 45 Node end-to-end checks, including the
+allocation grid and invalid-plan rejection, plus the cross-runtime receipt,
+recovery-handle, memory-record and continuation golden vectors.
 Hosted checks must also pass on the exact head before merge and publication.
 
 No new network calls, provider credentials, hosted service, telemetry exporter,

@@ -1,5 +1,16 @@
 # Eight-pillar competitive gap ledger
 
+> Historical snapshot: the table below is pinned to 1.0.73, not the current
+> capability inventory. Several absence statements are now obsolete. Use the
+> [capability coverage manifest](../capability-coverage.json),
+> [runtime diagnostics](../multiagent-runtime-contracts.md) and the
+> [1.0.93 publication-pending notes](../runtime-release-1.0.93.md) for the
+> current implementation and its tested boundaries. In particular, cache-aware
+> accounting, optional metrics export, multimodal helpers, agent contracts and
+> additional language tooling now have implementation/tests. Their presence
+> does not establish live task-quality, bill savings or comparative leadership.
+> Original pinned observations are retained below as historical evidence.
+
 **Status of this document.** Entroly columns cite measured evidence in this
 repository. Competitor columns record what External Baseline A and External Baseline B *document about
 themselves*. Neither competitor has been installed or executed here, so no
