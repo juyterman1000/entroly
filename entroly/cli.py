@@ -240,7 +240,8 @@ def cmd_activation(args):
 
     if args.activation_action == "status":
         report = activation_status(
-            Path(args.project).expanduser() if args.project else Path.cwd()
+            Path(args.project).expanduser() if args.project else Path.cwd(),
+            host=getattr(args, "host", None),
         )
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0

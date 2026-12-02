@@ -6,6 +6,30 @@ Entroly's Work Graph reconstructs a bounded view from durable repository facts.
 An explicit `handoff` adds a stronger declared-intent receipt, but is not
 required for a recovery attempt.
 
+## Check each host before sharing work
+
+The host filter and `host_states` summaries below were added after published
+1.0.92; use a source checkout containing this change. In a project used by
+several hosts, inspect each host's activation evidence:
+
+```bash
+entroly activation status --project . --host claude-code --json
+entroly activation status --project . --host codex --json
+```
+
+`--host` matches the recorded host label exactly. Its state, counts and latest
+receipt describe that host only. Without the filter, the existing project
+state describes the latest observed host; `host_states` gives separate
+summaries for the hosts in the inspected history. A successful hook from one
+host does not establish that another host runs Entroly.
+
+All queries inspect at most the newest 500 receipt files for the project,
+then filter by host. Check `receipt_window.truncated`: an `unobserved` host
+may have older receipts outside that window. The report does not prove
+installation, individual agent identity, or activation of every feature.
+Receipts are local observations; multiple agents using the same host label
+are not distinguished. MCP-only tools remain callable rather than automatic.
+
 ## Try it in one repository
 
 Install the Python runtime (`pip install -U entroly`, including its native Work
