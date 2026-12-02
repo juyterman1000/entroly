@@ -134,3 +134,16 @@ def test_stale_runtime_and_ui_banners_are_detected():
     finally:
         for rel, original in originals.items():
             (REPO_ROOT / rel).write_text(original, encoding="utf-8")
+
+
+def test_unsigned_status_version_and_desktop_label_remain_guarded():
+    import runpy
+
+    scan = runpy.run_path(str(CHECKER))["scan_text"]
+    for path, text in (
+        ("ui/app.js", "client_version: '0.0.1',"),
+        ("ui/index.html", "<p>Entroly Desktop v0.0.1</p>"),
+    ):
+        stale, allowed = scan(path, text)
+        assert stale, f"the stale desktop declaration escaped the guard: {text}"
+        assert not allowed
