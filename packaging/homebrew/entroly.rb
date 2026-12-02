@@ -22,8 +22,8 @@ class Entroly < Formula
 
   desc "Open-source Context OS for AI agents"
   homepage "https://github.com/juyterman1000/entroly"
-  url "https://files.pythonhosted.org/packages/19/95/40f449679786dfe9e2eaed085c73c4a4d8817e6e7864a74d6397c841e2d9/entroly-1.0.92.tar.gz"
-  sha256 "210c7aa0c595b0ec8fbdbb130a6b791a61887f0db3252e3ea85f0d7b73cbf453"
+  url "https://files.pythonhosted.org/packages/c5/9f/6202890e3f08b56d5ac52561f3adf9787fffe4593ecce3c7a70f415307db/entroly-1.0.93.tar.gz"
+  sha256 "eaf2011fd942b0c5b1397d662f9e640dc0c60947aa3bb004379a5587d528a391"
   license "Apache-2.0"
   head "https://github.com/juyterman1000/entroly.git", branch: "main"
 

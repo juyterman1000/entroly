@@ -5,7 +5,11 @@ version-specific notes live in [GitHub Releases](https://github.com/juyterman100
 
 ## Unreleased
 
-Targeted for 1.0.93 (publication pending):
+No additional release entries.
+
+## Development notes through 1.0.93
+
+The following changes are present in 1.0.93; some introductions predate this release:
 
 - Enforce shared token bounds in Python and the checked Rust allocator used by
   native and WASM bindings. Reject infeasible minimums and invalid priorities;
@@ -393,15 +397,17 @@ Targeted for 1.0.93 (publication pending):
   unnamed-product comparison claims. Privacy diagnostics no longer certify the
   absence of network traffic. Historical loss cases remain documented.
 
-These changes are not part of the published releases below until a patch release
-is completed. See [recovery-data security](docs/recovery-data-security.md).
+These development notes are included by 1.0.93. Consult the version-specific
+GitHub releases for introduction dates. See [recovery-data security](docs/recovery-data-security.md).
 
 ## Current release
 
-- [`v1.0.84`](https://github.com/juyterman1000/entroly/releases/tag/entroly-v1.0.84)
+- [`v1.0.93`](https://github.com/juyterman1000/entroly/releases/tag/entroly-v1.0.93) — [runtime notes](docs/runtime-release-1.0.93.md)
 
 ## Recent releases
 
+- [`v1.0.92`](https://github.com/juyterman1000/entroly/releases/tag/entroly-v1.0.92)
+- [`v1.0.84`](https://github.com/juyterman1000/entroly/releases/tag/entroly-v1.0.84)
 - [`v1.0.83`](https://github.com/juyterman1000/entroly/releases/tag/entroly-v1.0.83)
 - [`v1.0.82`](https://github.com/juyterman1000/entroly/releases/tag/entroly-v1.0.82)
 
