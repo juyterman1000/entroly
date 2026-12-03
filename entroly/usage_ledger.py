@@ -246,6 +246,14 @@ def _int(value: Any) -> int:
     return int(number)
 
 
+def _gemini_output_counts(raw: Mapping[str, Any]) -> tuple[int, int]:
+    """Visible candidates and separately billed thinking, never inferred totals."""
+    return (
+        _int(raw.get("candidatesTokenCount", raw.get("candidates_token_count"))),
+        _int(raw.get("thoughtsTokenCount", raw.get("thoughts_token_count"))),
+    )
+
+
 def parse_provider_usage(provider: str, payload: Mapping[str, Any]) -> TokenUsage:
     """Normalize OpenAI, Anthropic, and Gemini usage payloads."""
     provider_key = provider.lower().strip()
@@ -291,7 +299,10 @@ def parse_provider_usage(provider: str, payload: Mapping[str, Any]) -> TokenUsag
         )
 
     if provider_key in {"google", "gemini", "vertex"}:
-        if not any(key in raw for key in ("promptTokenCount", "prompt_token_count", "candidatesTokenCount", "candidates_token_count")):
+        if not any(key in raw for key in (
+            "promptTokenCount", "prompt_token_count", "candidatesTokenCount",
+            "candidates_token_count", "thoughtsTokenCount", "thoughts_token_count",
+        )):
             raise ValueError("provider usage has no recognized token counters")
         input_total = _int(
             raw.get("promptTokenCount", raw.get("prompt_token_count"))
@@ -299,15 +310,13 @@ def parse_provider_usage(provider: str, payload: Mapping[str, Any]) -> TokenUsag
         cached = _int(
             raw.get("cachedContentTokenCount", raw.get("cached_content_token_count"))
         )
-        output = _int(
-            raw.get("candidatesTokenCount", raw.get("candidates_token_count"))
-        )
+        candidates, thoughts = _gemini_output_counts(raw)
         if cached > input_total:
             raise ValueError("provider cache-read tokens cannot exceed total input tokens")
         return TokenUsage(
             uncached_input_tokens=max(0, input_total - cached),
             cache_read_tokens=min(cached, input_total),
-            output_tokens=output,
+            output_tokens=candidates + thoughts,
         )
 
     raise ValueError(f"unsupported provider usage format: {provider!r}")
@@ -341,6 +350,8 @@ def parse_stream_usage(
     )
     aggregate = TokenUsage()
     found = False
+    is_gemini = provider.lower().strip() in {"google", "gemini", "vertex"}
+    gemini_candidates = gemini_thoughts = 0
 
     for line in text.splitlines():
         stripped = line.strip()
@@ -377,6 +388,17 @@ def parse_stream_usage(
             if not next(iter(candidate.values())):
                 continue
             usage = parse_provider_usage(provider, candidate)
+            output_tokens = max(aggregate.output_tokens, usage.output_tokens)
+            if is_gemini:
+                # Cumulative components may arrive in separate frames. Taking
+                # max(candidate + thoughts) loses usage when either is absent
+                # from a later frame. Merge each component before adding them.
+                candidates_count, thoughts_count = _gemini_output_counts(
+                    next(iter(candidate.values()))
+                )
+                gemini_candidates = max(gemini_candidates, candidates_count)
+                gemini_thoughts = max(gemini_thoughts, thoughts_count)
+                output_tokens = gemini_candidates + gemini_thoughts
             aggregate = TokenUsage(
                 uncached_input_tokens=max(
                     aggregate.uncached_input_tokens,
@@ -390,10 +412,7 @@ def parse_stream_usage(
                     aggregate.cache_write_tokens,
                     usage.cache_write_tokens,
                 ),
-                output_tokens=max(
-                    aggregate.output_tokens,
-                    usage.output_tokens,
-                ),
+                output_tokens=output_tokens,
                 cache_write_1h_tokens=_merged_one_hour(aggregate, usage),
             )
             found = True
