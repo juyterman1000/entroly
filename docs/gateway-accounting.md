@@ -77,6 +77,21 @@ The ledger normalizes these components:
 - cache-write input tokens
 - output tokens
 
+For Gemini `generateContent`, output includes both `candidatesTokenCount` and
+the separately reported `thoughtsTokenCount` (or their SDK snake-case names).
+Thinking can be billable even when no visible answer is returned. See Google's
+[usage fields](https://aistudio.google.com/api-reference/generate-content)
+and [thinking pricing](https://aistudio.google.com/docs/thinking#pricing).
+These components are merged independently across cumulative SSE frames, so
+separate updates and repeated terminal frames neither lose nor duplicate usage.
+Entroly does not infer thinking by subtracting other counters from
+`totalTokenCount`, which can include additional categories.
+
+Earlier ledger rows are not rewritten or backfilled: records made before
+thinking was included may understate output and catalog-derived cost. Corrected
+accounting can therefore show a higher cost for the same reported usage. This
+does not change provider charges, prices, model settings or request contents.
+
 Cost is stored as integer micro-USD:
 
 ```text

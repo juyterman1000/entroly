@@ -65,7 +65,7 @@ The instrumentation scope is `entroly.provider_usage`.
 | Metric | Meaning |
 | --- | --- |
 | `gen_ai.client.inference.usage.input_tokens` | Provider-reported total input, including cache reads and writes |
-| `gen_ai.client.inference.usage.output_tokens` | Provider-reported output |
+| `gen_ai.client.inference.usage.output_tokens` | Normalized provider-reported output; Gemini includes response candidates plus separately reported thinking tokens |
 | `gen_ai.client.inference.usage.cache_read.input_tokens` | Cache reads, a subset of input |
 | `gen_ai.client.inference.usage.cache_write.input_tokens` | Cache writes, a subset of input |
 | `entroly.provider.requests` | New durable usage records, separated by `entroly.pricing.status=priced` or `unpriced` |
