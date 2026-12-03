@@ -7,6 +7,11 @@ prompt cache.
 Both persistent accounting and catalog-backed routing are operator-controlled.
 Entroly never downloads or invents provider prices.
 
+**Release availability:** complete CSV exports above 10,000 rows and Gemini
+thinking-token accounting were added after the published 1.0.93 artifacts.
+Until these corrections appear in a package release, use a source checkout
+containing them. The behavior below describes that source implementation.
+
 ## Configuration
 
 Set a durable SQLite path to enable the ledger:

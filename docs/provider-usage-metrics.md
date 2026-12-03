@@ -80,6 +80,12 @@ completions use `text_completion`. Modality is `unknown` because the normalized
 ledger does not retain a reliable modality breakdown. Only positive token
 contributions are emitted.
 
+The Gemini thinking-token correction was added after published 1.0.93. The
+bridge itself is available in 1.0.93, but that release's output metric omits
+separately reported Gemini thinking tokens. See the
+[accounting release availability](gateway-accounting.md) before relying on
+that category for reconciliation.
+
 No prompts, outputs, source code, paths, credentials, project/team/tool names,
 conversation IDs, request IDs, or arbitrary event metadata are exported by
 this bridge. Provider and model names are exported; custom model names can be
