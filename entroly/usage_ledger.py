@@ -884,28 +884,50 @@ class UsageLedger:
         until: float | None = None,
         **filters: str,
     ) -> str:
-        events = self.query(
-            since=since, until=until, limit=10_000, **filters
-        )
+        """Export every matching record from one SQLite read snapshot.
+
+        Interactive query limits must not silently truncate billing exports.
+        Iterate the cursor rather than materializing UsageEvent objects (and
+        their metadata) for the entire ledger before writing CSV.
+        """
+        unknown = set(filters) - self._FILTER_COLUMNS
+        if unknown:
+            raise ValueError(f"unsupported filters: {sorted(unknown)}")
+        clauses: list[str] = []
+        values: list[object] = []
+        if since is not None:
+            clauses.append("occurred_at >= ?")
+            values.append(float(since))
+        if until is not None:
+            clauses.append("occurred_at <= ?")
+            values.append(float(until))
+        for column, value in sorted(filters.items()):
+            clauses.append(f"{column} = ?")
+            values.append(value)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         buf = io.StringIO()
         writer = csv.writer(buf)
-        writer.writerow([
+        columns = [
             "request_id", "occurred_at", "provider", "model",
             "team", "tool", "project", "conversation_id",
             "uncached_input_tokens", "cache_read_tokens",
             "cache_write_tokens", "output_tokens",
             "cost_micro_usd", "cache_savings_micro_usd",
             "pricing_source",
-        ])
-        for e in events:
-            writer.writerow([
-                e.request_id, e.occurred_at, e.provider, e.model,
-                e.team, e.tool, e.project, e.conversation_id,
-                e.usage.uncached_input_tokens, e.usage.cache_read_tokens,
-                e.usage.cache_write_tokens, e.usage.output_tokens,
-                e.cost_micro_usd, e.cache_savings_micro_usd,
-                e.pricing_source,
-            ])
+        ]
+        writer.writerow(columns)
+        # A single SELECT keeps external writers from shifting page boundaries.
+        # The lock prevents this connection from being mutated mid-export.
+        with self._lock:
+            cursor = self._conn.execute(
+                f"SELECT {', '.join(columns)} FROM usage_events {where} "
+                "ORDER BY occurred_at DESC, request_id DESC",
+                values,
+            )
+            try:
+                writer.writerows(cursor)
+            finally:
+                cursor.close()
         return buf.getvalue()
 
     def _row_to_event(self, row: sqlite3.Row) -> UsageEvent:

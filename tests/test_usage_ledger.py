@@ -580,6 +580,107 @@ def test_export_csv_respects_filters() -> None:
         assert row[2] == "anthropic"
 
 
+def test_large_csv_export_reconciles_every_request_and_cost(tmp_path, capsys) -> None:
+    import csv
+    import io
+    import sqlite3
+    from contextlib import closing
+    from types import SimpleNamespace
+    from entroly.cli import cmd_usage
+
+    path = tmp_path / "usage.sqlite3"
+    with UsageLedger() as ledger:
+        _seed_ledger(ledger, n=10_005)
+        summary = ledger.summary()
+        rows = list(csv.DictReader(io.StringIO(ledger.export_csv())))
+        with closing(sqlite3.connect(path)) as destination:
+            ledger._conn.backup(destination)
+
+    assert len(rows) == summary["requests"] == 10_005
+    assert len({row["request_id"] for row in rows}) == 10_005
+    assert rows[0]["request_id"] == "req-10004"
+    assert rows[-1]["request_id"] == "req-0"
+    for column in (
+        "uncached_input_tokens", "cache_read_tokens", "cache_write_tokens",
+        "output_tokens", "cost_micro_usd", "cache_savings_micro_usd",
+    ):
+        assert sum(int(row[column]) for row in rows) == summary[column]
+
+    cmd_usage(SimpleNamespace(
+        db=str(path), since=None, until=None, provider=None, model=None,
+        limit=1, csv_output=True,
+    ))
+    assert list(csv.DictReader(io.StringIO(capsys.readouterr().out))) == rows
+
+
+def test_csv_export_uses_one_snapshot_during_external_writes(tmp_path, monkeypatch) -> None:
+    import csv
+    import io
+    from entroly.usage_ledger import UsageEvent
+
+    path = tmp_path / "usage.sqlite3"
+    with UsageLedger(path) as reader, UsageLedger(path) as writer:
+        _seed_ledger(reader, n=3)
+        csv_writer = csv.writer
+
+        class ConcurrentWriter:
+            def __init__(self, *args, **kwargs):
+                self.writer = csv_writer(*args, **kwargs)
+
+            def writerow(self, row):
+                self.writer.writerow(row)
+
+            def writerows(self, rows):
+                # The SELECT has started, but its rows are not consumed yet.
+                writer.record(UsageEvent(
+                    request_id="concurrent", provider="openai", model="test",
+                    usage=TokenUsage(), cost_micro_usd=0,
+                    cache_savings_micro_usd=0, occurred_at=2_000_000_000,
+                ))
+                self.writer.writerows(rows)
+
+        monkeypatch.setattr(csv, "writer", ConcurrentWriter)
+        rows = list(csv.DictReader(io.StringIO(reader.export_csv())))
+        assert len(rows) == 3
+        assert "concurrent" not in {row["request_id"] for row in rows}
+        assert reader.count() == 4
+
+
+def test_csv_export_combines_time_and_dimension_filters() -> None:
+    import csv
+    import io
+
+    with UsageLedger() as ledger:
+        base = _seed_ledger(ledger)
+        rows = list(csv.DictReader(io.StringIO(ledger.export_csv(
+            since=base + 3600, until=base + 3 * 3600,
+            provider="openai", project="test",
+        ))))
+        assert [row["request_id"] for row in rows] == ["req-3", "req-1"]
+        # Values are parameters, not SQL; unsupported column names fail closed.
+        assert len(list(csv.reader(io.StringIO(
+            ledger.export_csv(project="test' OR 1=1 --"),
+        )))) == 1
+        with pytest.raises(ValueError, match="unsupported filters"):
+            ledger.export_csv(unknown="test")
+
+
+def test_csv_export_has_stable_order_for_equal_timestamps() -> None:
+    import csv
+    import io
+    from entroly.usage_ledger import UsageEvent
+
+    with UsageLedger() as ledger:
+        for request_id in ("b", "c", "a"):
+            ledger.record(UsageEvent(
+                request_id=request_id, provider="openai", model="test",
+                usage=TokenUsage(), cost_micro_usd=0,
+                cache_savings_micro_usd=0, occurred_at=100,
+            ))
+        rows = list(csv.DictReader(io.StringIO(ledger.export_csv())))
+    assert [row["request_id"] for row in rows] == ["c", "b", "a"]
+
+
 def test_stream_ignores_empty_usage_placeholders_but_not_invalid_counters() -> None:
     from entroly.usage_ledger import parse_stream_usage
     transcript = (

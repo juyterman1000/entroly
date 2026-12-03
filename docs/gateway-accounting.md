@@ -101,6 +101,26 @@ with different provider, model, token, cost, or pricing identity raises a
 conflict. Verification recovery calls use deterministic `:recovery:N` attempt
 suffixes because each successful provider call is independently billable.
 
+## Reconcile recorded usage
+
+```bash
+entroly usage --db .entroly/usage.sqlite3 --since 7d --json
+entroly usage --db .entroly/usage.sqlite3 --since 7d --csv > usage.csv
+```
+
+CSV exports include every matching record, including ledgers above 10,000
+requests. `--limit` controls the interactive event listing, not CSV exports.
+An export reads one SQLite snapshot, so requests recorded while it runs appear
+in a later export. The CSV keeps the existing columns and orders records by
+newest timestamp, then request ID for ties.
+
+Compare exported row counts, token totals and micro-USD totals with the JSON
+summary using the same filters and a fixed time window. For a live ledger,
+separate commands may observe different snapshots; use a closed window or a
+consistent SQLite backup when reconciling. Rows marked `unpriced:` have usage
+but no catalog-derived cost; their zero cost must not be treated as free usage.
+Neither the CSV nor the JSON summary proves savings or successful task quality.
+
 ## Cache-aware routing
 
 RAVS remains the quality and risk gate. Cache economics run only after RAVS has
