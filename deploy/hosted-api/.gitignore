@@ -1,0 +1,3 @@
+node_modules/
+*.secret.json
+__pycache__/

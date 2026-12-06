@@ -1,0 +1,8 @@
+{
+  "name": "entroly-hosted-api",
+  "version": "0.1.0",
+  "private": true,
+  "engines": { "node": ">=24" },
+  "scripts": { "start": "node server.cjs", "test": "node --test test/*.test.cjs" },
+  "dependencies": { "entroly-wasm": "1.0.93" }
+}
