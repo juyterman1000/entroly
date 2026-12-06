@@ -26,6 +26,7 @@ jobs:
           cache: npm
           cache-dependency-path: deploy/cloudflare-api/package-lock.json
       - run: npm ci
+      - run: python ../../scripts/check_version_staleness.py
       - run: npm run check
       - run: npm test
       - run: python -m unittest discover -s test -p test_monitor.py
