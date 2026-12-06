@@ -1,0 +1,44 @@
+name: Cloudflare API SLO monitor
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      notification_test:
+        description: Send a clearly marked on-call notification test
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+  issues: write
+concurrency:
+  group: cloudflare-api-slo-monitor
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    environment: cloudflare-production
+    timeout-minutes: 4
+    defaults:
+      run:
+        working-directory: deploy/cloudflare-api
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ENTROLY_API_URL: ${{ vars.ENTROLY_API_URL }}
+      ENTROLY_API_KEY: ${{ secrets.ENTROLY_API_KEY }}
+      ENTROLY_NOTIFICATION_TEST: ${{ inputs.notification_test }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python scripts/monitor.py
+      - name: Preserve rolling synthetic samples
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: entroly-api-slo-state
+          path: deploy/cloudflare-api/state.json
+          if-no-files-found: error
+          retention-days: 1

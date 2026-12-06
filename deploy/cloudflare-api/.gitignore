@@ -1,0 +1,12 @@
+node_modules/
+generated/
+dist/
+.wrangler/
+.dev.vars*
+*.secret.*
+worker-configuration.d.ts
+worker-startup.cpuprofile
+__pycache__/
+state.json
+prior-state/
+previous-deployment.json
