@@ -1,4 +1,0 @@
-node_modules/
-*.secret.json
-*.secret.txt
-__pycache__/

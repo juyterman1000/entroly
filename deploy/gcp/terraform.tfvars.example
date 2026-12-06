@@ -1,9 +1,0 @@
-project_id            = "REPLACE_PROJECT"
-domain                = "api.example.com"
-admin_cidr            = "203.0.113.1/32"
-notification_channels = ["projects/REPLACE_PROJECT/notificationChannels/REPLACE_CHANNEL"]
-phone_notification_channels = ["projects/REPLACE_PROJECT/notificationChannels/REPLACE_PHONE_CHANNEL"]
-# These are proposed settings, not authorization to provision or spend.
-monthly_budget_usd = 100
-billing_account   = ""
-launch_enabled    = false

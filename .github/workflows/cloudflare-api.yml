@@ -1,0 +1,65 @@
+name: Cloudflare API
+on:
+  pull_request:
+    paths: ['deploy/cloudflare-api/**', '.github/workflows/cloudflare-api.yml', '.github/workflows/cloudflare-monitor.yml']
+  push:
+    branches: [main]
+    paths: ['deploy/cloudflare-api/**', '.github/workflows/cloudflare-api.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cloudflare-api-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: deploy/cloudflare-api
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: deploy/cloudflare-api/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: python -m unittest discover -s test -p test_monitor.py
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: cloudflare-production
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: deploy/cloudflare-api
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      ENTROLY_API_URL: ${{ vars.ENTROLY_API_URL }}
+      ENTROLY_API_KEY: ${{ secrets.ENTROLY_API_KEY }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: deploy/cloudflare-api/package-lock.json
+      - run: npm ci
+      - name: Require deployment credentials before changing production
+        run: test -n "$CLOUDFLARE_API_TOKEN" && test -n "$ENTROLY_API_URL" && test -n "$ENTROLY_API_KEY"
+      - name: Save current deployment for rollback
+        run: npx wrangler deployments status --json > previous-deployment.json
+      - run: npm run deploy
+      - id: smoke
+        run: node scripts/smoke.mjs
+      - name: Restore previous version if the smoke check fails
+        if: failure() && steps.smoke.outcome == 'failure'
+        run: |
+          previous=$(node -e "const d=require('./previous-deployment.json'); if(d.versions?.length!==1||d.versions[0].percentage!==100) process.exit(1); process.stdout.write(d.versions[0].version_id)")
+          npx wrangler rollback "$previous" --message "Automatic rollback after failed deployment smoke check" --yes
+          node scripts/smoke.mjs

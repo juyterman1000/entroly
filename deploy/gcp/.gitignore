@@ -1,5 +1,0 @@
-.terraform/
-*.tfstate*
-*.tfplan
-*.tfvars
-!terraform.tfvars.example
