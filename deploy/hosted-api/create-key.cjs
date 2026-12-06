@@ -6,4 +6,5 @@ const key = randomBytes(32).toString('base64url');
 const hash = createHash('sha256').update(key).digest('hex');
 fs.writeFileSync('client.secret.json', JSON.stringify({ api_key: key }) + '\n', { flag: 'wx', mode: 0o600 });
 fs.writeFileSync('hashes.secret.json', JSON.stringify([hash]) + '\n', { flag: 'wx', mode: 0o600 });
-console.log('Created client.secret.json and hashes.secret.json; restrict access and keep both outside Git.');
+fs.writeFileSync('api-key.secret.txt', key, { flag: 'wx', mode: 0o600 });
+console.log('Created private key and digest files; restrict access and keep them outside Git.');

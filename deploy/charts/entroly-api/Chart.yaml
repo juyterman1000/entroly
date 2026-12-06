@@ -1,0 +1,7 @@
+apiVersion: v2
+name: entroly-api
+description: Stateless Entroly API with measured blue-green release gates
+type: application
+version: 0.2.0
+appVersion: 0.1.0
+kubeVersion: '>=1.30.0-0'

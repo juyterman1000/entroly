@@ -1,0 +1,62 @@
+mode: deployment
+fullnameOverride: otel-collector
+replicaCount: 2
+image:
+  repository: otel/opentelemetry-collector-contrib
+  tag: 0.166.0
+command:
+  name: otelcol-contrib
+serviceAccount:
+  create: true
+  name: otel-collector
+  annotations:
+    iam.gke.io/gcp-service-account: entroly-telemetry@REPLACE_PROJECT.iam.gserviceaccount.com
+resources:
+  requests: {cpu: 100m, memory: 256Mi}
+  limits: {cpu: 500m, memory: 512Mi}
+ports:
+  otlp: {enabled: false}
+  otlp-http: {enabled: true}
+  jaeger-compact: {enabled: false}
+  jaeger-thrift: {enabled: false}
+  jaeger-grpc: {enabled: false}
+  zipkin: {enabled: false}
+config:
+  receivers:
+    jaeger: null
+    zipkin: null
+    prometheus: null
+    otlp:
+      protocols:
+        grpc: null
+        http:
+          endpoint: 0.0.0.0:4318
+  processors:
+    memory_limiter:
+      check_interval: 1s
+      limit_percentage: 65
+      spike_limit_percentage: 20
+    batch:
+      timeout: 5s
+      send_batch_size: 128
+  exporters:
+    debug: null
+    googlecloud:
+      project: REPLACE_PROJECT
+      timeout: 10s
+      log: {default_log_name: entroly-otel}
+      metric: {prefix: workload.googleapis.com}
+  service:
+    pipelines:
+      traces:
+        receivers: [otlp]
+        processors: [memory_limiter, batch]
+        exporters: [googlecloud]
+      metrics:
+        receivers: [otlp]
+        processors: [memory_limiter, batch]
+        exporters: [googlecloud]
+      logs:
+        receivers: [otlp]
+        processors: [memory_limiter, batch]
+        exporters: [googlecloud]

@@ -1,3 +1,4 @@
 node_modules
 test
 *.secret.json
+*.secret.txt

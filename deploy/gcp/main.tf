@@ -3,7 +3,8 @@ locals {
   services = toset([
     "container.googleapis.com", "compute.googleapis.com", "artifactregistry.googleapis.com",
     "monitoring.googleapis.com", "logging.googleapis.com", "iam.googleapis.com",
-    "iamcredentials.googleapis.com", "sts.googleapis.com", "billingbudgets.googleapis.com"
+    "iamcredentials.googleapis.com", "sts.googleapis.com", "billingbudgets.googleapis.com",
+    "secretmanager.googleapis.com", "cloudtrace.googleapis.com"
   ])
 }
 resource "google_project_service" "api" {

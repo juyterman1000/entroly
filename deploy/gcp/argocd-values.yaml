@@ -1,0 +1,21 @@
+# Bootstrap only. App and platform desired state are then held in Argo Applications.
+dex: {enabled: false}
+server:
+  service: {type: ClusterIP}
+  ingress: {enabled: false}
+configs:
+  cm:
+    resource.customizations.health.argoproj.io_Rollout: |
+      hs = {}
+      hs.status = "Progressing"
+      hs.message = "Waiting for Argo Rollouts"
+      if obj.status ~= nil then
+        if obj.status.phase == "Degraded" then
+          hs.status = "Degraded"
+          hs.message = obj.status.message or "Release analysis failed"
+        elseif obj.status.phase == "Healthy" then
+          hs.status = "Healthy"
+          hs.message = "Release analysis passed"
+        end
+      end
+      return hs

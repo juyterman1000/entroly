@@ -3,6 +3,8 @@ import argparse
 import re
 from pathlib import Path
 
+import yaml
+
 parser = argparse.ArgumentParser()
 parser.add_argument("--project", required=True)
 parser.add_argument("--region", default="us-central1")
@@ -14,10 +16,9 @@ if not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", args.project):
     parser.error("invalid GCP project ID")
 if not re.fullmatch(r"[a-z]+-[a-z]+[0-9]+", args.region):
     parser.error("invalid GCP region")
-target = Path(__file__).resolve().parents[1] / "kubernetes/production/kustomization.yaml"
-text = target.read_text()
-text, names = re.subn(r"    newName: .*", f"    newName: {args.region}-docker.pkg.dev/{args.project}/entroly/hosted-api", text)
-text, digests = re.subn(r"    (?:newTag|digest): .*", f"    digest: {args.digest}", text)
-if names != 1 or digests != 1:
-    parser.error("unexpected image configuration; refusing to edit")
-target.write_text(text)
+target = Path(__file__).resolve().parents[1] / "environments/gke.yaml"
+values = yaml.safe_load(target.read_text())
+if values.get("projectId") != args.project or values.get("domain", "").startswith("REPLACE_"):
+    parser.error("configure the project and domain before promoting an image")
+values["image"] = {"repository": f"{args.region}-docker.pkg.dev/{args.project}/entroly/hosted-api", "digest": args.digest}
+target.write_text(yaml.safe_dump(values, sort_keys=False))

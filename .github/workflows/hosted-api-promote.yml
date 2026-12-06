@@ -22,6 +22,9 @@ jobs:
           workload_identity_provider: ${{ vars.ENTROLY_GCP_WIF_PROVIDER }}
           service_account: ${{ vars.ENTROLY_GCP_PUBLISHER }}
       - uses: google-github-actions/setup-gcloud@v3
+      - uses: azure/setup-helm@v4.3.1
+        with:
+          version: v4.1.0
       - name: Verify image exists and edit Git desired state
         env:
           DIGEST: ${{ inputs.digest }}
@@ -32,9 +35,9 @@ jobs:
           set -euo pipefail
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           gcloud artifacts docker images describe "$REGION-docker.pkg.dev/$PROJECT/entroly/hosted-api@$DIGEST" --format=json > /tmp/image.json
-          python deploy/hosted-api/promote.py --project "$PROJECT" --region "$REGION" --digest "$DIGEST"
-          kubectl kustomize deploy/kubernetes/production > /tmp/entroly.yaml
           python -m pip install 'pyyaml>=6,<7'
+          python deploy/hosted-api/promote.py --project "$PROJECT" --region "$REGION" --digest "$DIGEST"
+          helm template entroly-api deploy/charts/entroly-api --namespace entroly-production -f deploy/environments/gke.yaml > /tmp/entroly.yaml
           python deploy/hosted-api/validate-deployment.py /tmp/entroly.yaml
       - name: Open reviewable promotion PR
         env:
@@ -46,9 +49,9 @@ jobs:
           set -euo pipefail
           branch="deploy/hosted-api-${DIGEST#sha256:}"
           git switch -c "$branch"
-          git add deploy/kubernetes/production/kustomization.yaml
+          git add deploy/environments/gke.yaml
           if git diff --cached --quiet; then exit 0; fi
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'deploy: promote Entroly hosted API image'
           git push origin "$branch"
-          printf 'Promote the verified Artifact Registry image `%s`. Flux applies the digest after merge. Revert this commit to roll back. No Kubernetes credentials are used by CI.\n' "$DIGEST" > /tmp/promotion.md
+          printf 'Promote the verified Artifact Registry image `%s`. Argo CD applies the digest after merge; Argo Rollouts gates the blue-green switch and automatically aborts failed analysis. Revert this commit to restore Git desired state after an abort. No Kubernetes credentials are used by CI.\n' "$DIGEST" > /tmp/promotion.md
           gh pr create --base main --head "$branch" --title 'deploy: promote Entroly hosted API' --body-file /tmp/promotion.md

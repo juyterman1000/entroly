@@ -1,7 +1,7 @@
 name: Hosted API validation and image build
 on:
   pull_request:
-    paths: ['deploy/hosted-api/**', 'deploy/kubernetes/**', 'deploy/gcp/**', 'deploy/gitops/**', '.github/workflows/hosted-api*.yml']
+    paths: ['deploy/hosted-api/**', 'deploy/charts/**', 'deploy/environments/**', 'deploy/argocd/**', 'deploy/observability/**', 'deploy/gcp/**', '.github/workflows/hosted-api*.yml']
   push:
     branches: [main]
     paths: ['deploy/hosted-api/**', '.github/workflows/hosted-api.yml']
@@ -29,9 +29,26 @@ jobs:
           terraform_version: '1.14.4'
       - run: terraform fmt -check -recursive && terraform init -backend=false -input=false && terraform validate && terraform test
         working-directory: deploy/gcp
-      - run: kubectl kustomize deploy/kubernetes/production > /tmp/entroly.yaml
-      - run: python -m pip install 'pyyaml>=6,<7'
+      - uses: azure/setup-helm@v4.3.1
+        with:
+          version: v4.1.0
+      - run: helm lint deploy/charts/entroly-api && helm template entroly-api deploy/charts/entroly-api --namespace entroly-production -f deploy/environments/gke.yaml > /tmp/entroly.yaml
+      - run: python -m pip install 'pyyaml>=6,<7' 'jsonschema>=4,<5'
       - run: python deploy/hosted-api/validate-deployment.py /tmp/entroly.yaml --template
+      - name: Validate progressive delivery against pinned controller schemas
+        run: |
+          helm template argo-rollouts argo-rollouts --repo https://argoproj.github.io/argo-helm --version 2.43.12 --include-crds --namespace argo-rollouts > /tmp/rollouts-controller.yaml
+          python deploy/hosted-api/validate-rollouts.py /tmp/rollouts-controller.yaml /tmp/entroly.yaml
+          helm template argocd argo-cd --repo https://argoproj.github.io/argo-helm --version 10.20.4 --namespace argocd -f deploy/gcp/argocd-values.yaml > /tmp/argocd-controller.yaml
+          python deploy/hosted-api/validate-rollouts.py /tmp/argocd-controller.yaml deploy/argocd/api.yaml deploy/argocd/platform.yaml --kinds Application --expected 4
+          helm template external-secrets external-secrets --repo https://charts.external-secrets.io --version 2.15.0 --namespace external-secrets > /tmp/external-secrets.yaml
+          python deploy/hosted-api/validate-rollouts.py /tmp/external-secrets.yaml /tmp/entroly.yaml --kinds ExternalSecret SecretStore --expected 3
+      - run: helm template entroly-api deploy/charts/entroly-api --namespace entroly-production -f deploy/environments/k3s.yaml > /tmp/entroly-k3s.yaml && python deploy/hosted-api/validate-deployment.py /tmp/entroly-k3s.yaml --template --platform k3s
+      - name: Validate collector configuration with its pinned binary
+        run: |
+          helm template otel-collector opentelemetry-collector --repo https://open-telemetry.github.io/opentelemetry-helm-charts --version 0.184.3 --namespace observability -f deploy/observability/collector-values.yaml > /tmp/collector.yaml
+          python -c 'import yaml; ds=list(yaml.safe_load_all(open("/tmp/collector.yaml"))); c=next(d for d in ds if d["kind"]=="ConfigMap"); open("/tmp/collector-config.yaml","w").write(c["data"]["relay"])'
+          docker run --rm --network none -e MY_POD_IP=127.0.0.1 -v /tmp/collector-config.yaml:/etc/otelcol/config.yaml:ro otel/opentelemetry-collector-contrib:0.166.0 validate --config=/etc/otelcol/config.yaml
       - run: docker build -t entroly-api:ci deploy/hosted-api
       - name: Test the actual container as non-root with no writable filesystem
         shell: bash

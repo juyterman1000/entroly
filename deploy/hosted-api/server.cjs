@@ -4,6 +4,7 @@ const { Worker } = require('node:worker_threads');
 const { createHash, timingSafeEqual } = require('node:crypto');
 const { performance } = require('node:perf_hooks');
 const path = require('node:path');
+const { noop, startTelemetry } = require('./telemetry.cjs');
 
 const LIMIT_BYTES = 256 * 1024;
 const DEADLINE_MS = 5000;
@@ -45,20 +46,22 @@ function runWorker(input, workers, workerFile = WORKER, deadline = DEADLINE_MS) 
   });
 }
 
-function createService({ keyHashes, maxWorkers = 2, workerFile = WORKER, deadline = DEADLINE_MS } = {}) {
+function createService({ keyHashes, maxWorkers = 2, workerFile = WORKER, deadline = DEADLINE_MS,
+  ratePerMinute = 60, telemetry = noop } = {}) {
   if (!Array.isArray(keyHashes) || !keyHashes.length || keyHashes.length > 100 ||
       keyHashes.some(k => typeof k !== 'string' || !/^[0-9a-f]{64}$/.test(k))) {
     throw new Error('ENTROLY_API_KEY_HASHES must contain 1-100 SHA-256 hex digests');
   }
   const keys = keyHashes.map(k => Buffer.from(k, 'hex'));
+  const quotas = new Map();
   const workers = new Set();
   const counters = { 200: 0, 500: 0, 503: 0, 504: 0 };
   const durations = BUCKETS.map(() => 0);
-  let count = 0, sum = 0, active = 0, ready = false, draining = false;
+  let count = 0, sum = 0, active = 0, ready = false, draining = false, latencyGood = 0, rateLimited = 0;
   function send(res, status, body) {
     if (res.destroyed || res.writableEnded) return;
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff', ...(status === 503 ? { 'Retry-After': '1' } : {}) });
+      'X-Content-Type-Options': 'nosniff', ...([429, 503].includes(status) ? { 'Retry-After': status === 429 ? '60' : '1' } : {}) });
     res.end(JSON.stringify(body));
   }
   function metrics() {
@@ -68,7 +71,9 @@ function createService({ keyHashes, maxWorkers = 2, workerFile = WORKER, deadlin
     BUCKETS.forEach((b, i) => lines.push(`entroly_api_duration_seconds_bucket{le="${b}"} ${durations[i]}`));
     lines.push(`entroly_api_duration_seconds_bucket{le="+Inf"} ${count}`,
       `entroly_api_duration_seconds_count ${count}`, `entroly_api_duration_seconds_sum ${sum}`,
-      '# TYPE entroly_api_active_requests gauge', `entroly_api_active_requests ${active}`);
+      '# TYPE entroly_api_active_requests gauge', `entroly_api_active_requests ${active}`,
+      '# TYPE entroly_api_latency_good_total counter', `entroly_api_latency_good_total ${latencyGood}`,
+      '# TYPE entroly_api_rate_limited_total counter', `entroly_api_rate_limited_total ${rateLimited}`);
     return lines.join('\n') + '\n';
   }
   const server = http.createServer(async (req, res) => {
@@ -97,19 +102,29 @@ function createService({ keyHashes, maxWorkers = 2, workerFile = WORKER, deadlin
       input = { query: parsed.query, token_budget: parsed.token_budget,
         fragments: parsed.fragments.map(f => ({ source: f.source, content: f.content })) };
     } catch { return send(res, 400, { error: 'invalid_json' }); }
+    const quotaKey = digest.toString('hex'), now = Date.now();
+    let quota = quotas.get(quotaKey);
+    if (!quota || now - quota.start >= 60000) { quota = { start: now, count: 0 }; quotas.set(quotaKey, quota); }
+    if (quota.count >= ratePerMinute) {
+      rateLimited++; telemetry.limited();
+      return send(res, 429, { error: 'rate_limit_exceeded' });
+    }
+    quota.count++;
     // SLI denominator: authenticated, valid optimization requests; overload counts as failure.
-    const start = performance.now(); let status = 500, admitted = false;
+    const start = performance.now(), span = telemetry.start(); let status = 500, admitted = false;
     try {
       if (!ready || draining || active >= maxWorkers) { status = 503; return send(res, status, { error: 'capacity_unavailable' }); }
       active++; admitted = true;
       const result = await runWorker(input, workers, workerFile, deadline);
-      status = 200; send(res, status, result);
+      status = 200; send(res, status, { ...result, release_revision: process.env.ENTROLY_REVISION || 'local' });
     } catch (error) { status = error.status || 500; send(res, status, { error: status === 504 ? 'deadline_exceeded' : 'optimization_failed' }); }
     finally {
       if (admitted) active--;
       const elapsed = (performance.now() - start) / 1000;
       counters[status]++; count++; sum += elapsed;
+      if (status === 200 && elapsed <= 2) latencyGood++;
       BUCKETS.forEach((b, i) => { if (elapsed <= b) durations[i]++; });
+      telemetry.finish(span, status, elapsed);
     }
   });
   server.requestTimeout = 10000;
@@ -126,13 +141,14 @@ function createService({ keyHashes, maxWorkers = 2, workerFile = WORKER, deadlin
     draining = true;
     await new Promise(resolve => server.close(resolve));
     await Promise.all([...workers].map(w => w.terminate()));
+    await telemetry.shutdown();
   }
   return { server, warmup, close };
 }
 
 if (require.main === module) {
   let service;
-  try { service = createService({ keyHashes: JSON.parse(process.env.ENTROLY_API_KEY_HASHES || 'null') }); }
+  try { service = createService({ keyHashes: JSON.parse(process.env.ENTROLY_API_KEY_HASHES || 'null'), telemetry: startTelemetry() }); }
   catch { console.error('Invalid Entroly API key-hash configuration'); process.exit(1); }
   service.server.listen(Number(process.env.PORT || 8080), '0.0.0.0');
   service.warmup().catch(() => { console.error('Entroly engine startup self-test failed'); process.exit(1); });

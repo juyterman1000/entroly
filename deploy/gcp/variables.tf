@@ -29,6 +29,14 @@ variable "launch_enabled" {
   type        = bool
   default     = false
 }
+variable "phone_notification_channels" {
+  description = "Verified Cloud Monitoring channels backed by an actual phone escalation, such as PagerDuty mobile/voice/SMS. Email alone does not satisfy on-call readiness."
+  type        = list(string)
+  validation {
+    condition     = length(var.phone_notification_channels) > 0
+    error_message = "Configure at least one phone escalation channel and test its delivery before launch."
+  }
+}
 variable "github_repository" {
   type    = string
   default = "juyterman1000/entroly"

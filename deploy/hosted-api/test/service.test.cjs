@@ -92,3 +92,13 @@ test('worker failure is counted as 500 and sanitized', async t => {
   assert.deepEqual(await response.json(), { error: 'optimization_failed' });
   assert.match(await (await fetch(`${app.url}/metrics`)).text(), /status="500"\} 1/);
 });
+test('per-key rate limit returns 429 separately from SLO failures', async t => {
+  const app = await start(t, { ratePerMinute: 1 }); await app.warmup();
+  assert.equal((await post(app.url)).status, 200);
+  const response = await post(app.url);
+  assert.equal(response.status, 429); assert.equal(response.headers.get('Retry-After'), '60');
+  const metrics = await (await fetch(`${app.url}/metrics`)).text();
+  assert.match(metrics, /entroly_api_rate_limited_total 1/);
+  assert.match(metrics, /entroly_api_latency_good_total 1/);
+  assert.match(metrics, /status="503"\} 0/);
+});

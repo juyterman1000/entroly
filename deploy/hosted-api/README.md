@@ -1,205 +1,127 @@
 # Entroly hosted optimization API
 
-This is a new, stateless HTTP service for LLM applications. It runs the published
-`entroly-wasm@1.0.93` QCCR selector in an isolated worker for each request. It does
-not expose the local MCP server, scan a repository, invoke an LLM provider, or
-persist context. Existing local integrations continue operating independently.
+**Status: draft deployment candidate. No cloud resources or real-user traffic have
+been established.** Tests and configuration do not prove achieved uptime. See
+[OPERATIONS.md](OPERATIONS.md) for launch, on-call, incident and cost procedures.
 
-**Status: deployment candidate, not a running production service.** A manifest,
-passing local tests, or a cloud-provider SLA does not establish application uptime
-or real-user adoption. Production Flux reconciliation and alert policies start
-disabled. Do not enable them until the launch checks below pass.
+The API runs the pinned `entroly-wasm@1.0.93` QCCR selector in a fresh worker for
+each request. It does not expose the local MCP host, index local repositories,
+invoke LLM providers, retain context, or share state between users.
 
-## API contract
+## Production design
 
-`POST /v1/optimize`, with `Authorization: Bearer <client-key>` and JSON:
+| Surface | Implementation |
+| --- | --- |
+| Kubernetes | GKE Autopilot infrastructure; Helm profile for an existing single-node k3s pilot |
+| Infrastructure | Terraform creates GCP infrastructure and bootstraps pinned Argo CD with Helm |
+| Delivery | Argo CD renders the API Helm chart from Git; image-digest promotion uses a PR |
+| Safe release | Argo Rollouts blue-green, preview and public post-promotion analysis, automatic abort/traffic rollback |
+| Telemetry | Allowlisted OpenTelemetry traces, metrics and logs over OTLP to a private collector; GCP backend and dashboards |
+| SLO | 99.5% request availability and 95% successful processing within two seconds, rolling 30 days |
+| On-call | Error-budget, latency, missing-telemetry and public TLS/readiness alerts to verified phone-backed channels |
+| Secrets | GCP Secret Manager + External Secrets + Workload Identity, no service-account JSON keys |
+| Cost | Budget notifications, bounded resources, monthly actual-spend review; no claim of free GKE |
+
+GKE defaults to two API replicas across at least two zones, scaling up to four.
+Blue-green releases temporarily require **two ReplicaSets**, so the HPA ceiling
+does not cap total rollout pods at four. Existing local agent integrations remain
+independent of this new API. Old Flux/Kustomize deployment files have been removed.
+
+## API
+
+`POST /v1/optimize` over HTTPS with `Authorization: Bearer <client-key>` and JSON:
 
 ```json
 {
-  "query": "where is session authentication checked?",
+  "query": "where is authentication checked?",
   "token_budget": 2048,
-  "fragments": [
-    {"source": "auth.js", "content": "function authenticate(session) { ... }"}
-  ]
+  "fragments": [{"source": "auth.js", "content": "function authenticate(session) { ... }"}]
 }
 ```
 
-The response contains selected context, original-source SHA-256 commitments,
-engine version, and token-estimation/recovery caveats. No server recovery handles
-are issued. Clients must retain originals; selection can omit useful evidence.
-This endpoint does not claim answer correctness or provider-billed savings.
-Token budgets use engine estimates, not a target provider's exact tokenizer.
+Responses contain selected context, original-source SHA-256 commitments, engine
+and release versions, and explicit estimation/recovery caveats. Clients must
+retain originals: no server recovery copies are stored. Selection may omit useful
+evidence; no answer-quality or provider-billed cost saving is guaranteed. Token
+budgets use engine estimates rather than the target provider's exact tokenizer.
 
-Limits: 256 KiB body, 100 uniquely named fragments, 4,096-character query,
-64–32,768 estimated-token budget, two simultaneous optimization workers per pod,
-five-second worker deadline. Excess worker demand returns 503 with Retry-After.
-Admission is per pod; there is no global per-client quota or billing system.
-For an initial pilot, issue individual keys to a small set of identified users;
-use a global quota gateway before offering unrestricted self-service signup.
+Limits: 256 KiB JSON, 100 uniquely named fragments, 4,096 query characters,
+64–32,768 estimated-token budget, two concurrent workers per pod and five-second
+worker deadline. Saturation returns 503; worker timeout returns 504. Each key
+allows 60 valid requests per minute **per pod**, then 429 with Retry-After.
+Invalid authentication/bodies and policy quota rejections are excluded from the
+SLI. This limiter is not a global quota or billing system; effective allowance
+increases with replicas. Use identified pilot users; add a shared quota gateway
+before unrestricted self-service signup.
 
-User context and bearer keys are absent from application logs and metric labels.
-Source labels are inert strings and are never opened as filesystem paths.
-The pod has no egress permission. Raw bearer keys are not stored by the service;
-only SHA-256 digests are configured. The ingress exposes `/v1/optimize` and
-`/readyz`, never `/metrics`. GCP infrastructure logs still require access controls
-and retention review; no promise about erasing client or cloud-provider copies is made.
+## SLO scope and release gates
 
-## Reliability contract
+Availability = 200 responses / authenticated, valid, within-quota optimization
+requests processed by the app. Overload 503, deadline 504 and internal 500 count
+as failures. Latency-good = successful eligible requests processed within two
+seconds / all eligible requests. Processing starts after body validation; this is
+not client-perceived network latency. No traffic means no measured availability.
+Valid synthetic release requests also enter these counters; distinguish them
+from real-user adoption evidence.
 
-- Availability target: **99.9% over a rolling 30-day window**.
-- SLI: successful 200 responses / authenticated, valid optimization requests
-  processed by the application. 500, overload 503 and deadline 504 count as bad.
-  Invalid bodies, failed authentication, health checks and metric scrapes are
-  excluded. With no requests, availability is undefined, not 100%.
-- This is a request-based SLO. Its budget is 0.1% of eligible requests, rather
-  than a guarantee of 43.2 minutes of downtime. Edge/DNS/TLS failures that never
-  reach the app are outside this SLI and have an independent external check.
-- Page on 14.4x error-budget burn over **both 1h and 5m**, or 6x over **both 6h
-  and 30m**, following the [Google SRE Workbook](https://sre.google/workbook/alerting-on-slos/).
-- Also alert on 10 minutes of missing request-counter telemetry, and public TLS/
-  readiness failure for two minutes in multiple check locations. The latter
-  covers low-traffic periods, but does not replace an authenticated API smoke check.
-- Cloud Monitoring defines the SLO, dashboard, PromQL burn policies and external
-  uptime check. GKE Managed Prometheus scrapes the PodMonitoring every 30 seconds.
-- Two minimum replicas must span at least two zones; up to four replicas on CPU
-  demand. Zero-unavailable rolling updates, startup/readiness/liveness probes,
-  a disruption budget, preStop propagation delay and graceful shutdown are set.
-  A PDB covers voluntary evictions; it does not guarantee survival of every failure.
+The error budget is 0.5% of eligible requests, not a contractual downtime allowance.
+DNS/TLS/edge failures that never reach the app are separately covered by external
+checks. Burn alerts use both 1h/5m at 14.4x and 6h/30m at 6x. Latency alerts require
+a sustained breach and at least 20 requests in five minutes. Low-traffic endpoint
+coverage comes from the independent multi-region public check.
+A separate non-paging alert reports an exhausted rolling availability budget
+once there are at least 20 eligible requests.
 
-Start the observation period only after the first pilot users are onboarded.
-Preserve dated traffic, availability, incident and deployment evidence before
-making an achieved-uptime or real-user claim. Synthetic checks are not real users.
+For subsequent releases, Argo Rollouts tests the preview Service before switching.
+It then waits 30 seconds for ingress propagation and sends 30 authenticated
+requests through the **public TLS endpoint**, checking the intended image digest,
+response content, all-success status, and sample p95 at most two seconds. Missing
+samples, wrong revision, errors or slow results fail the analysis. Post-promotion
+failure or error switches traffic back to the stable ReplicaSet automatically;
+the old revision remains for 600 seconds. Initial deployments still need manual
+launch checks because there is no previous stable revision to restore.
 
-## Costs and prerequisites
+An abort preserves availability, but **does not revert Git**. Revert the failed
+digest through a PR before the next release. Argo CD ignores HPA-owned replicas
+and Rollouts-owned Service hash selectors, avoiding reconciliation fights.
+These gates catch a defined synthetic workflow, not every possible regression.
+Live controller/ingress rollback behavior must be demonstrated in staging.
+See [Argo blue-green analysis](https://argoproj.github.io/argo-rollouts/features/bluegreen/).
 
-**GKE is not permanently free.** The [GKE free-tier credit](https://cloud.google.com/kubernetes-engine/pricing)
-covers an eligible cluster's management fee; workload compute is billed separately.
-For us-central1 and 730 hours/month, the two API pods' requested 1 total vCPU,
-1 GiB total RAM and 2 GiB ephemeral storage are roughly **$36/month** at the
-listed on-demand rates, before Flux pods, load balancing, public IPs, metrics,
-registry storage and traffic. This is component arithmetic, not a complete quote.
-Plan **roughly $75–125/month** for a small, quiet installation, then replace that
-planning allowance with the project's calculator estimate and actual billing.
-Autoscaling, request increases, platform resource adjustments and other projects'
-use of the management credit can increase the bill. Domain registration is separate.
-See [network pricing](https://cloud.google.com/vpc/network-pricing) and
-[observability pricing](https://cloud.google.com/products/observability/pricing).
-Any trial credit is temporary and must be checked on the actual billing account.
+## Telemetry and data handling
 
-Do not apply this stack under an assumption of zero charges. Budget alerts are
-notifications, **not spending caps**. Nothing here provisions resources automatically.
+The app emits request spans (10% sampled), counters/histograms, and structured
+completion logs with status, duration, service instance and revision. It does not
+auto-instrument headers, accept caller baggage, record exception strings, or emit
+keys, query text, fragments, file paths or fingerprints. Export queues and worker
+admission are bounded. Exporter failures do not change request results.
 
-Required: a billing-enabled GCP project, agreed recurring budget, domain/DNS
-control, verified on-call notification channel, gcloud + GKE auth plugin,
-Terraform, kubectl, Flux CLI, Docker for build verification, and GitHub access.
-Run the following operator examples from Linux, macOS or Cloud Shell; adapt
-environment-variable syntax if using PowerShell.
+The collector accepts OTLP/HTTP only inside the cluster and exports all three
+signals to Google Cloud via Workload Identity. Managed Prometheus separately
+scrapes stable SLO counters. The Terraform dashboard contains availability,
+latency, rate, errors and quota rejections; Cloud Trace and Cloud Logging hold
+correlated traces/logs. OTLP is vendor-neutral; Dynatrace or Splunk can be used by
+changing the collector exporter and managing its credentials in Secret Manager.
+No Dynatrace/Splunk account is assumed or connected here.
 
-## Provision and configure
+The API pod is non-root, read-only, has no Kubernetes token, and can egress only
+to DNS and the private collector. Public ingress exposes only the optimization
+route and readiness. Cloud infrastructure records still need access/retention
+controls; no claim is made about deleting client or provider-side copies.
 
-1. Authenticate with `gcloud auth login` and `gcloud auth application-default login`.
-   Create/choose the billing-enabled project. Do not paste credentials into chat.
-2. In `deploy/gcp`, copy `terraform.tfvars.example` to ignored `terraform.tfvars`.
-   Set the real project, domain, operator public IP `/32`, notification channel,
-   and the agreed budget/billing account. Keep `launch_enabled = false` initially.
-3. Configure a protected GCS Terraform backend before applying production state.
-   Run `terraform init`, `terraform plan -out=production.tfplan`, review all
-   resources/costs, then `terraform apply production.tfplan` only with spending
-   authorization. The template creates GKE Autopilot, VPC/subnet, image registry,
-   static public IP, least-privilege node/publisher identities, GitHub OIDC,
-   monitoring and optional billing-budget notifications. No service-account key is used.
-4. Run the Terraform output `cluster_credentials_command`. Point the domain's A
-   record at output `api_ip`. Set both `REPLACE_DOMAIN` fields in the ingress.
-   Update `newName` to output `image_repository`; promotion supplies the digest.
-5. Set GitHub repository variables from outputs: `ENTROLY_GCP_PROJECT`,
-   `ENTROLY_GCP_REGION`, `ENTROLY_GCP_WIF_PROVIDER`, `ENTROLY_GCP_PUBLISHER`.
-   The OIDC trust is restricted to this repository's main branch.
-6. Create the namespace with `kubectl apply -f deploy/kubernetes/base/namespace.yaml`.
-   In a private directory outside the checkout, run
-   `node /path/to/entroly/deploy/hosted-api/create-key.cjs`. Secure the resulting
-   files (Windows operators should restrict ACLs). Provision only the digest file:
+## Profiles and validation
 
-   ```sh
-   kubectl -n entroly-production create secret generic entroly-api-keys \
-     --from-file=hashes.json=/private/path/hashes.secret.json
-   ```
+`deploy/environments/gke.yaml` is the production candidate. The k3s values are a
+pilot profile for an **existing** node, with one minimum replica, no zone spread,
+no GCP CRDs, and no default telemetry backend. Before using it, configure a TLS
+certificate, private OTLP collector/backend, secret management, on-call routing
+and compatible NetworkPolicies. One node cannot survive loss of that node;
+multiple pods do not remove that failure domain. This profile is not evidence
+for a 99.5% uptime claim, and this change does not provision a k3s VM or cluster.
 
-   Deliver the bearer key to the intended pilot user through an approved private
-   channel. Do not commit either file or put the raw key in a command line.
-7. Bootstrap Flux with a read-only runtime deploy key:
-
-   ```sh
-   flux bootstrap github --owner=juyterman1000 --repository=entroly \
-     --branch=main --path=deploy/gitops --personal
-   ```
-
-   This writes Flux controller manifests into Git and installs the controllers.
-   Review the generated changes. The app Kustomization remains suspended until
-   the domain, secret and image are ready. Flux needs outbound GitHub access;
-   the application egress restriction does not apply to the flux-system namespace.
-8. Merge service changes and run `Hosted API validation and image build`. It tests
-   the actual container and publishes an immutable Artifact Registry candidate.
-   Use `Hosted API promotion pull request` with the candidate digest. Review the
-   source build/attestation and checks; registry existence alone is not approval.
-   Configure repository Actions permission to create PRs, or supply a narrowly
-   scoped `ENTROLY_GITOPS_PR_TOKEN`. The default GitHub token's PRs do not trigger
-   additional workflows; promotion validates the manifest in its own run.
-9. Validate the rendered production manifest without `--template`, merge the
-   image/domain configuration, change `spec.suspend` to false **in Git**, and merge.
-   Flux reconciles the digest; CI has no Kubernetes deployment permission.
-   These one-time secret/bootstrap steps are prerequisites to subsequent GitOps
-   releases, not an invitation to deploy workload changes with kubectl.
-
-## Launch checks and evidence
-
-Before advertising the endpoint or issuing production keys:
-
-- Verify certificate is Active, DNS resolves correctly, HTTP redirects to HTTPS,
-  and `/metrics` is not accessible through the public load balancer.
-- Confirm two ready replicas in different zones and no Flux reconciliation errors.
-- Run `npm ci --ignore-scripts && npm test` in this directory. With API URL and
-  client key in environment variables, run `node smoke.cjs` from a machine outside
-  the cluster. This sends only a fixed synthetic authentication fragment.
-- Confirm PodMonitoring samples appear in Cloud Monitoring, dashboard queries
-  work, the SLO is receiving data, and the public check succeeds from multiple regions.
-- Enable alert policies with `launch_enabled = true` and apply the reviewed
-  Terraform change. Verify actual notification delivery with a temporary test
-  policy/threshold. Revert the test policy after delivery is confirmed.
-- In staging, prove CPU overload gives 503/alerts, worker deadlines give 504,
-  process crashes recover, one-pod deletion preserves requests, rollout preserves
-  requests and reverting the digest restores the previous build. Local tests do
-  not establish these cluster properties. Do not deliberately fail production to test alerts.
-- Issue per-user keys to an identified pilot cohort, record their consent to send
-  context to this hosted service, verify their first successful requests, and
-  record measured SLI/error-budget evidence over time.
-
-## Incident and rollback runbook
-
-1. Check external reachability, current errors, request volume, saturation,
-   OOM/deadline events and Flux Deployment health. Read context-free logs only.
-2. If a recent deployment is implicated, revert its image-digest commit through
-   a PR. Merge the revert, then `flux reconcile kustomization entroly-api --with-source`.
-   Verify rollout, external smoke, metric recovery and on-call notification closure.
-3. If there are no ready replicas, check missing secret, failed pulls, startup
-   self-test, zone constraints, quota and resource pressure. Do not solve a
-   multi-zone scheduling failure by quietly dropping the availability constraint.
-4. For overload, preserve bounded admission. Increase resources/replica ceiling
-   through reviewed Git changes only after checking demand and cost. Clients may
-   retry 503 with jitter and a small retry cap; do not blindly retry indefinitely.
-5. For key compromise, add a new individual key digest, roll pods to load it,
-   migrate the affected client, then remove the compromised digest and roll again.
-   Config changes to a Kubernetes Secret do not refresh environment variables in
-   existing pods; explicitly roll out the Deployment. Keep overlap during rotation.
-6. Stop nonessential releases when the rolling error budget is exhausted. Record
-   incident times, affected requests, cause, mitigation and follow-up work. Resume
-   releases after recovery and review of the budget policy.
-
-## Validation scope
-
-Local Node tests exercise the real pinned WASM engine, key validation, input
-limits, isolation, overload metrics and CPU deadline termination. Terraform tests
-use a mocked provider, so they validate plan contracts without a GCP login or
-creating resources. Kustomize and the manifest checker validate rendered
-configuration. CI adds Linux container execution with a read-only filesystem.
-None of those substitute for GKE admission, live DNS/TLS, real notification
-delivery, workload failure drills, load testing or observed application SLOs.
+Local/CI checks include real-engine HTTP tests, actual OTLP export and redaction,
+release-gate failure scenarios, Terraform mocked-plan contracts, Helm rendering
+for both profiles, and CRD validation against the pinned Rollouts chart. CI also
+validates the collector configuration and runs the actual non-root/read-only
+Linux API container. GCP IAM, live secrets, cloud export, phone delivery, TLS,
+rollout rollback, load capacity and real-user SLOs remain launch checks.

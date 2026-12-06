@@ -1,0 +1,8 @@
+# Fill project/domain and promote an immutable digest before syncing Argo CD.
+platform: gke
+projectId: REPLACE_PROJECT
+domain: REPLACE_DOMAIN
+secretReaderServiceAccount: entroly-secrets@REPLACE_PROJECT.iam.gserviceaccount.com
+image:
+  repository: us-central1-docker.pkg.dev/REPLACE_PROJECT/entroly/hosted-api
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
