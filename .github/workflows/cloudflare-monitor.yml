@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: '*/5 * * * *'
   workflow_dispatch:
+    inputs:
+      notification_test:
+        description: Send a clearly marked on-call notification test
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -22,6 +27,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       ENTROLY_API_URL: ${{ vars.ENTROLY_API_URL }}
       ENTROLY_API_KEY: ${{ secrets.ENTROLY_API_KEY }}
+      ENTROLY_NOTIFICATION_TEST: ${{ inputs.notification_test }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6

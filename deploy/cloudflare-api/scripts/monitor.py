@@ -94,6 +94,11 @@ def main():
     # Persist even if issue delivery fails. A failed monitor job is itself visible in Actions.
     state['alert'] = alert
     Path('state.json').write_text(json.dumps(state, separators=(',', ':')))
+    if os.environ.get('ENTROLY_NOTIFICATION_TEST') == 'true':
+        gh('api', f'repos/{repo}/issues', '--method', 'POST', payload={
+            'title': '[Test] Entroly API workflow notification', 'assignees': [repo.split('/')[0]],
+            'body': 'Notification delivery test sent by the monitoring workflow. No outage is being reported. '
+                    'Please confirm in the deployment chat whether a GitHub mobile push reached your phone.'})
     issues = gh('api', f'repos/{repo}/issues?state=open&per_page=100')
     issue = next((i for i in issues if i['title'] == TITLE and MARKER in (i.get('body') or '') and 'pull_request' not in i), None)
     evidence = json.dumps({'latest_probe_good': sample[1], 'latest_probe_ms': sample[2], **metrics}, indent=2)

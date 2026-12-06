@@ -84,6 +84,8 @@ the real-request SLO. GitHub schedules can be delayed or disabled; they are best
 effort, not a guaranteed paging system. Enable and test GitHub mobile issue and
 failed-workflow notifications before relying on phone delivery. The workflow
 records no request contents or credentials in artifacts.
+Use the monitor's manual `notification_test` input to test an owner-assigned
+notification from the actual workflow identity without simulating an outage.
 
 Monthly: verify Workers Free remains $0, inspect account-wide request and CPU
 usage, authentication failures, rate limiting and error-budget consumption.
