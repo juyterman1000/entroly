@@ -1,8 +1,47 @@
 {
-  "description": "Activate Entroly before every agent turn without relying on model tool choice.",
+  "description": "Activate Entroly before every agent turn, record the moment earlier turns are discarded, and announce another agent's handoffs at session start -- none of which relies on model tool choice.",
   "hooks": {
     "UserPromptSubmit": [
       {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/entroly-plugin-launch.mjs\" activation hook --host auto --budget 1200 --max-files 200",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "_comment": "A starting agent has no reason to suspect another agent left work in this repository, so it never asks. This is the only point where that question is answered without model discretion.",
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/entroly-plugin-launch.mjs\" activation hook --host auto --budget 1200 --max-files 200",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "_comment": "Records what the departing session observed, taking no lease and asserting no handoff. Auto-emitting a real handoff needs a workstream (only created by work_claim) and a successor identity (unknown at departure); manufacturing either means auto-leasing, which produces the false conflicts work_graph.rs calls worse than no coordination. Stop is deliberately not used: it fires every turn.",
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/entroly-plugin-launch.mjs\" activation hook --host auto --budget 1200 --max-files 200",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "_comment": "The only host event that can observe earlier turns being discarded. Unregistered, the loss is both unrecoverable and unrecorded: a summarised gap and an uneventful stretch are indistinguishable afterwards.",
         "matcher": "*",
         "hooks": [
           {
