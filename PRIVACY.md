@@ -72,8 +72,13 @@ deployed service. An operator must retire any existing collector deployment and
 handle historical data according to its retention/deletion obligations.
 
 This is not an end-to-end zero-retention certification. The separate local
-accounting, recovery, logging, learning, and provider surfaces
+local aggregate accounting, recovery, logging, learning, and provider surfaces
 described here remain subject to audit.
+
+The former per-request SQLite usage ledger and its CLI query/export command
+have been removed. Token parsing and per-call pricing remain local calculations;
+existing proxy aggregates and other storage surfaces are not removed by this change.
+Historical ledger files are not opened or deleted automatically.
 
 ## Local storage and recovery
 

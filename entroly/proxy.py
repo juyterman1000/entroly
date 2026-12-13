@@ -97,7 +97,8 @@ from .session_rescue import (
 )
 from .usage_ledger import (
     TokenUsage,
-    UsageLedger,
+    UsageEvent,
+    price_usage,
     UsagePricingCatalog,
     parse_provider_usage,
     parse_stream_usage,
@@ -996,17 +997,13 @@ class PromptCompilerProxy:
                 self._grounding_gate = ContextGroundingGate()
             except Exception:
                 pass
-        ledger_path = os.environ.get("ENTROLY_USAGE_LEDGER", "").strip()
         catalog_path = os.environ.get("ENTROLY_PRICING_CATALOG", "").strip()
-        self._usage_ledger = UsageLedger(ledger_path) if ledger_path else None
         self._pricing_catalog = (
             UsagePricingCatalog.from_file(catalog_path)
             if catalog_path
             else None
         )
 
-        self._usage_recorded = 0
-        self._usage_unpriced = 0
         self._usage_failures = 0
         self._live_usage_requests = 0
         self._live_uncached_input_tokens = 0
@@ -1465,8 +1462,6 @@ class PromptCompilerProxy:
             logger.warning(f"Failed to persist state on shutdown: {e}")
         if self._client:
             await self._client.aclose()
-        if self._usage_ledger is not None:
-            await asyncio.to_thread(self._usage_ledger.close)
 
     def _persist_engine_state(self) -> None:
         """Flush learned PRISM weights, fragment index, and feedback to disk.
@@ -2163,35 +2158,16 @@ class PromptCompilerProxy:
         model = extract_model(body, path) or str(body.get("model", "unknown"))
         conversation_id = self._routing_conversation_id(body, provider)
         prefix_hash = self._cache_prefix_hash(body, provider)
-        inserted = True
-
-        if self._usage_ledger is not None:
-            pricing = (
-                self._pricing_catalog.resolve(provider, model)
-                if self._pricing_catalog is not None
-                else None
-            )
-            event, inserted = self._usage_ledger.record_usage_with_status(
-                request_id=request_id or uuid.uuid4().hex,
-                provider=provider,
-                model=model,
-                usage=usage,
-                pricing=pricing,
-                team=(usage_dimensions or {}).get("team", ""),
-                tool=(usage_dimensions or {}).get("tool", ""),
-                project=(usage_dimensions or {}).get("project", ""),
-                conversation_id=conversation_id,
-                metadata={"streaming": streaming},
-            )
-            if inserted:
-                with self._stats_lock:
-                    self._usage_recorded += 1
-                    if event.pricing_source.startswith("unpriced:"):
-                        self._usage_unpriced += 1
-                self._debit_session_budget(event)
-
-        if not inserted:
-            return
+        # Calculate a priced observation for the current call only. Do not
+        # retain request identifiers or usage rows in a ledger.
+        pricing = self._pricing_catalog.resolve(provider, model) if self._pricing_catalog else None
+        if pricing is not None:
+            cost, savings = price_usage(usage, pricing)
+            self._debit_session_budget(UsageEvent(
+                request_id="", provider=provider, model=model, usage=usage,
+                cost_micro_usd=cost, cache_savings_micro_usd=savings,
+                pricing_source=pricing.source,
+            ))
 
         with self._stats_lock:
             self._live_usage_requests += 1
@@ -6626,14 +6602,12 @@ async def _proxy_stats(request: Request) -> JSONResponse:
         ),
     }
     usage_accounting: dict[str, Any] = {
-        "enabled": proxy._usage_ledger is not None,
+        "scope": "process_local_aggregates",
         "pricing_catalog": (
             proxy._pricing_catalog.source
             if proxy._pricing_catalog is not None
             else None
         ),
-        "recorded": proxy._usage_recorded,
-        "unpriced": proxy._usage_unpriced,
         "failures": proxy._usage_failures,
         "live": {
             "scope": "process_local_content_blind",
@@ -6644,13 +6618,6 @@ async def _proxy_stats(request: Request) -> JSONResponse:
             "output_tokens": proxy._live_output_tokens,
         },
     }
-    if proxy._usage_ledger is not None:
-        try:
-            usage_accounting["ledger"] = await asyncio.to_thread(
-                proxy._usage_ledger.summary
-            )
-        except Exception:
-            usage_accounting["ledger_error"] = "summary_unavailable"
     stats["usage_accounting"] = usage_accounting
     return JSONResponse(stats)
 

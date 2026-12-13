@@ -208,7 +208,6 @@ def _gateway_control_plane(proxy: Any) -> GatewayControlPlane:
     control_plane = GatewayControlPlane(
         cache_router=getattr(proxy, "_cache_router", None),
         redaction_policy=getattr(proxy, "_gateway_redaction", None),
-        usage_ledger=getattr(proxy, "_usage_ledger", None),
     )
     proxy._routing_gateway_control_plane = control_plane
     return control_plane

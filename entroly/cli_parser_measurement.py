@@ -212,47 +212,6 @@ def _add_lifecycle_and_measurement_commands(
         help="Show current configuration",
     )
 
-    # entroly usage
-    usage_parser = subparsers.add_parser(
-        "usage",
-        help="Query provider usage and spend from the usage ledger",
-    )
-    usage_parser.add_argument(
-        "--since",
-        default=None,
-        help="Show events after this time (e.g. 1h, 24h, 7d, or ISO timestamp)",
-    )
-    usage_parser.add_argument(
-        "--until",
-        default=None,
-        help="Show events before this time (ISO timestamp)",
-    )
-    usage_parser.add_argument(
-        "--model", default=None,
-        help="Filter by model name",
-    )
-    usage_parser.add_argument(
-        "--provider", default=None,
-        help="Filter by provider name",
-    )
-    usage_parser.add_argument(
-        "--limit", type=int, default=20,
-        help="Maximum events to list (default: 20)",
-    )
-    usage_parser.add_argument(
-        "--csv", dest="csv_output", action="store_true",
-        help="Export matching events as CSV",
-    )
-    usage_parser.add_argument(
-        "--json", dest="json_output", action="store_true",
-        help="Emit machine-readable JSON output",
-    )
-    usage_parser.add_argument(
-        "--db",
-        default=None,
-        help="Path to usage ledger SQLite file",
-    )
-
     # entroly clean
     clean_parser = subparsers.add_parser(
         "clean",

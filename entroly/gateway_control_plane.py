@@ -19,7 +19,6 @@ from .provider_policy import (
 from .stable_prefix import StablePrompt, conversation_anchor
 from .usage_ledger import (
     UsageEvent,
-    UsageLedger,
     UsagePricing,
     _price_usage_with_cache_delta,
     parse_provider_usage,
@@ -120,12 +119,10 @@ class GatewayControlPlane:
         cache_router: CacheAwareRouter | None = None,
         failover_planner: ProviderFailoverPlanner | None = None,
         redaction_policy: GatewayRedactionPolicy | None = None,
-        usage_ledger: UsageLedger | None = None,
     ) -> None:
         self.cache_router = cache_router or CacheAwareRouter()
         self.failover_planner = failover_planner or ProviderFailoverPlanner()
         self.redaction_policy = redaction_policy or GatewayRedactionPolicy()
-        self.usage_ledger = usage_ledger
 
     def _same_provider_failover(
         self,
@@ -355,37 +352,22 @@ class GatewayControlPlane:
             ttl_seconds=cache_ttl_seconds,
         )
 
-        if self.usage_ledger is None:
-            cost, delta = _price_usage_with_cache_delta(usage, pricing)
-            return UsageEvent(
-                request_id=request_id,
-                provider=provider,
-                model=model,
-                usage=usage,
-                cost_micro_usd=cost,
-                cache_savings_micro_usd=max(0, delta),
-                occurred_at=timestamp,
-                team=team,
-                tool=tool,
-                project=project,
-                conversation_id=plan.conversation_id,
-                pricing_source=pricing.source,
-                metadata=dict(metadata or {}),
-                cache_delta_micro_usd=delta,
-            )
-
-        return self.usage_ledger.record_provider_payload(
+        cost, delta = _price_usage_with_cache_delta(usage, pricing)
+        return UsageEvent(
             request_id=request_id,
             provider=provider,
             model=model,
-            payload=usage_payload,
-            pricing=pricing,
+            usage=usage,
+            cost_micro_usd=cost,
+            cache_savings_micro_usd=max(0, delta),
             occurred_at=timestamp,
             team=team,
             tool=tool,
             project=project,
             conversation_id=plan.conversation_id,
-            metadata=metadata,
+            pricing_source=pricing.source,
+            metadata=dict(metadata or {}),
+            cache_delta_micro_usd=delta,
         )
 
 

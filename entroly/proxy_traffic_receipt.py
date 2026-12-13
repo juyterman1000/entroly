@@ -462,18 +462,7 @@ def _usage_for_context(
     context: _TrafficRequestContext,
     response: Response,
 ) -> TokenUsage | None:
-    usage = _provider_usage(response, context.provider)
-    if usage is not None:
-        return usage
-    ledger = getattr(context.proxy, "_usage_ledger", None)
-    if ledger is not None and context.request_id:
-        try:
-            event = ledger.get(context.request_id)
-        except Exception:
-            event = None
-        if event is not None:
-            return event.usage
-    return None
+    return _provider_usage(response, context.provider)
 
 
 def _cache_observation(

@@ -33,7 +33,7 @@ installations, customers, or historical data is inferred from source.
 
 ## Remaining blockers to strict zero retention
 
-- Existing local usage/value ledgers, activity logs, feedback and RAVS journals,
+- Existing local value and optimization ledgers, activity logs, feedback and RAVS journals,
   source indexes, vaults, checkpoints, exact recovery stores and receipts may
   retain user data. Rework or remove each persistent path; do not conflate a
   retention pruner with a data producer (Rust telemetry.rs currently prunes
@@ -56,5 +56,9 @@ interface, not through the existing persistent ledgers.
 
 The standalone Rust forwarding server, its CLI subcommand, feature and HTTP
 client/server dependencies have been removed. The local compression binary
-remains. The Python provider proxy and persistent data paths still require
+remains. The SQLite usage ledger and its query/export command are also removed; pure
+provider-usage normalization and price calculation remain. No persisted request
+records are used for reconciliation, replay deduplication, or streaming receipt
+fallback. The remaining Python proxy must not advertise those guarantees.
+The Python provider proxy and persistent data paths still require
 separate removal; this is not an end-to-end zero-retention certification.

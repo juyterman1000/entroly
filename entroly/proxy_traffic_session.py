@@ -277,7 +277,6 @@ def _install_observers() -> None:
         from . import proxy as proxy_module, proxy_transform
         from .optimization_ledger import OptimizationLedger
         from .session_rescue import SessionRescueController
-        from .usage_ledger import UsageLedger
     except Exception:
         return
 
@@ -355,33 +354,6 @@ def _install_observers() -> None:
         adjust.__entroly_value_observer_original__ = original_adjust
         OptimizationLedger.adjust = adjust
 
-    current_usage = UsageLedger.record
-    if not hasattr(current_usage, "__entroly_value_observer_original__"):
-        original_usage = current_usage
-        def usage(self: Any, event: Any) -> bool:
-            inserted = original_usage(self, event)
-            state = CURRENT_ATTRIBUTION.get()
-            if not inserted or state is None or str(event.request_id) == state.request_id:
-                return inserted
-            total = max(0, int(getattr(event.usage, "total_tokens", 0) or 0))
-            priced = not str(getattr(event, "pricing_source", "")).startswith("unpriced:")
-            cost = max(0, int(getattr(event, "cost_micro_usd", 0) or 0))
-            with state.lock:
-                state.extra_provider_calls += 1
-                state.extra_provider_tokens += total
-                if priced:
-                    state.extra_provider_cost_micro_usd += cost
-                    state.extra_provider_priced_calls += 1
-            record_internal(
-                "extra_provider_call", tier=ValueTier.MEASURED,
-                role=AccountingRole.ADJUSTMENT,
-                micro_usd=(-cost if priced else None),
-                evidence_source=EvidenceSource.PROVIDER_USAGE,
-                details={"tokens": total, "priced": priced}, state=state,
-            )
-            return inserted
-        usage.__entroly_value_observer_original__ = original_usage
-        UsageLedger.record = usage
 
 
 def _value_module():
