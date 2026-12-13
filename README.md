@@ -349,15 +349,12 @@ tool-return bytes, cache usage, and elapsed time on the same tasks.
 [Read modes and measurement guide](docs/tool-read-efficiency.md)
 
 Before measuring a workflow, run `entroly activation status --json` from your
-project and inspect its latest receipt and age. For routed provider traffic,
-`entroly usage --json` reports recorded usage and spend. Include cache reads,
-cache writes, retries, and recovery when comparing costs.
+project and inspect its latest receipt and age. Use provider-supplied usage
+and billing evidence when comparing costs, including cache reads, cache writes,
+retries and recovery. The retired usage ledger is not required.
 [Activation and cache-cost examples](docs/tool-read-efficiency.md#check-activation-before-a-comparison)
 
-For ongoing monitoring, inspect the user-controlled local usage ledger. Cache
-reads and writes remain subsets of input usage; unpriced requests stay visible
-without a fabricated dollar amount. Keep the same tasks and quality checks when
-comparing before and after.
+Keep the same tasks and quality checks when comparing before and after.
 
 ---
 ## Accuracy Retention
@@ -608,7 +605,7 @@ entroly verify-proof audit.json --public-key <KEY>           # offline; exits no
 
 A reviewer recomputes every Context Commit from its own bytes, the session chain, one Merkle root over all evidence, and the signature, with no access to your stores. `verify-proof` says how far that goes: `verified` only when the bundle is signed by the key you supplied, otherwise `signed_unpinned`, `integrity_only` or `invalid`. A bundle shows which context was selected and that omitted context is recoverable; it does not vouch for the model's output, carries no trusted timestamp, and is technical evidence rather than a compliance certification. Details: [proof bundles](docs/proof-bundles.md).
 
-Also available: `entroly memory`, `entroly wrap`, `entroly unwrap`, `entroly serve`, `entroly daemon`, `entroly dashboard`, `entroly demo`, `entroly capabilities`, `entroly ingest`, `entroly select`, `entroly receipt`, `entroly explain`, `entroly context-commit`, `entroly proof`, `entroly benchmark`, `entroly cache`, `entroly ravs`, `entroly perf`, `entroly batch`, `entroly usage`. Full description: [command reference](docs/DETAILS.md#command-reference).
+Also available: `entroly memory`, `entroly wrap`, `entroly unwrap`, `entroly serve`, `entroly daemon`, `entroly dashboard`, `entroly demo`, `entroly capabilities`, `entroly ingest`, `entroly select`, `entroly receipt`, `entroly explain`, `entroly context-commit`, `entroly proof`, `entroly benchmark`, `entroly cache`, `entroly ravs`, `entroly perf`, `entroly batch`. Full description: [command reference](docs/DETAILS.md#command-reference).
 
 ---
 ## Common questions
