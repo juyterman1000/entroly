@@ -50,7 +50,7 @@ Entroly อยู่ระหว่างโค้ดของคุณกับ
 |---|---|---|
 | 🐍 **Python** (pip) — *แนะนำ* | `pip install -U entroly` | ครบถ้วน: เครื่องมือ CLI, เซิร์ฟเวอร์สำหรับ AI Editor, ไลบรารีโค้ด |
 | 📦 **Node / npm** | `npm install -g entroly` | เอ็นจินเดียวกัน ไม่ต้องใช้ Python |
-| 🦀 **Rust** (คอมไพล์จากซอร์ส) | `cd entroly-core && cargo build --release --bin entroly-rs --features proxy` | โปรแกรมเดี่ยวทำงานได้ในตัวเอง |
+| 🦀 **Rust** (คอมไพล์จากซอร์ส) | `cd entroly-core && cargo build --release --bin entroly-rs` | โปรแกรมเดี่ยวทำงานได้ในตัวเอง |
 | 🍺 **Homebrew** | `brew install juyterman1000/entroly/entroly` | เครื่องมือ CLI บน macOS/Linux |
 | 🐳 **Docker** | `docker pull ghcr.io/juyterman1000/entroly:latest` | รันในคอนเทนเนอร์ |
 

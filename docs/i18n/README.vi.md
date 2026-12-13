@@ -50,7 +50,7 @@ Nó nằm giữa mã nguồn của bạn và AI, đọc mọi thứ, và chỉ c
 |---|---|---|
 | 🐍 **Python** (pip) — *khuyên dùng* | `pip install -U entroly` | Đầy đủ: công cụ CLI, máy chủ kết nối editor, thư viện mã nguồn |
 | 📦 **Node / npm** | `npm install -g entroly` | Cùng engine, không cần Python |
-| 🦀 **Rust** (bản dựng mã nguồn) | `cd entroly-core && cargo build --release --bin entroly-rs --features proxy` | Một chương trình độc lập duy nhất |
+| 🦀 **Rust** (bản dựng mã nguồn) | `cd entroly-core && cargo build --release --bin entroly-rs` | Một chương trình độc lập duy nhất |
 | 🍺 **Homebrew** | `brew install juyterman1000/entroly/entroly` | Công cụ dòng lệnh trên macOS/Linux |
 | 🐳 **Docker** | `docker pull ghcr.io/juyterman1000/entroly:latest` | Chạy trong container |
 

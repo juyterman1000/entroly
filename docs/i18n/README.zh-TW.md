@@ -54,7 +54,7 @@ AI 程式設計助手有記憶限制。把整個代碼庫交給它，它會變�
 |---|---|---|
 | 🐍 **Python** (pip) — *推薦* | `pip install -U entroly` | 全部功能：命令列工具、AI 編輯器通訊伺服器和代碼庫 |
 | 📦 **Node / npm** | `npm install -g entroly` | 同一引擎，無需 Python |
-| 🦀 **Rust**（原始碼建置） | `cd entroly-core && cargo build --release --bin entroly-rs --features proxy` | 一個獨立的程式，無需 Python 或 Node |
+| 🦀 **Rust**（原始碼建置） | `cd entroly-core && cargo build --release --bin entroly-rs` | 一個獨立的程式，無需 Python 或 Node |
 | 🍺 **Homebrew** | `brew install juyterman1000/entroly/entroly` | macOS/Linux 上的命令列工具 |
 | 🐳 **Docker** | `docker pull ghcr.io/juyterman1000/entroly:latest` | 在容器中運行，無需在機器上安裝任何東西 |
 

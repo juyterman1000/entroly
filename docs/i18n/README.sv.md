@@ -50,7 +50,7 @@ Det sitter mellan din kod och AI:n, läser allt och skickar endast vidare de del
 |---|---|---|
 | 🐍 **Python** (pip) — *rekommenderas* | `pip install -U entroly` | Allt: CLI-verktyg, AI-editorserver, kodbibliotek |
 | 📦 **Node / npm** | `npm install -g entroly` | Samma motor, kräver inte Python |
-| 🦀 **Rust** (källkodsbygge) | `cd entroly-core && cargo build --release --bin entroly-rs --features proxy` | Ett fristående program |
+| 🦀 **Rust** (källkodsbygge) | `cd entroly-core && cargo build --release --bin entroly-rs` | Ett fristående program |
 | 🍺 **Homebrew** | `brew install juyterman1000/entroly/entroly` | CLI-verktyg på macOS/Linux |
 | 🐳 **Docker** | `docker pull ghcr.io/juyterman1000/entroly:latest` | Körs i en container |
 

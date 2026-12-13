@@ -50,7 +50,7 @@ Kodunuzla yapay zeka arasında yer alır, her şeyi okur ve yalnızca sorulan so
 |---|---|---|
 | 🐍 **Python** (pip) — *önerilen* | `pip install -U entroly` | Her şey: CLI aracı, AI editör sunucusu, kod kütüphanesi |
 | 📦 **Node / npm** | `npm install -g entroly` | Aynı motor, Python gerektirmez |
-| 🦀 **Rust** (kaynaktan derleme) | `cd entroly-core && cargo build --release --bin entroly-rs --features proxy` | Bağımsız tek bir program |
+| 🦀 **Rust** (kaynaktan derleme) | `cd entroly-core && cargo build --release --bin entroly-rs` | Bağımsız tek bir program |
 | 🍺 **Homebrew** | `brew install juyterman1000/entroly/entroly` | macOS/Linux üzerinde CLI aracı |
 | 🐳 **Docker** | `docker pull ghcr.io/juyterman1000/entroly:latest` | Konteyner içinde çalışır |
 

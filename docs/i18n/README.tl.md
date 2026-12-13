@@ -50,7 +50,7 @@ Nasa pagitan ito ng iyong code at ng AI, binabasa ang lahat, at ipinapasa lamang
 |---|---|---|
 | 🐍 **Python** (pip) — *inirerekomenda* | `pip install -U entroly` | Lahat: CLI tool, AI editor server, code library |
 | 📦 **Node / npm** | `npm install -g entroly` | Parehong engine, hindi kailangan ng Python |
-| 🦀 **Rust** (source build) | `cd entroly-core && cargo build --release --bin entroly-rs --features proxy` | Isang solong self-contained program |
+| 🦀 **Rust** (source build) | `cd entroly-core && cargo build --release --bin entroly-rs` | Isang solong self-contained program |
 | 🍺 **Homebrew** | `brew install juyterman1000/entroly/entroly` | CLI tool sa macOS/Linux |
 | 🐳 **Docker** | `docker pull ghcr.io/juyterman1000/entroly:latest` | Tumatakbo sa container |
 

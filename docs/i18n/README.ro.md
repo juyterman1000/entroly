@@ -50,7 +50,7 @@ Se plasează între codul dumneavoastră și AI, citește totul și transmite do
 |---|---|---|
 | 🐍 **Python** (pip) — *recomandat* | `pip install -U entroly` | Totul: instrument CLI, server editor AI, bibliotecă de cod |
 | 📦 **Node / npm** | `npm install -g entroly` | Același motor, fără Python |
-| 🦀 **Rust** (compilare din sursă) | `cd entroly-core && cargo build --release --bin entroly-rs --features proxy` | Un singur program autonom |
+| 🦀 **Rust** (compilare din sursă) | `cd entroly-core && cargo build --release --bin entroly-rs` | Un singur program autonom |
 | 🍺 **Homebrew** | `brew install juyterman1000/entroly/entroly` | Instrument CLI pe macOS/Linux |
 | 🐳 **Docker** | `docker pull ghcr.io/juyterman1000/entroly:latest` | Rulează în container |
 

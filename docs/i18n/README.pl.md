@@ -50,7 +50,7 @@ Znajduje się między Twoim kodem a AI, czyta wszystko i przekazuje tylko te cz�
 |---|---|---|
 | 🐍 **Python** (pip) — *zalecane* | `pip install -U entroly` | Wszystko: narzędzie CLI, serwer edytora AI, biblioteka |
 | 📦 **Node / npm** | `npm install -g entroly` | Ten sam silnik, bez Pythona |
-| 🦀 **Rust** (kompilacja ze źródeł) | `cd entroly-core && cargo build --release --bin entroly-rs --features proxy` | Jeden samodzielny program |
+| 🦀 **Rust** (kompilacja ze źródeł) | `cd entroly-core && cargo build --release --bin entroly-rs` | Jeden samodzielny program |
 | 🍺 **Homebrew** | `brew install juyterman1000/entroly/entroly` | Narzędzie CLI na macOS/Linux |
 | 🐳 **Docker** | `docker pull ghcr.io/juyterman1000/entroly:latest` | Działa w kontenerze |
 

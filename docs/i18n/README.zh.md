@@ -54,7 +54,7 @@ AI 编程助手有记忆限制。把整个代码库交给它，它会变慢、�
 |---|---|---|
 | 🐍 **Python** (pip) — *推荐* | `pip install -U entroly` | 全部功能：命令行工具、AI 编辑器通信服务器和代码库 |
 | 📦 **Node / npm** | `npm install -g entroly` | 同一引擎，无需 Python |
-| 🦀 **Rust**（源码构建） | `cd entroly-core && cargo build --release --bin entroly-rs --features proxy` | 一个独立的程序，无需 Python 或 Node |
+| 🦀 **Rust**（源码构建） | `cd entroly-core && cargo build --release --bin entroly-rs` | 一个独立的程序，无需 Python 或 Node |
 | 🍺 **Homebrew** | `brew install juyterman1000/entroly/entroly` | macOS/Linux 上的命令行工具 |
 | 🐳 **Docker** | `docker pull ghcr.io/juyterman1000/entroly:latest` | 在容器中运行，无需在机器上安装任何东西 |
 
