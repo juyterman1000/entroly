@@ -1,15 +1,16 @@
-# Privacy Policy
+# Privacy boundaries (research project)
 
 ## Local execution versus data collection
 
-Entroly is installable software. Its context optimization, indexing and
+Entroly is a learning and research software project. Its context optimization, indexing and
 verification necessarily compute on inputs in the operator's environment.
 That local computation is not a transfer to the Entroly project. The standalone
 Python compression SDK no longer automatically records usage or savings in a
 local tracker. It does not require an Entroly-hosted inference or analytics
 service. Other runtime paths still have storage and configured network
-boundaries, described below. A statement about the number of customers or
-absence of deployed services cannot be established from source code alone.
+boundaries, described below. The engineering target is transient local computation
+without independent collection, persistence or transmission of input data.
+That target is not yet established by source or runtime evidence.
 
 Local indexing, context selection, and deterministic verification run on your
 machine. The standalone Rust binary no longer has a provider forwarding server.
@@ -25,7 +26,7 @@ error, and `ENTROLY_NO_DOCKER=1` runs the installed engine instead. No other
 subcommand reaches it — every other token routes to the local CLI, and a bare
 `entroly` under an MCP host starts the local server directly.
 
-The table below is the complete list of recipients;
+The table below lists known recipients;
 `scripts/check_egress_disclosure.py` fails the build if the runtime gains a
 destination this policy does not name.
 
@@ -72,7 +73,7 @@ deployed service. An operator must retire any existing collector deployment and
 handle historical data according to its retention/deletion obligations.
 
 This is not an end-to-end zero-retention certification. The separate local
-local aggregate accounting, recovery, logging, learning, and provider surfaces
+aggregate accounting, recovery, logging, learning, and provider surfaces
 described here remain subject to audit.
 
 The former per-request SQLite usage ledger and its CLI query/export command

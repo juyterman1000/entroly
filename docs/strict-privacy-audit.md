@@ -5,7 +5,7 @@ certification. Product health telemetry, event capture, consent/pseudonym
 management, uninstall survey, collector implementation/deployment, public
 community polling and both OpenTelemetry exporters are removed from source.
 Public registry downloads may still be queried by a developer tooling script;
-they are not Entroly customer runtime observations.
+they are not runtime input observations.
 
 Run from a full checkout:
 
@@ -17,7 +17,7 @@ python scripts/audit_privacy_sources.py > privacy-source-inventory.json
 The scan enumerates **all Git-tracked files**, walks every UTF-8 text line (including Python, Rust, JavaScript, TypeScript, Java, Kotlin, shell, PowerShell, Ruby, Go, HTML, notebooks, manifests and deployment configuration), reports
 source locations for candidate network, persistence, collection, logging,
 process/FFI boundaries, and checks Python parse status. It does not read runtime
-files or collect customer data. It cannot establish reachability, indirect
+files or collect runtime input data. It cannot establish reachability, indirect
 calls, native dependency behavior, transitive SDK exports, or absence of data
 retention. Treat the inventory as the queue for line-by-line semantic review,
 not the review itself. A separate CI job runs it on the exact PR checkout. Binary/non-UTF-8 files are explicitly inventoried, not silently ignored.
@@ -28,27 +28,26 @@ Python SDK compression and message compression no longer call the automatic
 savings tracker. Synthetic regression tests check that these entry points do
 not access the tracker or create entries under the isolated Entroly directory.
 This removes an unnecessary accounting side effect; it does not remove the
-computation on inputs required for compression. No claim about actual
-installations, customers, or historical data is inferred from source.
+computation on inputs required for compression. No claim about actual installations or historical data is inferred from source.
 
 ## Remaining blockers to strict zero retention
 
 - Existing local value and optimization ledgers, activity logs, feedback and RAVS journals,
   source indexes, vaults, checkpoints, exact recovery stores and receipts may
-  retain user data. Rework or remove each persistent path; do not conflate a
+  retain runtime input data. Rework or remove each persistent path; do not conflate a
   retention pruner with a data producer (Rust telemetry.rs currently prunes
   local JSONL).
 - Notifications and external verification can transmit data. Review Python and WASM paths.
   The former Python and JavaScript federation implementation, transport and activation surfaces have been removed.
-- Provider traffic is the operator's authorized model traffic, not Entroly
-  analytics; a provider's retention policy is outside Entroly's control.
+- Provider forwarding is outside the strict local-computation target and must
+  be removed. A provider's retention policy is outside Entroly's control.
 - Local and configured metrics endpoints are not the removed OTEL exporters.
   Their retention/scraping and dashboard behavior require separate review.
 - Historical artifacts, previously deployed collectors, existing data and old
   installed releases are not deleted by a source-code PR.
 - JavaScript/WASM bindings, deployment configuration, package dependencies and
   real runtime network/filesystem canary tests are also required before any
-  product-wide claim.
+  project-wide claim.
 
 The stateless reasoning governor is a separate PR. It never needs these
 analytics services. Integrate only through a content-free, caller-owned

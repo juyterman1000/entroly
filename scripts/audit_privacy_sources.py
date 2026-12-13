@@ -2,7 +2,7 @@
 
 Every tracked file is enumerated. UTF-8 text is scanned line by line; binary
 and non-UTF-8 files require explicit review, not silent exclusion. Lexical
-candidates are leads, not findings or a guarantee. No customer runtime data
+candidates are leads, not findings or a guarantee. No runtime input data
 is opened, collected, or sent by this repository audit.
 """
 from __future__ import annotations

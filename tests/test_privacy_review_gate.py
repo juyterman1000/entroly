@@ -1,4 +1,4 @@
-"""Synthetic tests for the privacy-review gate, never customer data."""
+"""Synthetic tests for the privacy-review gate, never runtime input data."""
 import hashlib
 import importlib.util
 import json
