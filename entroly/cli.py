@@ -4798,15 +4798,7 @@ def cmd_doctor(args):
         else:
             print(f"  {C.RED}x{C.RESET} Hallucination modules with external calls: {halu_external}")
 
-        # 4. Check federation is OFF by default
-        privacy_total += 1
-        fed_default = os.environ.get("ENTROLY_FEDERATION", "0")
-        if fed_default != "1":
-            print(f"  {C.GREEN}+{C.RESET} Federation is OFF by default (ENTROLY_FEDERATION={fed_default})")
-            privacy_passed += 1
-        else:
-            print(f"  {C.YELLOW}!{C.RESET} Federation is ON (ENTROLY_FEDERATION=1) — DP-noised weights may be shared")
-
+        # Federated learning is removed; there is no enable switch.
         # 4b. Check RAVS model routing is opt-in
         privacy_total += 1
         ravs_router = os.environ.get("ENTROLY_RAVS_ROUTER", "0")

@@ -57,7 +57,6 @@ _DISPLAY_SAFE_PATHS = frozenset(
         "/api/control/repos",
         "/api/control/learning",
         "/api/control/privacy",
-        "/api/control/federation",
         "/api/control/context/last",
         "/api/control/logs",
     }

@@ -4,7 +4,6 @@
  *
  * Background daemon that orchestrates:
  *   1. Dreaming Loop — idle-time weight optimization via self-play
- *   2. Federation — contribute + merge global weights via GitHub
  *
  * Mirrors the Python EvolutionDaemon but adapted for Node.js event loop.
  *
@@ -157,45 +156,11 @@ class EvolutionDaemon {
     // Dreaming
     this._dreaming = new DreamingLoop(this._journal);
 
-    // Federation (lazy loaded)
-    this._federation = null;
-    this._transport = null;
-    this._federationCycleCounter = 0;
-
     // State
     this._timer = null;
     this._stats = {
       dreamCycles: 0,
-      federationContributions: 0,
-      federationMerges: 0,
     };
-  }
-
-  /**
-   * Initialize federation (call after construction).
-   */
-  async initFederation() {
-    try {
-      const { FederationClient, GitHubTransport } = require('./federation');
-      this._federation = new FederationClient({ dataDir: this._checkpointDir });
-
-      if (this._federation.enabled) {
-        this._transport = new GitHubTransport();
-
-        // Sync on startup
-        try {
-          const packets = await this._transport.pull(48);
-          let saved = 0;
-          for (const packet of packets) {
-            if (this._federation.saveContribution(packet)) saved++;
-          }
-          if (saved > 0) {
-            this._federation.mergeGlobal();
-            this._stats.federationMerges++;
-          }
-        } catch {}
-      }
-    } catch {}
   }
 
   /** Record user activity — resets dreaming idle timer. */
@@ -235,7 +200,7 @@ class EvolutionDaemon {
    * Execute one daemon cycle.
    */
   runOnce() {
-    const result = { dream: null, federation: null };
+    const result = { dream: null };
 
     // ── Phase 1: Dreaming ──
     if (this._dreaming.shouldDream()) {
@@ -254,11 +219,6 @@ class EvolutionDaemon {
           } catch {}
         }
 
-        // ── Phase 2: Federation ──
-        if (dreamResult.improvements > 0 && this._federation && this._federation.enabled) {
-          this._federationCycleCounter++;
-          this._handleFederation(dreamResult);
-        }
       }
     }
 
@@ -280,52 +240,6 @@ class EvolutionDaemon {
       } catch {}
     }
     return { ...DEFAULTS };
-  }
-
-  /** @private */
-  _handleFederation(dreamResult) {
-    if (!this._federation || !this._transport) return;
-
-    try {
-      // Contribute improved weights
-      const w = dreamResult.bestWeights;
-      const packet = this._federation.contribute(
-        'js_project', // archetype
-        w,
-        this._journal.count(),
-        Math.min(1.0, this._journal.count() / 20),
-      );
-
-      if (packet && this._transport.canWrite) {
-        // Async push — fire and forget
-        this._transport.push(packet).then(ok => {
-          if (ok) this._stats.federationContributions++;
-        }).catch(() => {});
-      }
-
-      // Merge global every 10 cycles
-      if (this._federationCycleCounter % 10 === 0) {
-        this._transport.pull(48).then(packets => {
-          let saved = 0;
-          for (const p of packets) {
-            if (this._federation.saveContribution(p)) saved++;
-          }
-          if (saved > 0) {
-            this._federation.mergeGlobal();
-            this._stats.federationMerges++;
-
-            // Apply merged weights
-            const global = this._federation.getGlobalWeights('js_project');
-            if (global && this._engine) {
-              const gw = global.weights;
-              try {
-                this._engine.set_weights(gw.w_r, gw.w_f, gw.w_s, gw.w_e);
-              } catch {}
-            }
-          }
-        }).catch(() => {});
-      }
-    } catch {}
   }
 
   get stats() { return { ...this._stats, dreaming: this._dreaming.stats }; }

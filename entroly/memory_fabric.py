@@ -542,12 +542,6 @@ class MemoryFabric:
         layers.extend(
             [
                 MemoryLayer(
-                    "federation",
-                    "optional",
-                    "privacy-preserving shared learning",
-                    "FederationClient shares noised archetype weights when enabled.",
-                ),
-                MemoryLayer(
                     "receipts_witness",
                     "active",
                     "trust and audit layer",

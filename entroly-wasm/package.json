@@ -39,7 +39,6 @@
     "js/gateways.js",
     "js/vault_observer.js",
     "js/distill.js",
-    "js/federation.js",
     "js/evolution_daemon.js",
     "js/trust_engine.js",
     "js/trust_engine.d.ts",
