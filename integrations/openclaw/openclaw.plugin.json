@@ -6,7 +6,6 @@
   },
   "name": "Entroly Context Engine",
   "description": "Context Assurance and context engineering for every OpenClaw model route, using your own provider authentication, with protected blocks and recovery delegation.",
-  "icon": "https://raw.githubusercontent.com/juyterman1000/entroly/main/docs/assets/entroly_wordmark.svg",
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
