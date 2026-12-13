@@ -862,7 +862,9 @@ def configure_cursor_hook(
 VOLATILE_GIT_TIMEOUT_SECONDS = 1.5
 
 
-def _git_value(project_dir: Path, *args: str, strip_output: bool = True) -> str | None:
+def _git_value(
+    project_dir: Path, *args: str, strip_output: bool = True, allow_empty: bool = False
+) -> str | None:
     """One git invocation, or None. Never raises, never blocks past the timeout.
 
     ``strip_output`` must be False for ``status --porcelain``. Its status field
@@ -886,7 +888,16 @@ def _git_value(project_dir: Path, *args: str, strip_output: bool = True) -> str 
     if completed.returncode != 0:
         return None
     out = completed.stdout
-    return (out.strip() if strip_output else out.rstrip("\r\n")) or None
+    value = out.strip() if strip_output else out.rstrip("\r\n")
+    # `allow_empty` exists because empty output is a real answer for some
+    # commands and an absent one for others. `git status --porcelain` prints
+    # nothing on a clean worktree, so collapsing "" to None reported a clean
+    # checkout as "git could not answer" -- the exact conflation
+    # `_modified_tracked_paths` documents it must not make. Caught by CI,
+    # which checks out clean; a dirty working tree never shows it.
+    if not value and not allow_empty:
+        return None
+    return value
 
 
 def _safe_path(path: str) -> str:
@@ -934,7 +945,9 @@ def _modified_tracked_paths(project_dir: Path) -> list[str] | None:
     the two durable records and the successor-facing notice -- is then safe by
     construction, and a future consumer cannot forget to redact.
     """
-    porcelain = _git_value(project_dir, "status", "--porcelain", strip_output=False)
+    porcelain = _git_value(
+        project_dir, "status", "--porcelain", strip_output=False, allow_empty=True
+    )
     if porcelain is None:
         return None
     paths: list[str] = []

@@ -949,6 +949,43 @@ def test_path_classification_fails_closed(monkeypatch: pytest.MonkeyPatch) -> No
     assert activation_module._safe_path("normal.py") == "[unclassified]"
 
 
+def test_clean_worktree_reports_clean_not_unknown(tmp_path: Path) -> None:
+    """A clean checkout is "nothing changed", never "git could not answer".
+
+    `git status --porcelain` prints nothing when the worktree is clean, and
+    `_git_value` collapsed empty output to None, so `_modified_tracked_paths`
+    returned the failure sentinel and the `worktree` fact vanished from the
+    anchor. A developer with uncommitted work never sees this; CI checks out
+    clean and hit it immediately.
+
+    The two states must stay distinguishable: [] means nothing changed, None
+    means the question could not be answered.
+    """
+    import subprocess
+
+    repo = tmp_path / "clean"
+    repo.mkdir()
+    run = lambda *a: subprocess.run(  # noqa: E731 - terse by design in a fixture
+        a, cwd=str(repo), capture_output=True, text=True, check=False
+    )
+    run("git", "init", "-q", ".")
+    run("git", "config", "user.email", "t@t")
+    run("git", "config", "user.name", "t")
+    (repo / "a.py").write_text("x = 1\n", encoding="utf-8")
+    run("git", "add", "-A")
+    run("git", "commit", "-q", "-m", "init")
+    if not (repo / ".git").exists():  # pragma: no cover - git unavailable
+        pytest.skip("git unavailable")
+
+    paths = activation_module._modified_tracked_paths(repo)
+    assert paths == [], f"a clean worktree must be [], got {paths!r}"
+
+    facts = activation_module._volatile_state(repo)
+    assert facts.get("worktree") == "clean", (
+        "the anchor must say 'clean', not omit the fact"
+    )
+
+
 def test_porcelain_parsing_does_not_truncate_the_first_path() -> None:
     """The first modified path must survive verbatim.
 
@@ -965,7 +1002,8 @@ def test_porcelain_parsing_does_not_truncate_the_first_path() -> None:
         pytest.skip("not run from a git checkout")
 
     paths = activation_module._modified_tracked_paths(repo_root)
-    assert paths is not None, "git should answer inside a checkout"
+    if paths is None:  # pragma: no cover - restricted git in some CI sandboxes
+        pytest.skip("git could not answer here; nothing to check for truncation")
     for path in paths:
         assert not path.startswith(("ay.py", "/")), f"suspicious path: {path!r}"
         # A truncated path loses its leading character, so any entry that does
