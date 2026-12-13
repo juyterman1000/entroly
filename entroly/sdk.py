@@ -40,41 +40,6 @@ from .universal_compress import (
 )
 
 
-def _track_savings(before_tokens: int, after_tokens: int, label: str) -> None:
-    """Record SDK compression value to the shared telemetry sink so the
-    dashboard reflects SDK-only users (previously a hard blank). Strictly
-    fail-open: telemetry must NEVER affect compress() output or raise.
-
-    SDK reductions are classified as local-only: Entroly cannot prove the
-    compressed result was sent to a paid provider, so no dollar savings are
-    claimed for this path."""
-    try:
-        before = max(0, int(before_tokens))
-        after = max(0, int(after_tokens))
-        saved = max(0, before - after)
-    except (TypeError, ValueError, OverflowError):
-        return
-
-    if saved <= 0:
-        return
-    try:
-        from .value_tracker import get_tracker
-
-        tracker = get_tracker()
-        tracker.record(
-            tokens_saved=saved,
-            model="",
-            optimized=True,
-            source="sdk",
-        )
-        tracker.record_event(
-            "compress", f"SDK {label}: saved {saved:,} tokens",
-            source="sdk", tokens_saved=saved,
-        )
-    except Exception:  # noqa: BLE001 — telemetry is best-effort only
-        pass
-
-
 def _ensure_non_empty(
     out: str,
     original: str,
@@ -484,7 +449,6 @@ def compress(
     out = _ensure_non_empty(out, content, budget, ratio)
     out = _enforce_budget(out, budget)
     out = _guard_against_inflation(out, content)
-    _track_savings(current_tokens, count_tokens(out), "compress")
     return out
 
 
@@ -1026,7 +990,6 @@ def compress_messages(
     # A relative target below 1 lowers ``budget`` above, so explicitly
     # requested compression still proceeds.
     if source_tokens <= budget:
-        _track_savings(source_tokens, source_tokens, "messages")
         return messages
 
     query = _infer_compression_query(messages)
@@ -1048,7 +1011,6 @@ def compress_messages(
     # Estimate total tokens
     total_tokens = _message_tokens(messages)
     if total_tokens <= budget:
-        _track_savings(source_tokens, total_tokens, "messages")
         return messages  # Already within budget
 
     # Adaptive preserve_last_n: shrink if there aren't enough
@@ -1074,7 +1036,6 @@ def compress_messages(
             query=query,
             profile=profile,
         )
-        _track_savings(source_tokens, _message_tokens(compressed_all), "messages")
         return compressed_all
 
     if not older:
@@ -1085,7 +1046,6 @@ def compress_messages(
             query=query,
             profile=profile,
         )
-        _track_savings(source_tokens, _message_tokens(compressed_all), "messages")
         return compressed_all
 
     # Compute per-message compression ratio. Instruction messages are kept
@@ -1201,7 +1161,6 @@ def compress_messages(
         result[index] = message
 
     result.extend(recent)
-    _track_savings(source_tokens, _message_tokens(result), "messages")
     return result
 
 

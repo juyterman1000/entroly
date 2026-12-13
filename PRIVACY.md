@@ -1,5 +1,16 @@
 # Privacy Policy
 
+## Local execution versus data collection
+
+Entroly is installable software. Its context optimization, indexing and
+verification necessarily compute on inputs in the operator's environment.
+That local computation is not a transfer to the Entroly project. The standalone
+Python compression SDK no longer automatically records usage or savings in a
+local tracker. It does not require an Entroly-hosted inference or analytics
+service. Other runtime paths still have storage and configured network
+boundaries, described below. A statement about the number of customers or
+absence of deployed services cannot be established from source code alone.
+
 Local indexing, context selection, and deterministic verification run on your
 machine. Cloud-provider requests and explicitly enabled integrations can transmit
 data. Product-health telemetry, surveys, and OpenTelemetry exporters have been

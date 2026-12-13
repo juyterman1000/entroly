@@ -22,6 +22,15 @@ calls, native dependency behavior, transitive SDK exports, or absence of data
 retention. Treat the inventory as the queue for line-by-line semantic review,
 not the review itself. A separate CI job runs it on the exact PR checkout.
 
+## Operator-side computation is not project-side collection
+
+Python SDK compression and message compression no longer call the automatic
+savings tracker. Synthetic regression tests check that these entry points do
+not access the tracker or create entries under the isolated Entroly directory.
+This removes an unnecessary accounting side effect; it does not remove the
+computation on inputs required for compression. No claim about actual
+installations, customers, or historical data is inferred from source.
+
 ## Remaining blockers to strict zero retention
 
 - Existing local usage/value ledgers, activity logs, feedback and RAVS journals,

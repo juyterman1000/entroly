@@ -8,8 +8,8 @@ to each so it cannot silently come back:
      Guard: test_reader_goes_live_on_external_write.
   2. Python ignored ENTROLY_DIR while npm honored it → split files.
      Guard: test_entroly_dir_is_honored.
-  3. SDK / npm producers never recorded.
-     Guard: test_sdk_compress_records_value (+ node test, gated).
+  3. Python SDK compression must not automatically record usage.
+     Guard: test_sdk_compress_does_not_record_value. Node behavior is separate.
   4. Dashboard rendered blank when no in-process engine.
      Guard: test_snapshot_not_blank_without_engine.
 
@@ -130,25 +130,23 @@ def test_v2_migration_preserves_history(fresh_dir):
     assert t._data["version"] == vt.ValueTracker._SCHEMA_VERSION
 
 
-def test_sdk_compress_records_value(fresh_dir):
+def test_sdk_compress_does_not_record_value(fresh_dir, monkeypatch):
     d, vt = fresh_dir
     import entroly.sdk as sdk
     importlib.reload(sdk)
-    big = ("The quick brown fox jumps over the lazy dog. " * 400)
-    sdk.compress(big, budget=200)
-    lt = vt.ValueTracker(d).get_lifetime()
-    assert lt["tokens_saved"] > 0, "SDK producer must feed the sink"
-    assert lt["requests_optimized"] >= 1
-    assert lt["local_tokens_reduced"] == lt["tokens_saved"]
-    assert lt["local_operations"] >= 1
-    assert lt["provider_tokens_saved"] == 0
-    assert lt["provider_cost_avoided_usd"] == 0.0
-    assert lt["cost_saved_usd"] == 0.0
 
-    receipt = vt.ValueTracker(d).get_value_receipt()
-    assert receipt["local_operations"]["tokens_reduced"] > 0
-    assert receipt["local_operations"]["dollar_claimed_usd"] == 0.0
-    assert receipt["provider_path"]["modeled_input_cost_avoided_usd"] == 0.0
+    def forbidden(*args, **kwargs):
+        pytest.fail("SDK compression must not access automatic accounting")
+
+    monkeypatch.setattr(vt, "get_tracker", forbidden)
+    before = sorted(p.relative_to(d) for p in d.rglob("*"))
+    text = "The quick brown fox jumps over the lazy dog. " * 400
+    assert isinstance(sdk.compress(text, budget=200), str)
+    assert isinstance(
+        sdk.compress_messages([{"role": "user", "content": text}], budget=200),
+        list,
+    )
+    assert sorted(p.relative_to(d) for p in d.rglob("*")) == before
 
 
 def test_value_receipt_separates_provider_and_local_evidence(fresh_dir):
