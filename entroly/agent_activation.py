@@ -1192,10 +1192,6 @@ def run_hook(
     """Run one deterministic host activation and return host hook JSON."""
 
     event = _hook_event(payload)
-    query = _prompt(payload)
-    project_dir = _project_dir(payload)
-    resolved_host = _infer_host(payload, host)
-    root = state_dir or _default_state_dir()
 
     if event in SESSION_END_EVENTS | SESSION_START_EVENTS | COMPACTION_EVENTS:
         if event in COMPACTION_EVENTS:
@@ -1211,6 +1207,11 @@ def run_hook(
             "hookSpecificOutput": {"hookEventName": event, "additionalContext": notice},
             "suppressOutput": True,
         }
+    query = _prompt(payload)
+    project_dir = _project_dir(payload)
+    resolved_host = _infer_host(payload, host)
+    root = state_dir or _default_state_dir()
+
     if query and not _claim_turn(payload, event, query, project_dir, root):
         # Another registration of this hook (for example the Cursor project
         # hook beside the Claude Code plugin hook, both loaded by Claude Code)
