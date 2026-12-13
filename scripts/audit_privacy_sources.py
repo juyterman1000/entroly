@@ -63,7 +63,7 @@ REMOVED = (
     "FederationClient", "GitHubTransport", "ENTROLY_FEDERATION",
     "UsageLedger", "OptimizationLedger",
     "SlackGateway", "DiscordGateway", "TelegramGateway", "ReliableEventDispatcher",
-    "EventDeliveryStore",
+    "EventDeliveryStore", "startAutotuneDaemon", "optimizeFromJournal",
 )
 REMOVED_PATHS = (
     "entroly/product_telemetry.py", "entroly/telemetry_collector.py",

@@ -17,7 +17,6 @@ const { WasmEntrolyEngine } = require('../pkg/entroly_wasm');
 const { EntrolyConfig } = require('./config');
 const { autoIndex } = require('./auto_index');
 const { EntrolyMCPServer } = require('./server');
-const { runAutotune } = require('./autotune');
 const { getTracker } = require('./value_tracker');
 const {
   activationStatus,
@@ -280,17 +279,6 @@ function cmdStatus() {
   console.log(`  Checkpoint: ${config.checkpointDir}`);
 }
 
-function cmdAutotune(args) {
-  const iterations = parseInt(args[0] || '100', 10);
-  const benchOnly = args.includes('--bench-only');
-  console.log(banner());
-  console.log();
-  console.log(`  ${C.BOLD}Autotune${C.RESET} — autonomous self-tuning loop`);
-  console.log(`  Iterations: ${iterations}${benchOnly ? ' (bench-only)' : ''}`);
-  console.log();
-  runAutotune(iterations, 5000, benchOnly);
-}
-
 function optionValue(args, name, fallback) {
   const index = args.indexOf(name);
   return index >= 0 && index + 1 < args.length ? args[index + 1] : fallback;
@@ -354,7 +342,6 @@ function cmdHelp() {
   console.log(`    ${C.CYAN}stats${C.RESET}      Show session statistics`);
   console.log(`    ${C.CYAN}value${C.RESET}      Show evidence-classified context value`);
   console.log(`    ${C.CYAN}status${C.RESET}     Check environment status`);
-  console.log(`    ${C.CYAN}autotune${C.RESET}   Run autonomous self-tuning (args: [iterations] [--bench-only])`);
   console.log(`    ${C.CYAN}activation${C.RESET} Run or inspect deterministic host-hook activation`);
   console.log(`    ${C.CYAN}clean${C.RESET}      Clear cached state`);
   console.log();
@@ -378,7 +365,6 @@ switch (cmd) {
   case 'demo': cmdDemo(); break;
   case 'clean': cmdClean(); break;
   case 'status': cmdStatus(); break;
-  case 'autotune': case 'tune': cmdAutotune(args); break;
   case 'activation': cmdActivation(args); break;
   case '--version': case '-v': console.log(VERSION); break;
   case '--help': case '-h': cmdHelp(); break;

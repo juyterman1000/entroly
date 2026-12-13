@@ -7,7 +7,7 @@
 const { WasmEntrolyEngine, qccr_select } = require('../pkg/entroly_wasm');
 const { EntrolyConfig } = require('./config');
 const { autoIndex, startIncrementalWatcher } = require('./auto_index');
-const { startAutotuneDaemon, FeedbackJournal, TaskProfileOptimizer } = require('./autotune');
+const { applyTaskProfile } = require('./autotune');
 const { VaultManager } = require('./vault');
 const { getTracker } = require('./value_tracker');
 const { EpistemicRouter, BeliefCompiler, VerificationEngine, ChangePipeline, FlowOrchestrator, compileDocs, exportTrainingData } = require('./cogops');
@@ -74,14 +74,6 @@ class EntrolyMCPServer {
     // as pip/MCP/SDK users. Fail-open: never let telemetry break a tool.
     try { this.valueTracker = getTracker(); } catch (_) { this.valueTracker = null; }
 
-    // Feedback journal — persists episodes for cross-session autotune
-    this.feedbackJournal = new FeedbackJournal(this.config.checkpointDir);
-    // Task-conditioned weight profiles (novel: per-task-type optimization)
-    this.taskProfiles = new TaskProfileOptimizer(this.feedbackJournal);
-    this.taskProfiles.optimizeAll(); // warm from existing journal
-    // Track last optimization context for feedback attribution
-    this._lastOptCtx = null;
-
     // CogOps layer — epistemic engine, vault, compiler, verifier, etc.
     const vaultBase = process.env.ENTROLY_VAULT || path.join(process.env.ENTROLY_DIR || path.join(process.cwd(), '.entroly'), 'vault');
     this.vault = new VaultManager(vaultBase);
@@ -132,13 +124,6 @@ class EntrolyMCPServer {
       this._log(`Auto-index failed (non-fatal): ${e.message}`);
     }
 
-    // 3) Start the autotune daemon — hot-reloads weights from tuning_config.json.
-    try {
-      const tid = startAutotuneDaemon(this.engine);
-      if (tid) this._log('Autotune daemon started (hot-reload every 30s)');
-    } catch (e) {
-      this._log(`Autotune: failed to start daemon: ${e.message}`);
-    }
   }
 
   _projectDir(candidate = '') {
@@ -231,7 +216,7 @@ class EntrolyMCPServer {
         this.engine.advance_turn();
         const budget = args.token_budget || this.config.defaultTokenBudget;
         const query = args.query || '';
-        const profile = this.taskProfiles.applyToEngine(this.engine, query);
+        const profile = applyTaskProfile(this.engine, query);
         // ── Query-conditioned selection via QCCR (Rust SSOT) ──
         // Routes npm's optimize_context through the SAME ranking + sentence
         // selection as pip/MCP/SDK (the shared entroly-qccr crate). Any failure
@@ -274,8 +259,6 @@ class EntrolyMCPServer {
             });
           }
         } catch (_) { /* never fail optimization for telemetry */ }
-        const state = this.engine.export_state();
-        this._lastOptCtx = { weights: { w_r: state.w_recency, w_f: state.w_frequency, w_s: state.w_semantic, w_e: state.w_entropy }, selectedSources: (result.selected || []).map(s => s.source).filter(Boolean), selectedCount: result.selected_count || 0, tokenBudget: budget, query, turn: this.turnCounter };
         return result;
       }
 
@@ -289,7 +272,6 @@ class EntrolyMCPServer {
         const idsJson = JSON.stringify(ids);
         const success = args.success !== false;
         if (success) this.engine.record_success(idsJson); else this.engine.record_failure(idsJson);
-        if (this._lastOptCtx) { this.feedbackJournal.log({ ...this._lastOptCtx, reward: success ? 1.0 : -1.0 }); }
         return { status: 'recorded', fragment_ids: ids, outcome: success ? 'success' : 'failure' };
       }
 

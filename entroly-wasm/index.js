@@ -78,7 +78,7 @@ try {
 const { EntrolyConfig } = require('./js/config');
 const { autoIndex, startIncrementalWatcher, estimateTokens } = require('./js/auto_index');
 const { EntrolyMCPServer } = require('./js/server');
-const { runAutotune, startAutotuneDaemon, TaskProfileOptimizer, FeedbackJournal } = require('./js/autotune');
+const { optimize: optimizeFeedbackSamples, profileForQuery } = require('./js/autotune');
 const { ValueTracker, EVOLUTION_TAX_RATE, estimateCost } = require('./js/value_tracker');
 const { exportPromoted: exportAgentSkills } = require('./js/agentskills_export');
 const { VaultObserver } = require('./js/vault_observer');
@@ -213,11 +213,9 @@ module.exports = {
   // MCP Server
   EntrolyMCPServer,
 
-  // Autotune + Task-Conditioned Profiles
-  runAutotune,
-  startAutotuneDaemon,
-  TaskProfileOptimizer,
-  FeedbackJournal,
+  // Stateless optimization over caller-supplied numeric samples
+  optimizeFeedbackSamples,
+  profileForQuery,
 
   // Provider-classified evolution budget (C_spent ≤ τ·S_provider(t))
   ValueTracker,

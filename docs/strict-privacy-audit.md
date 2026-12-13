@@ -96,3 +96,11 @@ checkpoint module and its package exports are removed. This does not remove
 separate activation caches, feedback journals, vaults, Work Graph stores,
 or Python checkpoint paths; those remain blockers. Old files are not read
 or automatically deleted by this removal.
+
+The JavaScript/WASM automatic feedback journal, on-disk configuration updates,
+background autotuning and cross-session query/source capture have been removed.
+Reward-weighted regression, exploration and task priors are available as local
+functions with explicit ordered numeric samples; no learned profile is retained
+by those functions. The former background dreaming loop is replaced by a pure
+caller-invoked numerical cycle. Other runtime state, including Python learning
+paths, remains subject to review.
