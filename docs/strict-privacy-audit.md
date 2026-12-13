@@ -87,3 +87,10 @@ is completed**. Passing the gate would establish review-attestation completeness
 not proof of no retention or transmission. Runtime canary tests and independent
 review of dependency/binary behavior are still necessary. No claim of 100% privacy
 is made by the tool, even with complete attestations.
+
+The JavaScript/WASM CLI and MCP server no longer load or write the legacy
+compressed engine index or checkpoint files, including at shutdown. The
+checkpoint module and its package exports are removed. This does not remove
+separate activation caches, feedback journals, vaults, Work Graph stores,
+or Python checkpoint paths; those remain blockers. Old files are not read
+or automatically deleted by this removal.

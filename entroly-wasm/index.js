@@ -77,7 +77,6 @@ try {
 }
 const { EntrolyConfig } = require('./js/config');
 const { autoIndex, startIncrementalWatcher, estimateTokens } = require('./js/auto_index');
-const { CheckpointManager, persistIndex, loadIndex } = require('./js/checkpoint');
 const { EntrolyMCPServer } = require('./js/server');
 const { runAutotune, startAutotuneDaemon, TaskProfileOptimizer, FeedbackJournal } = require('./js/autotune');
 const { ValueTracker, EVOLUTION_TAX_RATE, estimateCost } = require('./js/value_tracker');
@@ -211,11 +210,6 @@ module.exports = {
   autoIndex,
   startIncrementalWatcher,
   estimateTokens,
-
-  // State persistence
-  CheckpointManager,
-  persistIndex,
-  loadIndex,
 
   // MCP Server
   EntrolyMCPServer,

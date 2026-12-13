@@ -68,7 +68,7 @@ REMOVED_PATHS = (
     "entroly/provider_usage_otel.py", "entroly/proxy_value_otel.py",
     "entroly/federation.py", "entroly-wasm/js/federation.js",
     "entroly/optimization_ledger.py", "entroly/memory_cli.py",
-    "entroly-core/src/proxy.rs",
+    "entroly-core/src/proxy.rs", "entroly-wasm/js/checkpoint.js",
 )
 BINARY_EXTENSIONS = {
     ".png", ".gif", ".webp", ".ico", ".mp4", ".webm", ".jar",

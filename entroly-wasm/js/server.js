@@ -6,7 +6,6 @@
 
 const { WasmEntrolyEngine, qccr_select } = require('../pkg/entroly_wasm');
 const { EntrolyConfig } = require('./config');
-const { CheckpointManager, persistIndex, loadIndex } = require('./checkpoint');
 const { autoIndex, startIncrementalWatcher } = require('./auto_index');
 const { startAutotuneDaemon, FeedbackJournal, TaskProfileOptimizer } = require('./autotune');
 const { VaultManager } = require('./vault');
@@ -27,8 +26,8 @@ const path = require('path');
 const fs = require('fs');
 
 const PUBLIC_TOOLS = new Set([
-  'checkpoint_state', 'get_stats', 'optimize_context', 'recall_relevant',
-  'remember_fragment', 'resume_state', 'verify_response',
+  'get_stats', 'optimize_context', 'recall_relevant',
+  'remember_fragment', 'verify_response',
   'work_capabilities', 'work_state', 'work_claim', 'work_resume', 'work_acknowledge_recovery',
   'work_handoff', 'work_pending_handoffs', 'work_record_review', 'work_reviews',
 ]);
@@ -83,14 +82,6 @@ class EntrolyMCPServer {
     // Track last optimization context for feedback attribution
     this._lastOptCtx = null;
 
-    // Checkpoint manager
-    this.checkpointMgr = new CheckpointManager(
-      this.config.checkpointDir, this.config.autoCheckpointInterval
-    );
-
-    // Index path for persistent repo-level indexing
-    this.indexPath = path.join(this.config.checkpointDir, 'index.json.gz');
-
     // CogOps layer — epistemic engine, vault, compiler, verifier, etc.
     const vaultBase = process.env.ENTROLY_VAULT || path.join(process.env.ENTROLY_DIR || path.join(process.cwd(), '.entroly'), 'vault');
     this.vault = new VaultManager(vaultBase);
@@ -103,9 +94,7 @@ class EntrolyMCPServer {
     this.flowOrchestrator = new FlowOrchestrator(this.vault, this.epistemicRouter, this.beliefCompiler, this.verifier, this.changePipe, this.sourceDir);
     this.workspaceListener = new WorkspaceChangeListener(this.vault, this.beliefCompiler, this.verifier, this.changePipe, this.sourceDir);
 
-    // Persistent index loads LAZILY (first tool use / deferred warm-up) so
-    // construction and the MCP handshake stay instant — never block the client's
-    // ~5-10s connect window on a cold index read. npm twin of the pip/MCP fix.
+    // The in-process index is initialized only on the first tool call.
     this._indexLoaded = false;
 
     this._buffer = '';
@@ -114,7 +103,7 @@ class EntrolyMCPServer {
 
   _log(msg) { process.stderr.write(`${new Date().toISOString()} [entroly] ${msg}\n`); }
 
-  // Lazily perform the full one-time warm-up (persisted index load + auto-index
+  // Lazily perform the full one-time warm-up (auto-index
   // + background daemons) on the calling thread. Idempotent: the FIRST tool call
   // pays this cost; every later call is an instant no-op.
   //
@@ -131,18 +120,7 @@ class EntrolyMCPServer {
     if (this._indexLoaded) return;
     this._indexLoaded = true; // set before work so a throw cannot cause re-entry
 
-    // 1) Restore the persisted index BEFORE auto-index — auto-index skips when
-    //    the engine already has fragments, and a later load would otherwise
-    //    overwrite freshly ingested state.
-    try {
-      if (loadIndex(this.engine, this.indexPath)) {
-        this._log(`Loaded persistent index: ${this.engine.fragment_count()} fragments`);
-      }
-    } catch (e) {
-      this._log(`Index load failed (non-fatal): ${e.message}`);
-    }
-
-    // 2) Auto-index the project (internally skips when already warm) and start
+    // Auto-index the project (internally skips when already warm) and start
     //    the incremental file watcher.
     try {
       const result = autoIndex(this.engine);
@@ -195,8 +173,6 @@ class EntrolyMCPServer {
       { name: 'record_outcome', description: 'Record whether selected fragments led to success/failure (RL feedback).', inputSchema: { type: 'object', properties: { fragment_ids: { type: 'string', description: 'Comma-separated fragment IDs' }, success: { type: 'boolean', description: 'True if output was good', default: true } }, required: ['fragment_ids'] } },
       { name: 'explain_context', description: 'Explain why each fragment was included/excluded in last optimization.', inputSchema: { type: 'object', properties: {} } },
       { name: 'get_stats', description: 'Get comprehensive session statistics.', inputSchema: { type: 'object', properties: {} } },
-      { name: 'checkpoint_state', description: 'Save current state for crash recovery.', inputSchema: { type: 'object', properties: { task_description: { type: 'string', default: '' } } } },
-      { name: 'resume_state', description: 'Resume from the latest checkpoint.', inputSchema: { type: 'object', properties: {} } },
       { name: 'analyze_codebase_health', description: 'Analyze codebase health (grade A-F).', inputSchema: { type: 'object', properties: {} } },
       { name: 'security_report', description: 'Session-wide security audit across all ingested fragments.', inputSchema: { type: 'object', properties: {} } },
       { name: 'entroly_dashboard', description: 'Show live value metrics: money saved, performance, bloat prevention, quality.', inputSchema: { type: 'object', properties: {} } },
@@ -300,7 +276,6 @@ class EntrolyMCPServer {
         } catch (_) { /* never fail optimization for telemetry */ }
         const state = this.engine.export_state();
         this._lastOptCtx = { weights: { w_r: state.w_recency, w_f: state.w_frequency, w_s: state.w_semantic, w_e: state.w_entropy }, selectedSources: (result.selected || []).map(s => s.source).filter(Boolean), selectedCount: result.selected_count || 0, tokenBudget: budget, query, turn: this.turnCounter };
-        if (this.checkpointMgr.shouldAutoCheckpoint()) { try { persistIndex(this.engine, this.indexPath); this.checkpointMgr.save({ engine_state: state, turn: this.turnCounter }); } catch {} }
         return result;
       }
 
@@ -323,20 +298,7 @@ class EntrolyMCPServer {
 
       case 'get_stats': {
         const stats = this.engine.stats();
-        stats.checkpoint = this.checkpointMgr.stats();
         return stats;
-      }
-
-      case 'checkpoint_state': {
-        try { persistIndex(this.engine, this.indexPath); const p = this.checkpointMgr.save({ engine_state: this.engine.export_state(), turn: this.turnCounter, task: args.task_description || '' }); return { status: 'checkpoint_saved', path: p }; }
-        catch (e) { return { status: 'error', error: e.message }; }
-      }
-
-      case 'resume_state': {
-        const ckpt = this.checkpointMgr.loadLatest();
-        if (!ckpt) return { status: 'no_checkpoint_found' };
-        if (ckpt.engine_state) this.engine.import_state(JSON.stringify(ckpt.engine_state));
-        return { status: 'resumed', checkpoint_id: ckpt.checkpoint_id, turn: ckpt.turn || 0 };
       }
 
       case 'analyze_codebase_health':
@@ -668,7 +630,7 @@ class EntrolyMCPServer {
 
     // Attach the stdio transport and DO NOT warm up here. The MCP handshake
     // (initialize / tools/list) is answered immediately; the heavy one-time
-    // warm-up (index load + auto-index + daemons) is deferred to the first
+    // warm-up (auto-index + daemons) is deferred to the first
     // actual tool call (handleTool -> _ensureWarm). autoIndex is a synchronous
     // repo scan, so warming on a timer would still block the single-threaded
     // event loop and stall the handshake (the timer can even fire before the
@@ -682,14 +644,11 @@ class EntrolyMCPServer {
     });
     process.stdin.on('end', () => {
       this._log('stdin closed — shutting down');
-      if (this._indexLoaded) { try { persistIndex(this.engine, this.indexPath); } catch {} }
     });
 
-    // Graceful shutdown — only persist if we actually warmed (loaded) the index,
-    // otherwise an early shutdown would overwrite the good index with empty state.
+    // Do not serialize engine state on shutdown.
     process.on('SIGTERM', () => {
-      this._log('Shutdown — persisting state...');
-      if (this._indexLoaded) { try { persistIndex(this.engine, this.indexPath); } catch {} }
+      this._log('Shutdown');
       process.exit(0);
     });
   }
