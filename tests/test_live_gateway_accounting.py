@@ -9,7 +9,6 @@ from entroly.proxy import PromptCompilerProxy
 from entroly.proxy_config import ProxyConfig
 from entroly.usage_ledger import (
     TokenUsage,
-    UsageLedger,
     UsagePricing,
     UsagePricingCatalog,
 )
@@ -41,7 +40,6 @@ def _proxy() -> PromptCompilerProxy:
     proxy._witness_enabled = False
     proxy._witness_analyzer = None
     proxy._enable_passive_feedback = False
-    proxy._usage_ledger = UsageLedger()
     proxy._pricing_catalog = _catalog()
     return proxy
 
@@ -80,19 +78,13 @@ def test_live_json_forward_records_usage_and_cache_observation() -> None:
                 provider="openai",
                 request_id="request-json",
             )
-            event = proxy._usage_ledger.get("request-json")
             assert response.status_code == 200
-            assert event is not None
-            assert event.usage == TokenUsage(
-                uncached_input_tokens=20,
-                cache_read_tokens=80,
-                output_tokens=7,
-            )
-            assert event.cost_micro_usd > 0
-            assert proxy._cache_router.stats()["observed_hits"] == 1
+            assert proxy._live_usage_requests == 1
+            assert proxy._live_uncached_input_tokens == 20
+            assert proxy._live_cache_read_tokens == 80
+            assert proxy._live_output_tokens == 7
         finally:
             await proxy._client.aclose()
-            proxy._usage_ledger.close()
 
     asyncio.run(run())
 
@@ -134,14 +126,12 @@ def test_live_sse_forward_records_terminal_usage_without_rewriting_bytes() -> No
             forwarded = b"".join(
                 [chunk async for chunk in response.body_iterator]
             )
-            event = proxy._usage_ledger.get("request-stream")
             assert forwarded == transcript
-            assert event is not None
-            assert event.usage.cache_read_tokens == 100
-            assert event.usage.output_tokens == 9
+            assert proxy._live_usage_requests == 1
+            assert proxy._live_cache_read_tokens == 100
+            assert proxy._live_output_tokens == 9
         finally:
             await proxy._client.aclose()
-            proxy._usage_ledger.close()
 
     asyncio.run(run())
 
@@ -175,7 +165,6 @@ def test_buffered_witness_stream_ignores_invalid_max_bytes(monkeypatch) -> None:
             assert forwarded == transcript
         finally:
             await proxy._client.aclose()
-            proxy._usage_ledger.close()
 
     asyncio.run(run())
 
@@ -211,7 +200,6 @@ def test_cache_economics_keep_a_large_warm_prefix_on_current_model() -> None:
     assert not allowed
     assert reason == "stay:warm_cache_economics"
     assert proxy._cache_route_stays == 1
-    proxy._usage_ledger.close()
 
 
 def test_cache_economics_switch_when_cold_model_is_materially_cheaper() -> None:
@@ -236,7 +224,6 @@ def test_cache_economics_switch_when_cold_model_is_materially_cheaper() -> None:
     assert allowed
     assert reason == "switch:projected_savings"
     assert proxy._cache_route_switches == 1
-    proxy._usage_ledger.close()
 
 
 def test_cache_economics_fail_closed_when_catalog_is_incomplete() -> None:
@@ -259,76 +246,6 @@ def test_cache_economics_fail_closed_when_catalog_is_incomplete() -> None:
     assert not allowed
     assert reason == "stay:missing_pricing"
     assert proxy._cache_route_blocked_unpriced == 1
-    proxy._usage_ledger.close()
-
-
-def test_usage_ledger_survives_reopen(tmp_path) -> None:
-    path = tmp_path / "usage.sqlite3"
-    pricing = UsagePricing.from_values(
-        input_per_million=3,
-        output_per_million=6,
-        cache_read_per_million=0.3,
-        source="durability-test",
-    )
-    with UsageLedger(path) as ledger:
-        ledger.record_usage(
-            request_id="durable-request",
-            provider="openai",
-            model="gpt-current",
-            usage=TokenUsage(
-                uncached_input_tokens=10,
-                cache_read_tokens=90,
-                output_tokens=5,
-            ),
-            pricing=pricing,
-        )
-
-    with UsageLedger(path) as reopened:
-        event = reopened.get("durable-request")
-        assert event is not None
-        assert event.pricing_source == "durability-test"
-        assert event.usage.cache_read_tokens == 90
-        assert json.loads(json.dumps(reopened.summary()))["requests"] == 1
-
-
-def test_duplicate_provider_observation_is_idempotent_everywhere() -> None:
-    async def run() -> None:
-        proxy = _proxy()
-        body = {
-            "model": "gpt-current",
-            "messages": [
-                {"role": "system", "content": "stable policy"},
-                {"role": "user", "content": "answer this"},
-            ],
-        }
-        payload = {
-            "usage": {
-                "prompt_tokens": 100,
-                "completion_tokens": 7,
-                "prompt_tokens_details": {"cached_tokens": 80},
-            }
-        }
-        try:
-            await proxy._observe_json_usage(
-                body=body,
-                provider="openai",
-                request_id="duplicate-request",
-                payload=payload,
-            )
-            await proxy._observe_json_usage(
-                body=body,
-                provider="openai",
-                request_id="duplicate-request",
-                payload=payload,
-            )
-
-            assert proxy._usage_ledger.summary()["requests"] == 1
-            assert proxy._usage_recorded == 1
-            assert proxy._cache_router.stats()["observed_hits"] == 1
-        finally:
-            proxy._usage_ledger.close()
-
-    asyncio.run(run())
 
 
 def test_url_embedded_model_routing_updates_gemini_target_only() -> None:
@@ -378,38 +295,4 @@ def test_usage_attribution_headers_require_explicit_trust() -> None:
     }
     headers["x-entroly-team"] = "../invalid team"
     assert "team" not in proxy._usage_dimensions(headers)
-    proxy._usage_ledger.close()
 
-
-def test_live_usage_records_trusted_attribution_dimensions() -> None:
-    async def run() -> None:
-        proxy = _proxy()
-        try:
-            await proxy._observe_json_usage(
-                body={
-                    "model": "gpt-current",
-                    "messages": [{"role": "user", "content": "hello"}],
-                },
-                provider="openai",
-                request_id="attributed-request",
-                payload={
-                    "usage": {
-                        "prompt_tokens": 10,
-                        "completion_tokens": 2,
-                    }
-                },
-                usage_dimensions={
-                    "team": "platform",
-                    "project": "gateway",
-                    "tool": "agent",
-                },
-            )
-            assert proxy._usage_ledger.summary(team="platform")["requests"] == 1
-            event = proxy._usage_ledger.get("attributed-request")
-            assert event is not None
-            assert event.project == "gateway"
-            assert event.tool == "agent"
-        finally:
-            proxy._usage_ledger.close()
-
-    asyncio.run(run())

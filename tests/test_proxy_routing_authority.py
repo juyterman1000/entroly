@@ -85,7 +85,6 @@ def _proxy(
     return SimpleNamespace(
         _cache_router=CacheAwareRouter(),
         _pricing_catalog=pricing,
-        _usage_ledger=None,
         _gateway_redaction=GatewayRedactionPolicy(enabled=False),
         _escalation_mode=escalation_mode,
     )

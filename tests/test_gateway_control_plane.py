@@ -14,14 +14,12 @@ from entroly.provider_policy import (
     ProviderTarget,
 )
 from entroly.stable_prefix import CanonicalPrefixBuilder
-from entroly.usage_ledger import UsageLedger, UsagePricing
+from entroly.usage_ledger import UsagePricing
 
 
-def test_control_plane_composes_policy_routing_cache_and_ledger() -> None:
-    ledger = UsageLedger()
+def test_control_plane_composes_policy_routing_cache_and_pricing() -> None:
     control = GatewayControlPlane(
         redaction_policy=GatewayRedactionPolicy(enabled=True),
-        usage_ledger=ledger,
     )
     request = CanonicalGatewayRequest(
         model="primary",
@@ -96,8 +94,7 @@ def test_control_plane_composes_policy_routing_cache_and_ledger() -> None:
     assert event.usage.cache_read_tokens == 1_000
     assert event.cache_delta_micro_usd == 9_000
     assert control.cache_router.get_lease(plan.conversation_id) is not None
-    assert ledger.summary(team="platform")["requests"] == 1
-    ledger.close()
+    assert not hasattr(control, "usage_ledger")
 
 
 def test_same_provider_routed_target_is_first_executable_attempt() -> None:

@@ -3,24 +3,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from entroly.usage_ledger import TokenUsage
-
-
-def test_ledger_cache_read_share_includes_cache_writes():
-    from entroly.usage_ledger import UsageLedger
-
-    with UsageLedger() as ledger:
-        ledger.record_usage(
-            request_id="write-and-read", provider="anthropic", model="test",
-            usage=TokenUsage(uncached_input_tokens=100, cache_read_tokens=800,
-                             cache_write_tokens=100, output_tokens=25),
-            pricing=None,
-        )
-        assert ledger.summary()["cache_hit_token_ratio"] == .8
-
-
 @pytest.mark.parametrize("stream", [False, True])
-def test_proxy_response_usage_reaches_local_ledger(tmp_path, monkeypatch, stream):
+def test_proxy_response_usage_reaches_transient_counters(tmp_path, monkeypatch, stream):
     import asyncio
     import json
 
@@ -55,11 +39,12 @@ def test_proxy_response_usage_reaches_local_ledger(tmp_path, monkeypatch, stream
                     "model": "gpt-6.2-sol", "input": "Hello", "stream": stream,
                 })
                 assert response.status_code == 200
-            summary = proxy._usage_ledger.summary()
-            assert summary["requests"] == 1
-            assert summary["cache_hit_token_ratio"] == .8
+            assert proxy._live_usage_requests == 1
+            assert proxy._live_cache_read_tokens == 800
+            assert proxy._live_uncached_input_tokens == 200
+            assert not hasattr(proxy, "_usage_ledger")
+            assert not (tmp_path / "usage.sqlite3").exists()
         finally:
             await proxy._client.aclose()
-            proxy._usage_ledger.close()
 
     asyncio.run(run())

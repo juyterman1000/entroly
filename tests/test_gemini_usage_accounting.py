@@ -79,29 +79,8 @@ def test_gemini_does_not_guess_thinking_from_total_tokens():
     assert usage.output_tokens == 10
 
 
-def test_legacy_usage_is_not_silently_rewritten_when_thinking_is_reported():
-    from entroly.usage_ledger import UsageLedger, UsagePricing
-
-    pricing = UsagePricing.from_values(
-        input_per_million=2, cache_read_per_million="0.2", output_per_million=4,
-    )
-    with UsageLedger() as ledger:
-        options = dict(request_id="historical", provider="gemini", model="test", pricing=pricing)
-        ledger.record_provider_payload(**options, payload={"usageMetadata": {
-            "promptTokenCount": 1000, "cachedContentTokenCount": 700,
-            "candidatesTokenCount": 80,
-        }})
-        with pytest.raises(ValueError, match="different provider usage"):
-            ledger.record_provider_payload(**options, payload={"usageMetadata": {
-                "promptTokenCount": 1000, "cachedContentTokenCount": 700,
-                "candidatesTokenCount": 80, "thoughtsTokenCount": 920,
-            }})
-        assert ledger.get("historical").cost_micro_usd == 1060
-        assert ledger.summary()["requests"] == 1
-
-
 @pytest.mark.parametrize("stream", [False, True])
-def test_proxy_observers_include_thinking_in_durable_cost(tmp_path, monkeypatch, stream):
+def test_proxy_observers_include_thinking_in_transient_cost(tmp_path, monkeypatch, stream):
     from entroly.proxy import PromptCompilerProxy
     from entroly.proxy_config import ProxyConfig
     from entroly.usage_ledger import UsagePricingCatalog
@@ -121,22 +100,19 @@ def test_proxy_observers_include_thinking_in_durable_cost(tmp_path, monkeypatch,
         "candidatesTokenCount": 80, "thoughtsTokenCount": 920,
     }}
 
-    async def run():
-        for _ in range(2):
-            options = dict(body={"model": "gemini-test"}, provider="gemini", request_id="replayed")
-            if stream:
-                await proxy._observe_stream_usage(
-                    **options, transcript=f"data: {json.dumps(payload)}\n\n".encode(),
-                )
-            else:
-                await proxy._observe_json_usage(**options, payload=payload)
+    costs = []
+    monkeypatch.setattr(proxy, "_debit_session_budget", lambda event: costs.append(event.cost_micro_usd))
 
-    try:
-        asyncio.run(run())
-        summary = proxy._usage_ledger.summary()
-        assert summary["requests"] == 1
-        assert summary["output_tokens"] == 1000
-        assert summary["cost_micro_usd"] == 4740
-        assert proxy._live_output_tokens == 1000
-    finally:
-        proxy._usage_ledger.close()
+    async def run():
+        options = dict(body={"model": "gemini-test"}, provider="gemini", request_id="fixture")
+        if stream:
+            await proxy._observe_stream_usage(
+                **options, transcript=f"data: {json.dumps(payload)}\n\n".encode(),
+            )
+        else:
+            await proxy._observe_json_usage(**options, payload=payload)
+
+    asyncio.run(run())
+    assert costs == [4740]
+    assert proxy._live_output_tokens == 1000
+    assert not (tmp_path / "usage.sqlite3").exists()

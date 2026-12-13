@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 
 from entroly import proxy_traffic_session as attribution
-from entroly.usage_ledger import TokenUsage, UsageEvent, UsageLedger
 
 
 def test_public_contribution_cannot_claim_measured_or_headline_value() -> None:
@@ -67,46 +66,3 @@ def test_headline_role_and_signed_adjustment_invariants() -> None:
         "tokens"
     ] == -40
 
-
-def test_extra_provider_usage_is_request_local_cost_debit() -> None:
-    attribution.clear_attribution_state()
-    state = attribution.AttributionState(request_id="outer-request")
-    ledger = UsageLedger()
-    token = attribution.CURRENT_ATTRIBUTION.set(state)
-    try:
-        assert ledger.record(
-            UsageEvent(
-                request_id="internal-call",
-                provider="openai",
-                model="test-model",
-                usage=TokenUsage(uncached_input_tokens=80, output_tokens=20),
-                cost_micro_usd=2500,
-                cache_savings_micro_usd=0,
-                pricing_source="test-catalog:openai:test-model",
-            )
-        )
-        assert ledger.record(
-            UsageEvent(
-                request_id="outer-request",
-                provider="openai",
-                model="test-model",
-                usage=TokenUsage(uncached_input_tokens=10, output_tokens=5),
-                cost_micro_usd=500,
-                cache_savings_micro_usd=0,
-                pricing_source="test-catalog:openai:test-model",
-            )
-        )
-    finally:
-        attribution.CURRENT_ATTRIBUTION.reset(token)
-        ledger.close()
-
-    assert state.extra_provider_calls == 1
-    assert state.extra_provider_tokens == 100
-    assert state.extra_provider_cost_micro_usd == 2500
-    rows = attribution.aggregate_contributions(state.contributions)
-    extra = next(row for row in rows if row["source"] == "extra_provider_call")
-    assert extra["tier"] == "measured"
-    assert extra["role"] == "adjustment"
-    assert extra["micro_usd"] == -2500
-    assert extra["tokens"] == 0
-    assert extra["evidence_source"] == "provider_usage"

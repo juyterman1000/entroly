@@ -111,8 +111,6 @@ def test_cmd_doctor_json_uses_machine_readable_exit_contract(
     [
         (["doctor", "--json"], "cmd_doctor"),
         (["capabilities", "--json"], "cmd_capabilities"),
-        (["usage", "--json"], "cmd_usage"),
-        (["usage", "--csv"], "cmd_usage"),
         (["ravs", "report", "--format", "json"], "cmd_ravs"),
         (["attach", "list", "--json"], "cmd_attach"),
     ],
