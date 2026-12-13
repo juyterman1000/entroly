@@ -41,7 +41,6 @@ This policy describes this revision; older releases may differ.
 | Native repair | Configured package index (normally PyPI) and package hosts receive installer requests. Entroly does not attach repository content. | Explicit `entroly.repair()` or startup opt-in `ENTROLY_ENABLE_SELF_HEAL=1`. |
 | Update check | PyPI receives a version request, at most once per 24 hours. | `ENTROLY_ENABLE_UPDATE_CHECK=1`; `ENTROLY_DISABLE_UPDATE_CHECK=1` overrides. |
 | Container image | `ghcr.io` receives a pull request for the image matching the installed version. Entroly does not attach repository content. | **Not off by default.** `entroly serve` pulls when the native engine is unusable and Docker is available, or when `ENTROLY_DOCKER_IMAGE` asks for the container. `ENTROLY_NO_DOCKER=1` runs the installed engine instead. |
-| Notifications | Configured Slack/Discord webhooks or Telegram receive notification payloads. | Operator supplies webhook or bot configuration. |
 
 Package managers can honor custom indexes, mirrors, credentials, and proxies;
 review their configuration before allowing installation. `ENTROLY_NO_SELF_HEAL=1`
@@ -114,3 +113,7 @@ Use [SECURITY.md](SECURITY.md) for private vulnerability or sensitive privacy
 reports. Use [GitHub Issues](https://github.com/juyterman1000/entroly/issues) for
 non-sensitive questions. Never attach private code, credentials, or unredacted
 recovery artifacts to a public report.
+
+The Python and JavaScript notification gateways and durable event-delivery
+queue have been removed. Existing notification databases are not replayed or
+automatically deleted. Other network and storage paths remain under review.

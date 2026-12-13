@@ -62,6 +62,8 @@ REMOVED = (
     "proxy_value_otel", "capture_savings_contribution", "submit_exit_feedback",
     "FederationClient", "GitHubTransport", "ENTROLY_FEDERATION",
     "UsageLedger", "OptimizationLedger",
+    "SlackGateway", "DiscordGateway", "TelegramGateway", "ReliableEventDispatcher",
+    "EventDeliveryStore",
 )
 REMOVED_PATHS = (
     "entroly/product_telemetry.py", "entroly/telemetry_collector.py",
@@ -69,6 +71,9 @@ REMOVED_PATHS = (
     "entroly/federation.py", "entroly-wasm/js/federation.js",
     "entroly/optimization_ledger.py", "entroly/memory_cli.py",
     "entroly-core/src/proxy.rs", "entroly-wasm/js/checkpoint.js",
+    "entroly/integrations/slack_gateway.py", "entroly/integrations/discord_gateway.py",
+    "entroly/integrations/telegram_gateway.py", "entroly/integrations/event_delivery.py",
+    "entroly-wasm/js/gateways.js",
 )
 BINARY_EXTENSIONS = {
     ".png", ".gif", ".webp", ".ico", ".mp4", ".webm", ".jar",

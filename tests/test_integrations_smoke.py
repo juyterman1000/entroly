@@ -1,18 +1,8 @@
 """
 Smoke tests for documented integration adapters.
 
-The README advertises entroly as having adapters for Hermes-format
-tool calling, LangChain, AgentSkills, and three messenger gateways
-(Discord, Slack, Telegram). Each adapter has a documented public
-surface that downstream users wire into their code. These tests
-verify:
-
-  1. Each adapter module is importable (no top-level errors).
-  2. Each documented public symbol exists with the right shape.
-
-We deliberately do not exercise network or runtime behavior here.
-Deeper durable-delivery behavior is covered in test_event_delivery.py
-and test_gateway_delivery.py.
+Verify the importability and shape of remaining framework adapters. Removed
+notification and durable delivery APIs are covered by privacy regressions.
 """
 from __future__ import annotations
 
@@ -31,14 +21,6 @@ ADAPTERS: list[tuple[str, str, str]] = [
     ("entroly.integrations.hermes", "format_chatml", "function"),
     ("entroly.integrations.hermes", "HERMES_TOOL_SYSTEM_PROMPT", "constant"),
     ("entroly.integrations.langchain", "EntrolyCompressor", "class"),
-    ("entroly.integrations.discord_gateway", "DiscordGateway", "class"),
-    ("entroly.integrations.slack_gateway", "SlackGateway", "class"),
-    ("entroly.integrations.telegram_gateway", "TelegramGateway", "class"),
-    ("entroly.integrations.telegram_gateway", "API_BASE", "constant"),
-    ("entroly.integrations.event_delivery", "EventDeliveryStore", "class"),
-    ("entroly.integrations.event_delivery", "ReliableEventDispatcher", "class"),
-    ("entroly.integrations.event_delivery", "DeliveryReceipt", "class"),
-    ("entroly.integrations.event_delivery", "DELIVERY_SCHEMA", "constant"),
 ]
 
 

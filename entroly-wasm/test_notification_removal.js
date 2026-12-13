@@ -1,0 +1,10 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const read = (file) => fs.readFileSync(path.join(__dirname, file), 'utf8');
+assert.equal(fs.existsSync(path.join(__dirname, 'js/gateways.js')), false);
+assert.equal(JSON.parse(read('package.json')).files.includes('js/gateways.js'), false);
+assert.doesNotMatch(read('index.js'), /\b(?:SlackGateway|DiscordGateway|TelegramGateway)\b/);
+assert.doesNotMatch(read('js/cli.js'), /\b(?:cmdGateways|gateways\.js)\b/);
+console.log('Notification gateway source, CLI and exports are absent');

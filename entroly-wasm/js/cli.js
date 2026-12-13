@@ -256,16 +256,6 @@ function cmdGo() {
   cmdServe();
 }
 
-function cmdGateways() {
-  console.log(banner());
-  console.log();
-  console.log(`  ${C.BOLD}Chat Gateways${C.RESET} — stream evolution events to Telegram/Discord/Slack\n`);
-
-  // Delegate to the standalone entrypoint in gateways.js
-  const gwPath = path.join(__dirname, 'gateways.js');
-  require(gwPath);
-}
-
 function cmdClean() {
   const config = new EntrolyConfig();
   const dir = config.checkpointDir;
@@ -360,7 +350,6 @@ function cmdHelp() {
   console.log(`    ${C.CYAN}optimize${C.RESET}   Generate optimized context (args: [budget] [query...])`);
   console.log(`    ${C.CYAN}health${C.RESET}     Analyze codebase health (grade A-F)`);
   console.log(`    ${C.CYAN}demo${C.RESET}       Before/after demo showing token savings`);
-  console.log(`    ${C.CYAN}gateways${C.RESET}   Stream evolution events to Telegram/Discord/Slack`);
   console.log(`    ${C.CYAN}init${C.RESET}       Auto-detect IDE and generate MCP config`);
   console.log(`    ${C.CYAN}stats${C.RESET}      Show session statistics`);
   console.log(`    ${C.CYAN}value${C.RESET}      Show evidence-classified context value`);
@@ -373,7 +362,6 @@ function cmdHelp() {
   console.log(`    ${C.GRAY}${runnerPrefix} entroly-wasm${C.RESET}                              ${C.GRAY}# auto-detect + start${C.RESET}`);
   console.log(`    ${C.GRAY}${runnerPrefix} entroly-wasm optimize 8000 "fix the auth bug"${C.RESET}`);
   console.log(`    ${C.GRAY}${runnerPrefix} entroly-wasm health${C.RESET}`);
-  console.log(`    ${C.GRAY}${runnerPrefix} entroly-wasm gateways${C.RESET}`);
 }
 
 // ── Main ──
@@ -388,7 +376,6 @@ switch (cmd) {
   case 'value': cmdValue(args); break;
   case 'init': cmdInit(); break;
   case 'demo': cmdDemo(); break;
-  case 'gateways': case 'gateway': cmdGateways(); break;
   case 'clean': cmdClean(); break;
   case 'status': cmdStatus(); break;
   case 'autotune': case 'tune': cmdAutotune(args); break;

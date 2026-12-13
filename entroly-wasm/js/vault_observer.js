@@ -9,11 +9,7 @@
  *   evolution/gap_*.md                  (pending gaps)
  *   value_tracker.json (in data dir)    (budget + savings)
  *
- * This observer reads them. It exposes the same `.stats()` shape the
- * gateways expect, so you can do:
- *
- *   const obs = new VaultObserver('.entroly/vault');
- *   new TelegramGateway({ token, chatId }).attach(obs).start();
+ * This observer reads them for local inspection. It does not transmit them.
  *
  * No daemon required. No duplicated orchestration logic. Works
  * whether the Python or Node runtime owns the vault.
@@ -119,7 +115,7 @@ class VaultObserver {
     };
   }
 
-  /** Raw accessors for gateway command handlers (/skills, /gaps, /status). */
+  /** Raw accessors for local inspection. */
   skills() { return this._listSkills(); }
   gaps() { return this._listGaps(); }
   registry() { return this._readRegistry(); }

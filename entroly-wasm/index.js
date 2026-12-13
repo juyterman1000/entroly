@@ -81,7 +81,6 @@ const { EntrolyMCPServer } = require('./js/server');
 const { runAutotune, startAutotuneDaemon, TaskProfileOptimizer, FeedbackJournal } = require('./js/autotune');
 const { ValueTracker, EVOLUTION_TAX_RATE, estimateCost } = require('./js/value_tracker');
 const { exportPromoted: exportAgentSkills } = require('./js/agentskills_export');
-const { TelegramGateway, DiscordGateway, SlackGateway } = require('./js/gateways');
 const { VaultObserver } = require('./js/vault_observer');
 const { TrustEngine } = require('./js/trust_engine');
 const {
@@ -228,10 +227,6 @@ module.exports = {
   // agentskills.io portable export
   exportAgentSkills,
 
-  // Chat gateways (live self-evolution event stream)
-  TelegramGateway,
-  DiscordGateway,
-  SlackGateway,
 
   // Observe the shared vault — works with skills promoted by the
   // Python daemon OR any node-side orchestrator. No daemon required.

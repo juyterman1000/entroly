@@ -1,61 +1,20 @@
-from __future__ import annotations
+"""A removed gateway must not replay or modify a legacy delivery database."""
+import importlib
+import sqlite3
 
-from pathlib import Path
-
-from entroly.integrations.event_delivery import ReliableEventDispatcher
+import pytest
 
 
-def test_shared_database_never_cross_delivers_channels_or_destinations(
-    tmp_path: Path,
-) -> None:
+@pytest.mark.parametrize("name", ["slack_gateway", "discord_gateway", "telegram_gateway", "event_delivery"])
+def test_legacy_queue_is_not_opened(name, tmp_path, monkeypatch):
     db = tmp_path / "delivery.sqlite3"
-    calls: list[tuple[str, str]] = []
-
-    slack_a = ReliableEventDispatcher(
-        channel="slack",
-        destination_identity="slack-a",
-        sender=lambda event: calls.append(("slack-a", event.payload["text"]))
-        or {"ok": True},
-        db_path=db,
-    )
-    slack_b = ReliableEventDispatcher(
-        channel="slack",
-        destination_identity="slack-b",
-        sender=lambda event: calls.append(("slack-b", event.payload["text"]))
-        or {"ok": True},
-        db_path=db,
-    )
-    discord = ReliableEventDispatcher(
-        channel="discord",
-        destination_identity="discord-a",
-        sender=lambda event: calls.append(("discord", event.payload["text"]))
-        or {"ok": True},
-        db_path=db,
-    )
-
-    slack_a.publish("one", idempotency_key="one", immediate=False)
-    slack_b.publish("two", idempotency_key="two", immediate=False)
-    discord.publish("three", idempotency_key="three", immediate=False)
-
-    first = slack_a.flush()
-    assert [outcome.state for outcome in first] == ["delivered"]
-    assert calls == [("slack-a", "one")]
-    assert slack_a.stats() == {
-        "pending": 2,
-        "delivered": 1,
-        "dead": 0,
-        "total": 3,
-    }
-
-    second = discord.flush()
-    assert [outcome.state for outcome in second] == ["delivered"]
-    assert calls == [("slack-a", "one"), ("discord", "three")]
-
-    third = slack_b.flush()
-    assert [outcome.state for outcome in third] == ["delivered"]
-    assert calls == [
-        ("slack-a", "one"),
-        ("discord", "three"),
-        ("slack-b", "two"),
-    ]
-    assert slack_b.stats()["pending"] == 0
+    db.write_bytes(b"synthetic legacy queue")
+    monkeypatch.setenv("ENTROLY_DELIVERY_DB", str(db))
+    def unexpected(*args, **kwargs):
+        pytest.fail("retired delivery path must never open a database")
+    monkeypatch.setattr(sqlite3, "connect", unexpected)
+    with pytest.raises(ModuleNotFoundError) as exc:
+        importlib.import_module("entroly.integrations." + name)
+    assert exc.value.name == "entroly.integrations." + name
+    assert db.read_bytes() == b"synthetic legacy queue"
+    assert list(tmp_path.iterdir()) == [db]
