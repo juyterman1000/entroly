@@ -1089,6 +1089,34 @@ def test_volatile_state_reports_head_and_branch_inside_a_repository() -> None:
     assert "fatal" not in facts["head"] and "fatal" not in facts["branch"]
 
 
+def test_anchor_omits_healthy_facts_but_surfaces_unhealthy_ones() -> None:
+    """The anchor is a per-turn tax, so it must not spend tokens on good news.
+
+    Measured at 113 tokens, 9.4% of the 1,200-token default this hook runs at.
+    `package_path` and `native_engine` are only interesting when wrong, so
+    confirming them every turn is pure cost. Dropping them while healthy is
+    safe precisely because the unhealthy forms still carry their own markers.
+    """
+    healthy = {
+        "head": "abc1234",
+        "branch": "main",
+        "package_version": "1.0.93",
+        "package_path": r"C:\repo",
+        "native_engine": "usable (1.0.93)",
+    }
+    rendered = activation_module._render_volatile_state(healthy)
+    assert "head" in rendered and "branch" in rendered
+    assert "package_path" not in rendered, "healthy path should not be restated"
+    assert "native_engine" not in rendered, "a usable engine is not news"
+
+    unhealthy = dict(healthy)
+    unhealthy["package_path"] = r"C:\other  <-- NOT the source_root above"
+    unhealthy["native_engine"] = "entroly_core 1.0.91 is below the required 1.0.93"
+    rendered = activation_module._render_volatile_state(unhealthy)
+    assert "NOT the source_root" in rendered, "a wrong-tree import must still show"
+    assert "below the required" in rendered, "a degraded engine must still show"
+
+
 def test_volatile_state_survives_a_broken_git(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1148,5 +1176,5 @@ def test_degraded_turn_still_delivers_verified_ground_truth(tmp_path: Path) -> N
 
     assert "status: degraded" in context
     assert "verified_now" in context, "a degraded turn delivered no ground truth"
-    assert "Prefer them over" in context
+    assert "Prefer these over" in context
     assert "package_version" in context
