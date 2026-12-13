@@ -1,0 +1,46 @@
+# Strict privacy remediation and source inventory
+
+This is a staged removal, not a configuration switch or zero-retention
+certification. Product health telemetry, event capture, consent/pseudonym
+management, uninstall survey, collector implementation/deployment, public
+community polling and both OpenTelemetry exporters are removed from source.
+Public registry downloads may still be queried by a developer tooling script;
+they are not Entroly customer runtime observations.
+
+Run from a full checkout:
+
+```sh
+python scripts/audit_privacy_sources.py --summary
+python scripts/audit_privacy_sources.py > privacy-source-inventory.json
+```
+
+The scan enumerates tracked Python and Rust source, walks every line, reports
+source locations for candidate network, persistence, collection, logging,
+process/FFI boundaries, and checks Python parse status. It does not read runtime
+files or collect customer data. It cannot establish reachability, indirect
+calls, native dependency behavior, transitive SDK exports, or absence of data
+retention. Treat the inventory as the queue for line-by-line semantic review,
+not the review itself. A separate CI job runs it on the exact PR checkout.
+
+## Remaining blockers to strict zero retention
+
+- Existing local usage/value ledgers, activity logs, feedback and RAVS journals,
+  source indexes, vaults, checkpoints, exact recovery stores and receipts may
+  retain user data. Rework or remove each persistent path; do not conflate a
+  retention pruner with a data producer (Rust telemetry.rs currently prunes
+  local JSONL).
+- Federation exports weights and a persisted client identity; notifications
+  and external verification can transmit data. Review Python and WASM paths.
+- Provider traffic is the operator's authorized model traffic, not Entroly
+  analytics; a provider's retention policy is outside Entroly's control.
+- Local and configured metrics endpoints are not the removed OTEL exporters.
+  Their retention/scraping and dashboard behavior require separate review.
+- Historical artifacts, previously deployed collectors, existing data and old
+  installed releases are not deleted by a source-code PR.
+- JavaScript/WASM bindings, deployment configuration, package dependencies and
+  real runtime network/filesystem canary tests are also required before any
+  product-wide claim.
+
+The stateless reasoning governor is a separate PR. It never needs these
+analytics services. Integrate only through a content-free, caller-owned
+interface, not through the existing persistent ledgers.

@@ -1,0 +1,33 @@
+name: Python and Rust privacy source inventory
+
+on:
+  pull_request:
+    paths:
+      - "**/*.py"
+      - "**/*.rs"
+      - ".github/workflows/privacy-source-audit.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Scan every tracked Python and Rust source line
+        run: |
+          python scripts/audit_privacy_sources.py --summary
+          python scripts/audit_privacy_sources.py > "$RUNNER_TEMP/privacy-source-inventory.json"
+      - name: Upload source-only audit inventory
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: privacy-source-inventory
+          path: ${{ runner.temp }}/privacy-source-inventory.json
+          if-no-files-found: ignore
