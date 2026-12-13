@@ -6,12 +6,9 @@ which is how attribute errors and an unearned VERIFIED saving shipped.
 
 from __future__ import annotations
 
-import sqlite3
-from pathlib import Path
 
 from entroly.cache_aligner import CacheAligner
 from entroly.memory_graph import MemoryGraph
-from entroly.optimization_ledger import OptimizationLedger
 from entroly.proxy import PromptCompilerProxy
 from entroly.proxy_config import ProxyConfig
 
@@ -27,20 +24,6 @@ def _conversation(turn: str) -> dict:
             {"role": "user", "content": turn},
         ],
     }
-
-
-def _ledger_rows(path: Path) -> int:
-    with sqlite3.connect(path) as connection:
-        tables = [
-            row[0]
-            for row in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            )
-        ]
-        return sum(
-            connection.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
-            for table in tables
-        )
 
 
 class _BudgetedAligner(CacheAligner):
@@ -60,12 +43,11 @@ LONG_TURN = "Rerun the suite and paste every line here:\n" + (
 )
 
 
-def test_alignment_hook_books_no_saving_for_an_unchanged_request(tmp_path):
+def test_alignment_hook_books_no_saving_for_an_unchanged_request(tmp_path, monkeypatch):
     ledger_path = tmp_path / "optimization.sqlite"
+    monkeypatch.setenv("ENTROLY_OPTIMIZATION_LEDGER", str(ledger_path))
     proxy = PromptCompilerProxy(engine=None, config=ProxyConfig())
     proxy._cache_aligner = _BudgetedAligner(default_provider="anthropic")
-    proxy._optimization_ledger = OptimizationLedger(ledger_path)
-    baseline_rows = _ledger_rows(ledger_path)
 
     headers = {}
     for turn in ("Fix it.\n" + LONG_TURN, LONG_TURN):
@@ -81,7 +63,8 @@ def test_alignment_hook_books_no_saving_for_an_unchanged_request(tmp_path):
     assert headers.get("X-Entroly-PAC-Warm") == "true", headers
     assert headers.get("X-Entroly-PAC-Decision") == "cache_locked_tail_compressed"
     assert "X-Entroly-PAC-Status" not in headers, headers
-    assert _ledger_rows(ledger_path) == baseline_rows
+    assert not ledger_path.exists()
+    assert not hasattr(proxy, "_optimization_ledger")
 
 
 def test_aligner_stats_name_what_they_measure():
