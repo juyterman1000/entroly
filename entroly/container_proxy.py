@@ -165,13 +165,6 @@ def main() -> None:
         config.port,
     )
     try:
-        from .product_telemetry import capture_surface_started, flush_async
-
-        if capture_surface_started("proxy"):
-            flush_async()
-    except Exception:
-        pass
-    try:
         uvicorn.run(
             app,
             host=config.host,
@@ -180,15 +173,6 @@ def main() -> None:
             access_log=False,
         )
     except (KeyboardInterrupt, SystemExit):
-        raise
-    except BaseException as exc:
-        try:
-            from .product_telemetry import capture_surface_error, flush
-
-            capture_surface_error("proxy", exc)
-            flush()
-        except Exception:
-            pass
         raise
 
 

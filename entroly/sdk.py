@@ -40,17 +40,6 @@ from .universal_compress import (
 )
 
 
-def _track_product_surface(surface: str) -> None:
-    """Record only a daily coarse SDK surface event after explicit consent."""
-    try:
-        from .product_telemetry import capture_surface_started, flush_async
-
-        if capture_surface_started(surface):
-            flush_async()
-    except Exception:  # noqa: BLE001 — optional telemetry is fail-open
-        pass
-
-
 def _track_savings(before_tokens: int, after_tokens: int, label: str) -> None:
     """Record SDK compression value to the shared telemetry sink so the
     dashboard reflects SDK-only users (previously a hard blank). Strictly
@@ -65,20 +54,6 @@ def _track_savings(before_tokens: int, after_tokens: int, label: str) -> None:
         saved = max(0, before - after)
     except (TypeError, ValueError, OverflowError):
         return
-
-    try:
-        from .product_telemetry import capture_optimization_outcome, flush_async
-
-        if before > 0 and capture_optimization_outcome(
-            f"sdk_{label}" if label in {"compress", "messages"} else "sdk_compress",
-            before_tokens=before,
-            after_tokens=after,
-            measurement_scope="local_estimate",
-            cost_evidence="not_available",
-        ):
-            flush_async()
-    except Exception:  # noqa: BLE001 — optional telemetry is fail-open
-        pass
 
     if saved <= 0:
         return
@@ -470,7 +445,6 @@ def compress(
     budget = _checked_budget(budget)
     if not content:
         return content
-    _track_product_surface("sdk_compress")
 
     if profile:
         prof_cfg = get_profile(profile)
@@ -1006,7 +980,6 @@ def compress_messages(
         raise TypeError("budget must be a number of tokens, not None")
     if not messages:
         return messages
-    _track_product_surface("sdk_messages")
 
     # Validate public controls even when the input is already in budget so a
     # bad configuration is visible instead of silently becoming a no-op.

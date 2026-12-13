@@ -5457,13 +5457,6 @@ def main():
     # the pure-Python fallback's initial project indexing pass.
     _start_background_services(engine)
 
-    try:
-        from .product_telemetry import capture_surface_started, flush_async
-
-        if capture_surface_started("mcp"):
-            flush_async()
-    except Exception:
-        pass
 
     # Multi-client support: SSE transport enables multiple IDE connections
     transport = os.environ.get("ENTROLY_MCP_TRANSPORT", "stdio")
@@ -5483,15 +5476,6 @@ def main():
         else:
             mcp.run()
     except (KeyboardInterrupt, SystemExit):
-        raise
-    except BaseException as exc:
-        try:
-            from .product_telemetry import capture_surface_error, flush
-
-            capture_surface_error("mcp", exc)
-            flush()
-        except Exception:
-            pass
         raise
 
 
