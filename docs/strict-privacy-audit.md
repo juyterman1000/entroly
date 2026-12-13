@@ -68,3 +68,9 @@ have also been deleted. The health dashboard no longer reads the historical
 optimization database. Caller-supplied numeric accounting can still be calculated
 without a store; absent evidence is unavailable. Recovery store files and the
 remaining memory/vault/checkpoint paths are still present and are not certified.
+
+MemoryOS and MemoryFabric file save/load implementations, the standalone durable
+memory CLI, and TaskDreamer's durable outcome-memory recording have been
+removed. The communication adapter no longer opens or writes a MemoryOS file.
+In-process memory, task capsules, native long-term memory, separate communication
+stores and other state paths are not covered by this removal.

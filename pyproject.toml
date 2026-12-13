@@ -146,7 +146,6 @@ neural-benchmark = [
 
 [project.scripts]
 entroly = "entroly.docker_launcher_safe:launch"
-entroly-memory = "entroly.memory_cli:main"
 entroly-compression-mcp = "entroly.compression_mcp:main"
 entroly-repository-mcp = "entroly.repository_intelligence.mcp:main"
 entroly-work = "entroly.work_graph_cli:main"

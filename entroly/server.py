@@ -3379,9 +3379,6 @@ def create_mcp_server(
     from .memory_fabric import MemoryFabric
     from .task_dream import TaskDreamer
 
-    _task_memory_path = Path(
-        os.environ.get("ENTROLY_MEMORY", str(Path(_checkpoint_dir) / "memory.json"))
-    ).expanduser()
     _task_memory = MemoryFabric(
         enable_long_term=False,
         enable_native=False,
@@ -3392,7 +3389,6 @@ def create_mcp_server(
         runtime_dir=Path(_checkpoint_dir) / "task_dreams",
         engine=engine,
         memory_fabric=_task_memory,
-        memory_path=_task_memory_path,
         long_term_memory=getattr(engine, "_ltm", None),
         vault=_vault_mgr,
         skill_engine=_py_skill_engine,

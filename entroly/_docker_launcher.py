@@ -263,15 +263,6 @@ def _run_native() -> None:
         sys.exit(1)
 
 
-def _run_memory_cli() -> None:
-    """Route `entroly memory ...` to the local MemoryOS CLI without Docker."""
-    from entroly.memory_cli import main as memory_main  # noqa: PLC0415
-
-    # `memory_cli` expects argv like `remember ...`, not `memory remember ...`.
-    rc = memory_main(sys.argv[2:])
-    sys.exit(int(rc or 0))
-
-
 def launch() -> None:
     """Main entry point — docker launch or native fallback.
 
@@ -289,12 +280,6 @@ def launch() -> None:
             cli_main()
             return
         _run_native()
-        return
-
-    # `memory` owns its own parser, including `memory [<sub>] --help`; checking
-    # help flags first sent those to the main CLI ("invalid choice: 'memory'").
-    if len(sys.argv) > 1 and sys.argv[1] == "memory":
-        _run_memory_cli()
         return
 
     # --help/--version → show help without Docker

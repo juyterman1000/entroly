@@ -17,7 +17,6 @@ import json
 import os
 import re
 import tempfile
-import threading
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -119,7 +118,6 @@ class TaskDreamer:
         runtime_dir: str | Path,
         engine: Any = None,
         memory_fabric: Any = None,
-        memory_path: str | Path | None = None,
         long_term_memory: Any = None,
         vault: Any = None,
         skill_engine: Any = None,
@@ -130,9 +128,6 @@ class TaskDreamer:
         self.runtime_dir = Path(runtime_dir).resolve()
         self.engine = engine
         self.memory_fabric = memory_fabric
-        self.memory_path = Path(memory_path).resolve() if memory_path else None
-        self._memory_mtime_ns: int | None = None
-        self._memory_lock = threading.RLock()
         self.long_term_memory = long_term_memory
         self.vault = vault
         self.skill_engine = skill_engine
@@ -162,8 +157,6 @@ class TaskDreamer:
         query_terms = _terms(task)
         errors: list[str] = []
         rejected: list[dict[str, Any]] = []
-
-        self._refresh_memory(errors)
 
         memories, memory_receipt = self._recall_memories(
             task,
@@ -279,33 +272,6 @@ class TaskDreamer:
         bounded = overlay[:head_budget].rsplit("\n", 1)[0].rstrip() + footer
         return bounded, True
 
-    def _refresh_memory(self, errors: list[str]) -> None:
-        """Reload MemoryOS when its durable file changes between tasks.
-
-        A malformed new file does not erase the last known-good in-memory
-        snapshot. The failure is visible in the task receipt.
-        """
-        path = self.memory_path
-        if path is None or not path.is_file():
-            return
-        try:
-            with self._memory_lock:
-                mtime_ns = path.stat().st_mtime_ns
-                if self._memory_mtime_ns == mtime_ns:
-                    return
-                from .memory_fabric import MemoryFabric
-
-                refreshed = MemoryFabric.load(
-                    path,
-                    enable_long_term=False,
-                    enable_native=False,
-                    enable_builtin_kernels=False,
-                )
-                self.memory_fabric = refreshed
-                self._memory_mtime_ns = mtime_ns
-        except Exception as exc:
-            errors.append(f"MemoryOS refresh failed: {type(exc).__name__}: {exc}")
-
     def remember_verified_outcome(
         self,
         *,
@@ -318,84 +284,13 @@ class TaskDreamer:
         selected_fragments: list[dict[str, Any]] | None = None,
         agent_id: str = "default",
     ) -> dict[str, Any]:
-        """Persist a task memory only when an external success signal exists.
+        """Historical durable outcome recording has been removed.
 
-        Agent self-reports are intentionally excluded. The stored episode is
-        bounded, safety-scanned by MemoryOS, provenance-labelled, and written
-        atomically before it can be recalled by a future task dream.
+        Do not store or return task content, identifiers, or a fabricated success
+        receipt. Keep this response explicit for callers during migration.
         """
-        accepted = {
-            ("test_result", "passed"),
-            ("command_exit", "success"),
-            ("ci_result", "passed"),
-            ("edit_outcome", "accepted"),
-        }
-        if (event_type, value) not in accepted:
-            return {
-                "status": "skipped",
-                "reason": "outcome is not an externally verified success",
-            }
-        if not request_id.strip() or not task.strip():
-            return {"status": "skipped", "reason": "missing request-bound task"}
-        if self.memory_fabric is None or self.memory_path is None:
-            return {"status": "skipped", "reason": "durable MemoryOS unavailable"}
+        return {"status": "unavailable", "reason": "durable_memory_removed"}
 
-        safe_metadata: dict[str, Any] = {}
-        for key, item in (metadata or {}).items():
-            if isinstance(item, (str, int, float, bool)) or item is None:
-                safe_metadata[str(key)[:80]] = str(item)[:500] if isinstance(item, str) else item
-
-        related: list[dict[str, str]] = []
-        for fragment in (selected_fragments or [])[:12]:
-            if not isinstance(fragment, dict):
-                continue
-            fragment_id = str(fragment.get("fragment_id") or fragment.get("id") or "")[:128]
-            fragment_source = str(fragment.get("source") or "")[:500]
-            content = str(fragment.get("content") or "")
-            content_sha256 = str(fragment.get("sha256") or "")
-            related.append({
-                "fragment_id": fragment_id,
-                "source": fragment_source,
-                "sha256": content_sha256[:64] or (_digest(content) if content else ""),
-            })
-
-        episode = {
-            "schema": "entroly.verified-task-memory.v1",
-            "request_id": request_id[:128],
-            "task": task[:2_000],
-            "evidence": {
-                "event_type": event_type,
-                "value": value,
-                "source": source[:240],
-                "metadata": safe_metadata,
-            },
-            "related_fragments": related,
-        }
-        content = json.dumps(episode, sort_keys=True, ensure_ascii=False)
-        try:
-            with self._memory_lock:
-                memory_id = self.memory_fabric.remember(
-                    content,
-                    agent_id=agent_id,
-                    importance=0.9,
-                    tier="episodic",
-                    source=f"verified_outcome:{request_id[:64]}",
-                    tags=["verified", "task-outcome", event_type],
-                    safety_policy="block",
-                )
-                saved = self.memory_fabric.save(self.memory_path)
-                self._memory_mtime_ns = saved.stat().st_mtime_ns
-            return {
-                "status": "stored",
-                "memory_id": memory_id,
-                "path": str(self.memory_path),
-                "related_fragments": len(related),
-            }
-        except Exception as exc:
-            return {
-                "status": "error",
-                "reason": f"{type(exc).__name__}: {exc}"[:240],
-            }
 
     def _instruction_sources(
         self,

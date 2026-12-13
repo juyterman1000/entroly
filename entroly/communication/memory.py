@@ -1,9 +1,7 @@
-"""MemoryOS/Hippocampus adapter for learned communication taste.
+"""In-process adapter for caller-owned communication preference calculations.
 
-Raw message evidence stays in CommunicationStore.  This adapter remembers only
-derived preference observations.  Contact/group memories use MemoryOS
-agent-partitions; the current global Hippocampus adapter is used only for
-owner-global preference patterns to avoid cross-contact recall leakage.
+MemoryOS file loading and saving have been removed. This adapter still has
+in-process memory state; it is not a zero-retention certification.
 """
 
 from __future__ import annotations
@@ -117,7 +115,7 @@ _AGENT_ROLE_IDS = {
 
 
 class CommunicationMemory:
-    """Durable learned communication preferences on Entroly MemoryFabric."""
+    """In-process communication preferences; no MemoryOS disk persistence."""
 
     def __init__(
         self,
@@ -126,22 +124,12 @@ class CommunicationMemory:
         enable_long_term: bool = True,
         enable_native: bool = True,
     ) -> None:
-        self.path = resolve_communication_memory_path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if os.name == "posix":
-            self.path.parent.chmod(0o700)
+        # Retired path is never opened or created. Reject it rather than
+        # promising a durable preference store or loading historical content.
+        if path is not None:
+            raise CommunicationStateError("persistent communication memory has been removed")
         self._lock = threading.RLock()
-        if self.path.exists():
-            self.fabric = MemoryFabric.load(
-                self.path,
-                enable_long_term=enable_long_term,
-                enable_native=enable_native,
-            )
-        else:
-            self.fabric = MemoryFabric(
-                enable_long_term=enable_long_term,
-                enable_native=enable_native,
-            )
+        self.fabric = MemoryFabric(enable_long_term=False, enable_native=enable_native)
 
     def route_signal(
         self,
@@ -215,29 +203,12 @@ class CommunicationMemory:
                 source=f"communication_taste:{taste.scope_type}",
                 tags=tags,
             )
-            # MemoryOS is the durable correctness layer.  Hippocampus is an
-            # optional global recall accelerator, so only owner-global tastes
-            # are mirrored there.
+            # Do not mirror preference content into an independent long-term store.
             long_term = {
                 "remembered": False,
                 "reason": "scope_partition_required",
                 "count": 0,
             }
-            evidence_is_strong = (
-                taste.confidence >= 0.85
-                and len(set(taste.evidence_event_ids)) >= 3
-            )
-            if (
-                mirror_owner_long_term
-                and taste.scope_type == "owner"
-                and evidence_is_strong
-            ):
-                long_term = self.fabric.remember_long_term(
-                    payload,
-                    source="communication_taste:owner",
-                    importance=importance,
-                )
-            self.fabric.save(self.path)
         return {
             "memory_id": memory_id,
             "tier": tier,
@@ -304,7 +275,6 @@ class CommunicationMemory:
         """Run Entroly's existing MemoryOS + optional Hippocampus consolidation."""
         with self._lock:
             result = self.fabric.consolidate()
-            self.fabric.save(self.path)
             return result
 
     def stats(self) -> dict[str, object]:
