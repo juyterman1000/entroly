@@ -61,10 +61,6 @@ own code, [follow the local install and verification steps](#install).
 </p>
 
 <p align="center">
-  <b>English · <a href="docs/i18n/README.zh.md">简体中文</a> · <a href="docs/i18n/README.zh-TW.md">繁體中文</a> · <a href="docs/i18n/README.ja.md">日本語</a> · <a href="docs/i18n/README.ko.md">한국어</a> · <a href="docs/i18n/README.es.md">Español</a> · <a href="docs/i18n/README.hi.md">हिन्दी</a> · <a href="docs/i18n/README.fr.md">Français</a> · <a href="docs/i18n/README.de.md">Deutsch</a> · <a href="docs/i18n/README.pt-BR.md">Português</a> · <a href="docs/i18n/README.it.md">Italiano</a> · <a href="docs/i18n/README.tr.md">Türkçe</a> · <a href="docs/i18n/README.vi.md">Tiếng Việt</a> · <a href="docs/i18n/README.id.md">Bahasa Indonesia</a> · <a href="docs/i18n/README.pl.md">Polski</a> · <a href="docs/i18n/README.nl.md">Nederlands</a> · <a href="docs/i18n/README.th.md">ไทย</a> · <a href="docs/i18n/README.sv.md">Svenska</a> · <a href="docs/i18n/README.cs.md">Čeština</a> · <a href="docs/i18n/README.tl.md">Tagalog</a> · <a href="docs/i18n/README.ro.md">Română</a></b>
-</p>
-
-<p align="center">
   <b><a href="#what-is-entroly-in-plain-english">What is it?</a> · <a href="#install">Install</a> · <a href="#quickstart--by-how-you-work">Quickstart</a> · <a href="#benchmarks">Benchmarks</a> · <a href="#common-questions">Questions</a> · <a href="CONTRIBUTING.md">Contribute</a></b>
 </p>
 
@@ -544,10 +540,8 @@ reviewer's model identity or prove the verdict correct. This flow currently
 requires shared local state. A customer-hosted multi-machine service, identity
 policy, and audit administration are separate enterprise work.
 
-The MCP path is provider-neutral: the host can use OpenAI, Anthropic, Google,
-Mistral, DeepSeek, Kimi, GLM, or a local model. There is no separate plugin
-marketplace for each model provider; the host's MCP or extension contract is
-the integration boundary.
+The documented model-provider focus is Anthropic, Google (Gemini), and OpenAI.
+The host's MCP or extension contract is the integration boundary.
 
 | Agent / platform | Path | Status |
 |---|---|---|
@@ -563,12 +557,11 @@ the integration boundary.
 | Cortex Code | SDK/library boundary only | Not validated as a wrap target |
 | Aider, OpenCode, and 30+ more | Session-scoped OpenAI-compatible proxy | One command |
 
-Hook enforcement belongs to the host, so it is independent of whether that
-host runs an OpenAI, Anthropic, Gemini, Kimi, DeepSeek, Mistral, or GLM model.
+Hook enforcement belongs to the host, independent of the model provider.
 Status describes integration depth, not a savings guarantee. Provider-observed
 savings require requests to traverse an Entroly proxy route. Entroly does not claim interception of GitHub-hosted subscription inference on Copilot's native path. Full compatibility matrix: **[docs/agent-compatibility.md](docs/agent-compatibility.md)**.
 
-Entroly carries verified metadata for current models from OpenAI, Anthropic, Google, Meta, and others. It auto-discovers local Ollama models. Model-specific details: **[docs/DETAILS.md](docs/DETAILS.md)**.
+For model-specific details, including Anthropic, Google, and OpenAI metadata, see **[docs/DETAILS.md](docs/DETAILS.md)**.
 
 ---
 ## When to use it · when to skip it

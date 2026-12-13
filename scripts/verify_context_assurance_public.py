@@ -91,34 +91,10 @@ REPUBLISHED_PUBLIC_PAGES = (
     "docs/claude-code-setup.html",
 )
 
-TRANSLATED_READMES = (
-    "docs/i18n/README.cs.md",
-    "docs/i18n/README.de.md",
-    "docs/i18n/README.es.md",
-    "docs/i18n/README.fr.md",
-    "docs/i18n/README.hi.md",
-    "docs/i18n/README.id.md",
-    "docs/i18n/README.it.md",
-    "docs/i18n/README.ja.md",
-    "docs/i18n/README.ko.md",
-    "docs/i18n/README.nl.md",
-    "docs/i18n/README.pl.md",
-    "docs/i18n/README.pt-BR.md",
-    "docs/i18n/README.ro.md",
-    "docs/i18n/README.sv.md",
-    "docs/i18n/README.th.md",
-    "docs/i18n/README.tl.md",
-    "docs/i18n/README.tr.md",
-    "docs/i18n/README.vi.md",
-    "docs/i18n/README.zh.md",
-    "docs/i18n/README.zh-TW.md",
-)
-
 CLAIM_SENSITIVE_PUBLIC_FILES = (
     *RETIRED_MARKETING_PAGES,
     *RETIRED_SETUP_PAGES,
     *REPUBLISHED_PUBLIC_PAGES,
-    *TRANSLATED_READMES,
     # BENCHMARKS.md and RESEARCH.md each carried the universal "70-95%" range
     # while this scanner banned it everywhere else, because neither file was in
     # this tuple. BENCHMARKS.md asserted it four lines below its own measured
@@ -441,11 +417,8 @@ def collect_offline_failures() -> list[str]:
         if Path(path).name in sitemap:
             failures.append(f"retired setup page remains in sitemap: {path}")
 
-    for path in TRANSLATED_READMES:
-        translated = _read_text(path)
-        for required in ("entroly verify-claims",):
-            if required not in translated:
-                failures.append(f"{path} is missing translated trust command {required!r}")
+    if list((ROOT / "docs" / "i18n").glob("README.*.md")):
+        failures.append("translated READMEs must not be published")
 
     claim_sensitive_text = {
         path: _read_text(path) for path in CLAIM_SENSITIVE_PUBLIC_FILES

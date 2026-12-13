@@ -135,11 +135,9 @@ def test_expanded_visibility_assets_are_owned_and_present() -> None:
         assert protected_path in codeowners
 
 
-def test_localization_contract_requires_human_and_technical_review() -> None:
-    localization = (ROOT / "docs/localization/README.md").read_text(
-        encoding="utf-8"
-    )
-
-    assert "one language reviewer and one Entroly technical reviewer" in localization
-    assert "Draft pages must not be indexed" in localization
-    assert "cannot satisfy the review requirement by itself" in localization
+def test_readme_publication_is_english_only() -> None:
+    assert not list((ROOT / "docs" / "i18n").glob("README.*.md"))
+    assert not (ROOT / "scripts" / "translate_readme.py").exists()
+    assert "docs/i18n/" not in (ROOT / "README.md").read_text(encoding="utf-8")
+    for name in ("llms.txt", "docs/llms.txt", "docs/llms-full.txt"):
+        assert "docs/i18n/" not in (ROOT / name).read_text(encoding="utf-8")
