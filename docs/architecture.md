@@ -115,12 +115,11 @@ their inputs. Keep them out of committed instructions, sample fixtures, and
 logs unless intentionally public. See [`SECURITY.md`](../SECURITY.md) for
 reporting and deployment guidance.
 
-Provider forwarding makes a network call. Verification backends, configured
-telemetry uploads, dependency acquisition, and explicitly enabled update checks
-can also use the network. [`product_telemetry.py`](../entroly/product_telemetry.py)
-requires consent and honors its disable/air-gap controls; this is not a blanket
-network-isolation guarantee for every integration. Review the selected launch
-path and configuration for offline deployments.
+Provider forwarding makes a network call. Verification backends, dependency
+acquisition, and explicitly enabled update checks can also use the network.
+Product-health telemetry and OpenTelemetry exporters have been removed. This
+is not a blanket network-isolation guarantee for every integration. Review the
+selected launch path and configuration for offline deployments.
 
 ## Reviewing a change
 

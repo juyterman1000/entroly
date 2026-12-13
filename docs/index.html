@@ -9,8 +9,6 @@
 
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <!-- Live aggregate only: no user content, prompts, file paths, or device identifiers. -->
-  <meta name="entroly-community-savings-endpoint" content="https://entroly-community-savings.entroly-community-savings-worker.workers.dev/v1/public-savings">
   <title>Entroly — AI Token Efficiency, Context Compression & Context Assurance</title>
   <meta name="description"
     content="Open-source AI token efficiency and Context Assurance for AI agents: reduce avoidable LLM input with budgeted evidence selection, recoverable context compression, receipts, verification, and workload-specific measurement.">
@@ -1749,26 +1747,16 @@
   </footer>
 
   <script>
-    // Render checked-in proof first. A configured aggregate endpoint can replace
-    // the token and USD cards with conservative, opt-in community totals.
+    // Render checked-in proof only; there is no community analytics endpoint.
     (() => {
       const panel = document.getElementById('savings-proof');
       const tokenNode = document.getElementById('proofTokensSaved');
       const reductionNode = document.getElementById('proofReduction');
       const usdNode = document.getElementById('proofUsdSaved');
       const rateInput = document.getElementById('proofUsdRate');
-      const statusNode = document.getElementById('savingsLiveStatus');
-      const titleNode = document.getElementById('savingsTitle');
-      const descriptionNode = document.getElementById('savingsDescription');
-      const tokenLabel = document.getElementById('tokensSavedLabel');
-      const usdLabel = document.getElementById('usdSavedLabel');
-      const endpointMeta = document.querySelector('meta[name="entroly-community-savings-endpoint"]');
-      const communityEndpoint = endpointMeta ? endpointMeta.content.trim() : '';
       let tokensSaved = Number(panel.dataset.tokensSaved);
-      let showingCommunity = false;
 
       const renderUsd = () => {
-        if (showingCommunity) return;
         const rate = Number(rateInput.value);
         const modeled = Number.isFinite(rate) && rate >= 0
           ? (tokensSaved / 1_000_000) * rate
@@ -1803,60 +1791,6 @@
           // Keep the checked-in HTML fallback visible when the proof fetch is unavailable.
         });
 
-      const renderCommunitySavings = community => {
-        if (community.schema_version !== 'entroly.community-savings.v1') return;
-        const reportedTokens = Number(community.reported_provider_tokens_saved);
-        const reportedUsd = Number(community.reported_modeled_input_cost_avoided_usd);
-        if (!Number.isSafeInteger(reportedTokens) || reportedTokens < 0) return;
-        if (!Number.isFinite(reportedUsd) || reportedUsd < 0) return;
-
-        // Every community contribution is rounded down to whole tokens and whole
-        // cents, so a freshly launched aggregate reports exactly 0. Rendering
-        // "$0.00 reported" reads as "Entroly saved nothing" — the opposite of the
-        // verified proof. Until the aggregate crosses one reportable cent, keep the
-        // evidence-backed proof value on screen and frame the community total as
-        // forthcoming (a future value that accrues), never as a measured zero.
-        if (reportedTokens === 0 || reportedUsd === 0) {
-          showingCommunity = false;
-          statusNode.textContent = 'Verified proof today · community savings accruing';
-          statusNode.classList.remove('live');
-          return;
-        }
-
-        showingCommunity = true;
-        tokenNode.textContent = new Intl.NumberFormat('en-US').format(reportedTokens);
-        usdNode.textContent = new Intl.NumberFormat('en-US', {
-          style: 'currency',
-          currency: 'USD',
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2
-        }).format(reportedUsd);
-        titleNode.textContent = 'Community savings, continuously counted.';
-        descriptionNode.textContent = 'Conservative totals reported by opted-in Entroly proxy installations since the counter launched.';
-        tokenLabel.textContent = 'Reported provider-bound tokens saved';
-        usdLabel.textContent = 'Reported modeled input cost avoided';
-        rateInput.closest('.savings-rate').hidden = true;
-        const updated = new Date(community.as_of_utc);
-        statusNode.textContent = Number.isNaN(updated.valueOf())
-          ? 'Live community aggregate'
-          : `Live · updated ${updated.toLocaleString()}`;
-        statusNode.classList.add('live');
-      };
-
-      const pollCommunitySavings = () => {
-        if (!communityEndpoint) return;
-        fetch(communityEndpoint, { cache: 'no-store', credentials: 'omit' })
-          .then(response => response.ok ? response.json() : Promise.reject(new Error('aggregate unavailable')))
-          .then(renderCommunitySavings)
-          .catch(() => {
-            if (!showingCommunity) statusNode.textContent = 'Verified proof fallback · live aggregate unavailable';
-          });
-      };
-
-      if (communityEndpoint) {
-        pollCommunitySavings();
-        window.setInterval(pollCommunitySavings, 60_000);
-      }
     })();
 
     // Value estimator: projects the verified proof run's 98.9% reduction onto the

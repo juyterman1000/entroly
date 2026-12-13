@@ -2,8 +2,9 @@
 
 Local indexing, context selection, and deterministic verification run on your
 machine. Cloud-provider requests and explicitly enabled integrations can transmit
-data. Product telemetry, update checks, and runtime native-engine repair are off
-by default.
+data. Product-health telemetry, surveys, and OpenTelemetry exporters have been
+removed from this source revision, not merely switched off. Update checks and
+runtime native-engine repair remain separate opt-in network operations.
 
 One path is not off by default: `entroly serve` pulls a container image from
 `ghcr.io` when the native engine is unusable and Docker is available. This is
@@ -27,8 +28,6 @@ This policy describes this revision; older releases may differ.
 | Native repair | Configured package index (normally PyPI) and package hosts receive installer requests. Entroly does not attach repository content. | Explicit `entroly.repair()` or startup opt-in `ENTROLY_ENABLE_SELF_HEAL=1`. |
 | Update check | PyPI receives a version request, at most once per 24 hours. | `ENTROLY_ENABLE_UPDATE_CHECK=1`; `ENTROLY_DISABLE_UPDATE_CHECK=1` overrides. |
 | Container image | `ghcr.io` receives a pull request for the image matching the installed version. Entroly does not attach repository content. | **Not off by default.** `entroly serve` pulls when the native engine is unusable and Docker is available, or when `ENTROLY_DOCKER_IMAGE` asks for the container. `ENTROLY_NO_DOCKER=1` runs the installed engine instead. |
-| Product telemetry | Configured collector receives allowlisted coarse events and a rotating pseudonym. | `entroly telemetry on` gives consent; upload requires an endpoint. |
-| Provider usage metrics | Operator-configured OpenTelemetry exporter receives provider/model names, token/cache counts, pricing coverage, and catalog-priced cost. No prompt content or request identifiers. | `ENTROLY_PROVIDER_USAGE_OTEL=1`, a usage ledger, and a MeterProvider configured in the proxy process. Air-gap and telemetry-disable flags override it. See [configuration and limits](docs/provider-usage-metrics.md). |
 | Federation | Configured file exchange or GitHub receives noised weights and a random persisted client ID. Personal-token GitHub transport exposes the posting account. | `ENTROLY_FEDERATION=1` and configured transport. |
 | Notifications | Configured Slack/Discord webhooks or Telegram receive notification payloads. | Operator supplies webhook or bot configuration. |
 
@@ -48,26 +47,19 @@ Feature flags are not an operating-system network sandbox. Strict offline
 operation also requires network isolation and review of custom tools, provider
 routes, package managers, and configured integrations.
 
-## Product telemetry
+## Removed analytics surfaces
 
-Telemetry is **off by default**. Consent without an endpoint creates a bounded
-local queue only. With an endpoint, version/platform categories, coarse usage and
-reduction buckets, and monthly rotating pseudonyms can be uploaded. The event
-schema excludes code, prompts, paths, credentials, exception messages, and
-request/response bodies. The receiving network infrastructure can still see the
-source IP. See the complete [telemetry policy](docs/telemetry-privacy.md).
+This revision contains no product-health event producer, pseudonymous telemetry
+queue, Python telemetry collector, uninstall survey, or OpenTelemetry value/usage
+exporter. The former hosted collector deployment code is removed as well.
+Older published packages may still contain these paths. Removing code does not
+delete historical local queues, previously uploaded events, or a separately
+deployed service. An operator must retire any existing collector deployment and
+handle historical data according to its retention/deletion obligations.
 
-```bash
-entroly telemetry preview
-entroly telemetry status
-entroly telemetry off
-```
-
-`ENTROLY_DISABLE_TELEMETRY=1` and `ENTROLY_AIR_GAP=1` override stored consent.
-Withdrawal removes local telemetry state and requests deletion of recent
-pseudonyms from the configured collector. It does not prove that an unreachable
-collector completed deletion. Contributions already folded into identifier-free
-cumulative counters cannot be linked back and individually subtracted.
+This is not an end-to-end zero-retention certification. The separate local
+accounting, recovery, logging, learning, federation, and provider surfaces
+described here remain subject to audit.
 
 ## Local storage and recovery
 
@@ -82,8 +74,7 @@ a secret detector cannot guarantee that stored originals contain no secrets.
 Keep artifacts as private as their source and inspect them before sharing.
 See [recovery-data security](docs/recovery-data-security.md) for locations,
 permissions, atomic writes, scope limitations, retention, and deletion.
-Receipt and Context Commit retention is operator-managed. Telemetry expiry
-does not automatically remove source recovery material.
+Receipt and Context Commit retention is operator-managed.
 
 ## Tools and verification limits
 

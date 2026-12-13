@@ -89,7 +89,6 @@ on your own repository and keep your existing model and agent setup.
 | **Check an answer against the source** | Use WITNESS to flag unsupported claims. Exact recovery verifies source fidelity. Answer quality needs its own evaluation. [Read the verification results and limits](#benchmarks). |
 | **Pick up where another agent stopped** | Reconstruct unfinished work from repository evidence and review the recovered state. [Try agent continuity](docs/agent-continuity.md). |
 | **Manage model input costs** | Smaller requests can reduce input cost when routed through Entroly. Results depend on the workload and provider cache. [See the benchmarks](#benchmarks). |
-| **Use your existing metrics stack** | An optional OpenTelemetry bridge exports provider token/cache counters and catalog-priced cost without prompt content. Requires 1.0.93 or later. [Configure provider usage metrics](docs/provider-usage-metrics.md). |
 
 The [product guide](docs/product-surface.md) covers local memory, the provider
 gateway, privacy controls, and the available integrations.
@@ -359,10 +358,10 @@ project and inspect its latest receipt and age. For routed provider traffic,
 cache writes, retries, and recovery when comparing costs.
 [Activation and cache-cost examples](docs/tool-read-efficiency.md#check-activation-before-a-comparison)
 
-For ongoing monitoring, [export provider usage to your configured OpenTelemetry
-meter](docs/provider-usage-metrics.md). Cache reads and writes remain subsets
-of input usage; unpriced requests stay visible without a fabricated dollar
-amount. Keep the same tasks and quality checks when comparing before and after.
+For ongoing monitoring, inspect the user-controlled local usage ledger. Cache
+reads and writes remain subsets of input usage; unpriced requests stay visible
+without a fabricated dollar amount. Keep the same tasks and quality checks when
+comparing before and after.
 
 ---
 ## Accuracy Retention
