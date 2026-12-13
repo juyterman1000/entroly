@@ -1,5 +1,5 @@
 {
-  "description": "Activate Entroly before every agent turn, record the moment earlier turns are discarded, and announce another agent's handoffs at session start -- none of which relies on model tool choice.",
+  "description": "Activate Entroly before agent planning and provide transient lifecycle notices without recording session history.",
   "hooks": {
     "UserPromptSubmit": [
       {
@@ -15,7 +15,6 @@
     ],
     "SessionStart": [
       {
-        "_comment": "A starting agent has no reason to suspect another agent left work in this repository, so it never asks. This is the only point where that question is answered without model discretion.",
         "matcher": "*",
         "hooks": [
           {
@@ -28,7 +27,6 @@
     ],
     "SessionEnd": [
       {
-        "_comment": "Records what the departing session observed, taking no lease and asserting no handoff. Auto-emitting a real handoff needs a workstream (only created by work_claim) and a successor identity (unknown at departure); manufacturing either means auto-leasing, which produces the false conflicts work_graph.rs calls worse than no coordination. Stop is deliberately not used: it fires every turn.",
         "matcher": "*",
         "hooks": [
           {
@@ -41,7 +39,6 @@
     ],
     "PreCompact": [
       {
-        "_comment": "The only host event that can observe earlier turns being discarded. Unregistered, the loss is both unrecoverable and unrecorded: a summarised gap and an uneventful stretch are indistinguishable afterwards.",
         "matcher": "*",
         "hooks": [
           {
