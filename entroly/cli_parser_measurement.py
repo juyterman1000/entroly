@@ -1,75 +1,21 @@
-"""Lifecycle, telemetry, and local measurement arguments."""
+"""Lifecycle and local measurement arguments."""
 
 from __future__ import annotations
 
 
 def _add_lifecycle_and_measurement_commands(
     subparsers,
-    *,
-    reason_options: tuple[tuple[str, str], ...],
-    benefit_options: tuple[tuple[str, str], ...],
-    surface_options: tuple[tuple[str, str], ...],
-    duration_options: tuple[tuple[str, str], ...],
 ) -> None:
-    """Register lifecycle, telemetry, and local measurement commands."""
+    """Register lifecycle and local measurement commands."""
     # entroly uninstall
     uninstall_parser = subparsers.add_parser(
         "uninstall",
-        help="Guided Python uninstall with optional structured exit feedback",
-    )
-    uninstall_parser.add_argument(
-        "--reason",
-        choices=[value for value, _label in reason_options],
-        default=None,
-        help="Structured reason for uninstalling (no free text)",
-    )
-    uninstall_parser.add_argument(
-        "--benefit",
-        choices=[value for value, _label in benefit_options],
-        default=None,
-        help="Whether useful token reduction was observed",
-    )
-    uninstall_parser.add_argument(
-        "--surface",
-        choices=[value for value, _label in surface_options],
-        default=None,
-        help="Primary Entroly surface used",
-    )
-    uninstall_parser.add_argument(
-        "--duration",
-        choices=[value for value, _label in duration_options],
-        default=None,
-        help="Coarse use-duration bucket",
-    )
-    uninstall_parser.add_argument(
-        "--send-feedback",
-        action="store_true",
-        help="Explicitly send the structured response without an interactive prompt",
-    )
-    uninstall_parser.add_argument(
-        "--endpoint",
-        default=None,
-        help="HTTPS feedback collector for this one-time response",
-    )
-    uninstall_parser.add_argument(
-        "--skip-feedback",
-        action="store_true",
-        help="Uninstall without collecting or sending an exit response",
-    )
-    uninstall_parser.add_argument(
-        "--delete-remote-telemetry",
-        action="store_true",
-        help="Request deletion of recent linked telemetry before the one-time survey",
+        help="Guided local Python uninstall",
     )
     uninstall_parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Show the survey payload, destination, and pip command without changing anything",
-    )
-    uninstall_parser.add_argument(
-        "--feedback-only",
-        action="store_true",
-        help="Collect/send feedback and revoke local telemetry without invoking pip",
+        help="Show the pip command without changing anything",
     )
     uninstall_parser.add_argument(
         "-y", "--yes",
@@ -264,31 +210,6 @@ def _add_lifecycle_and_measurement_commands(
     subparsers.add_parser(
         "config",
         help="Show current configuration",
-    )
-
-    # entroly telemetry
-    telem_parser = subparsers.add_parser(
-        "telemetry",
-        help="Manage explicit-consent pseudonymous product-health telemetry",
-    )
-    telem_parser.add_argument(
-        "action", choices=["on", "off", "status", "preview", "flush"],
-        nargs="?", default="status",
-        help="Manage product-health telemetry (default: status)",
-    )
-    telem_parser.add_argument(
-        "--endpoint",
-        default=None,
-        help="HTTPS collector URL stored only after `telemetry on`",
-    )
-    telem_parser.add_argument(
-        "--no-error-events",
-        action="store_true",
-        help="Collect adoption events but not coarse error categories",
-    )
-    telem_parser.add_argument(
-        "--json", dest="json_output", action="store_true",
-        help="Emit machine-readable status or flush output",
     )
 
     # entroly usage
