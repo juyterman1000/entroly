@@ -1,11 +1,7 @@
-name: Python and Rust privacy source inventory
+name: All-language privacy source inventory and review gate
 
 on:
   pull_request:
-    paths:
-      - "**/*.py"
-      - "**/*.rs"
-      - ".github/workflows/privacy-source-audit.yml"
   workflow_dispatch:
 
 permissions:
@@ -14,20 +10,35 @@ permissions:
 jobs:
   inventory:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Scan every tracked Python and Rust source line
+      - name: Inventory every tracked file and every text line
         run: |
-          python scripts/audit_privacy_sources.py --summary
           python scripts/audit_privacy_sources.py > "$RUNNER_TEMP/privacy-source-inventory.json"
+      - name: Publish inventory summary
+        if: always()
+        run: python scripts/audit_privacy_sources.py --summary
       - name: Upload source-only audit inventory
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: privacy-source-inventory
           path: ${{ runner.temp }}/privacy-source-inventory.json
-          if-no-files-found: ignore
+          if-no-files-found: error
+  semantic-review:
+    needs: inventory
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Test fail-closed review contract
+        run: python -m unittest discover -s tests -p test_privacy_review_gate.py
+      - name: Reject incomplete or stale semantic reviews
+        run: python scripts/audit_privacy_sources.py --summary --require-reviewed

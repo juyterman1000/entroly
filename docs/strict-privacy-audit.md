@@ -14,13 +14,13 @@ python scripts/audit_privacy_sources.py --summary
 python scripts/audit_privacy_sources.py > privacy-source-inventory.json
 ```
 
-The scan enumerates tracked Python and Rust source, walks every line, reports
+The scan enumerates **all Git-tracked files**, walks every UTF-8 text line (including Python, Rust, JavaScript, TypeScript, Java, Kotlin, shell, PowerShell, Ruby, Go, HTML, notebooks, manifests and deployment configuration), reports
 source locations for candidate network, persistence, collection, logging,
 process/FFI boundaries, and checks Python parse status. It does not read runtime
 files or collect customer data. It cannot establish reachability, indirect
 calls, native dependency behavior, transitive SDK exports, or absence of data
 retention. Treat the inventory as the queue for line-by-line semantic review,
-not the review itself. A separate CI job runs it on the exact PR checkout.
+not the review itself. A separate CI job runs it on the exact PR checkout. Binary/non-UTF-8 files are explicitly inventoried, not silently ignored.
 
 ## Operator-side computation is not project-side collection
 
@@ -74,3 +74,17 @@ memory CLI, and TaskDreamer's durable outcome-memory recording have been
 removed. The communication adapter no longer opens or writes a MemoryOS file.
 In-process memory, task capsules, native long-term memory, separate communication
 stores and other state paths are not covered by this removal.
+
+## Fail-closed semantic review gate
+
+Run `python scripts/audit_privacy_sources.py --summary --require-reviewed`.
+Every tracked file (except the schema-validated review manifest itself) requires
+an exact SHA-256, full-file review attestation, reviewer, disposition and data-flow
+rationale. Each flagged line/category requires its own reviewed disposition and
+rationale; binary and non-UTF-8 files require additional review evidence.
+Changed files invalidate their previous reviews. No blanket approvals are generated.
+The initial manifest is empty: **the gate intentionally fails until actual review
+is completed**. Passing the gate would establish review-attestation completeness,
+not proof of no retention or transmission. Runtime canary tests and independent
+review of dependency/binary behavior are still necessary. No claim of 100% privacy
+is made by the tool, even with complete attestations.
