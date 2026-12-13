@@ -54,7 +54,7 @@ AIコーディングアシスタントにはメモリ制限があります。コ
 |---|---|---|
 | 🐍 **Python** (pip) — *推奨* | `pip install -U entroly` | すべて：コマンドラインツール、AIエディタとの通信サーバー、コードライブラリ |
 | 📦 **Node / npm** | `npm install -g entroly` | 同じエンジン、Python不要 |
-| 🦀 **Rust**（ソースビルド） | `cd entroly-core && cargo build --release --bin entroly-rs --features proxy` | 単一の自己完結型プログラム |
+| 🦀 **Rust**（ソースビルド） | `cd entroly-core && cargo build --release --bin entroly-rs` | 単一の自己完結型プログラム |
 | 🍺 **Homebrew** | `brew install juyterman1000/entroly/entroly` | macOS/Linuxでのコマンドラインツール |
 | 🐳 **Docker** | `docker pull ghcr.io/juyterman1000/entroly:latest` | コンテナで実行、マシンへのインストール不要 |
 

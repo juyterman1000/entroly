@@ -50,7 +50,7 @@ Entroly berada di antara kode Anda dan AI, membaca semuanya, dan hanya meneruska
 |---|---|---|
 | 🐍 **Python** (pip) — *direkomendasikan* | `pip install -U entroly` | Semuanya: alat CLI, server editor AI, perpustakaan kode |
 | 📦 **Node / npm** | `npm install -g entroly` | Mesin yang sama, tanpa Python |
-| 🦀 **Rust** (build dari sumber) | `cd entroly-core && cargo build --release --bin entroly-rs --features proxy` | Satu program mandiri |
+| 🦀 **Rust** (build dari sumber) | `cd entroly-core && cargo build --release --bin entroly-rs` | Satu program mandiri |
 | 🍺 **Homebrew** | `brew install juyterman1000/entroly/entroly` | Alat CLI di macOS/Linux |
 | 🐳 **Docker** | `docker pull ghcr.io/juyterman1000/entroly:latest` | Berjalan dalam kontainer |
 

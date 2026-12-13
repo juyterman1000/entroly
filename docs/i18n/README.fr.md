@@ -44,7 +44,7 @@ Les assistants de codification IA ont une limite de mémoire. Donnez-leur tout v
 |---|---|---|
 | 🐍 **Python** (pip) — *recommandé* | `pip install -U entroly` | Tout : outil CLI, serveur, bibliothèque |
 | 📦 **Node / npm** | `npm install -g entroly` | Même moteur, sans Python |
-| 🦀 **Rust** | `cd entroly-core && cargo build --release --bin entroly-rs --features proxy` | Programme autonome |
+| 🦀 **Rust** | `cd entroly-core && cargo build --release --bin entroly-rs` | Programme autonome |
 | 🍺 **Homebrew** | `brew install juyterman1000/entroly/entroly` | Outil CLI sur macOS/Linux |
 | 🐳 **Docker** | `docker pull ghcr.io/juyterman1000/entroly:latest` | Exécution en conteneur |
 

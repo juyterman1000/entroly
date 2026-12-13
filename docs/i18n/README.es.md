@@ -52,7 +52,7 @@ Se sitúa entre tu código y la IA, lee todo y pasa solo las partes relevantes p
 |---|---|---|
 | 🐍 **Python** (pip) — *recomendado* | `pip install -U entroly` | Todo: herramienta CLI, servidor de comunicación con tu editor IA, y librería de código |
 | 📦 **Node / npm** | `npm install -g entroly` | Mismo motor, sin necesidad de Python |
-| 🦀 **Rust** (compilación desde fuente) | `cd entroly-core && cargo build --release --bin entroly-rs --features proxy` | Un programa independiente |
+| 🦀 **Rust** (compilación desde fuente) | `cd entroly-core && cargo build --release --bin entroly-rs` | Un programa independiente |
 | 🍺 **Homebrew** | `brew install juyterman1000/entroly/entroly` | Herramienta CLI en macOS/Linux |
 | 🐳 **Docker** | `docker pull ghcr.io/juyterman1000/entroly:latest` | Se ejecuta en contenedor |
 

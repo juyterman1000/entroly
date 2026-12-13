@@ -44,7 +44,7 @@ KI-Coding-Assistenten haben ein Gedächtnislimit. Übergeben Sie ihnen die gesam
 |---|---|---|
 | 🐍 **Python** (pip) — *empfohlen* | `pip install -U entroly` | Alles: CLI-Tool, Server, Code-Bibliothek |
 | 📦 **Node / npm** | `npm install -g entroly` | Gleiche Engine, kein Python nötig |
-| 🦀 **Rust** | `cd entroly-core && cargo build --release --bin entroly-rs --features proxy` | Eigenständiges Programm |
+| 🦀 **Rust** | `cd entroly-core && cargo build --release --bin entroly-rs` | Eigenständiges Programm |
 | 🍺 **Homebrew** | `brew install juyterman1000/entroly/entroly` | CLI-Tool auf macOS/Linux |
 | 🐳 **Docker** | `docker pull ghcr.io/juyterman1000/entroly:latest` | Läuft im Container |
 

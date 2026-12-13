@@ -50,7 +50,7 @@ Stojí mezi vaším kódem a AI, čte vše a předává pouze ty části, které
 |---|---|---|
 | 🐍 **Python** (pip) — *doporučeno* | `pip install -U entroly` | Vše: CLI nástroj, server pro AI editor, knihovnu |
 | 📦 **Node / npm** | `npm install -g entroly` | Stejný engine, bez Pythonu |
-| 🦀 **Rust** (sestavení ze zdrojů) | `cd entroly-core && cargo build --release --bin entroly-rs --features proxy` | Jeden samostatný spustitelný soubor |
+| 🦀 **Rust** (sestavení ze zdrojů) | `cd entroly-core && cargo build --release --bin entroly-rs` | Jeden samostatný spustitelný soubor |
 | 🍺 **Homebrew** | `brew install juyterman1000/entroly/entroly` | CLI nástroj pro macOS/Linux |
 | 🐳 **Docker** | `docker pull ghcr.io/juyterman1000/entroly:latest` | Běh v kontejneru |
 

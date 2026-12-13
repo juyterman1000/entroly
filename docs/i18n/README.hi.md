@@ -52,7 +52,7 @@ AI कोडिंग असिस्टेंट की मेमोरी स�
 |---|---|---|
 | 🐍 **Python** (pip) — *अनुशंसित* | `pip install -U entroly` | सब कुछ: CLI टूल, AI एडिटर सर्वर, कोड लाइब्रेरी |
 | 📦 **Node / npm** | `npm install -g entroly` | वही इंजन, Python की जरूरत नहीं |
-| 🦀 **Rust** (सोर्स बिल्ड) | `cd entroly-core && cargo build --release --bin entroly-rs --features proxy` | एक स्वतंत्र प्रोग्राम |
+| 🦀 **Rust** (सोर्स बिल्ड) | `cd entroly-core && cargo build --release --bin entroly-rs` | एक स्वतंत्र प्रोग्राम |
 | 🍺 **Homebrew** | `brew install juyterman1000/entroly/entroly` | macOS/Linux पर CLI टूल |
 | 🐳 **Docker** | `docker pull ghcr.io/juyterman1000/entroly:latest` | कंटेनर में चलता है |
 

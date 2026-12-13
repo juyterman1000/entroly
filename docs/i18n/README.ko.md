@@ -50,7 +50,7 @@ AI 코딩 어시스턴트에는 메모리 한계가 있습니다. 전체 코드�
 |---|---|---|
 | 🐍 **Python** (pip) — *권장* | `pip install -U entroly` | 모든 기능: CLI 도구, AI 에디터 통신 서버, 코드 라이브러리 |
 | 📦 **Node / npm** | `npm install -g entroly` | 동일 엔진, Python 불필요 |
-| 🦀 **Rust** (소스 빌드) | `cd entroly-core && cargo build --release --bin entroly-rs --features proxy` | 독립 실행 프로그램 |
+| 🦀 **Rust** (소스 빌드) | `cd entroly-core && cargo build --release --bin entroly-rs` | 독립 실행 프로그램 |
 | 🍺 **Homebrew** | `brew install juyterman1000/entroly/entroly` | macOS/Linux CLI 도구 |
 | 🐳 **Docker** | `docker pull ghcr.io/juyterman1000/entroly:latest` | 컨테이너에서 실행 |
 

@@ -50,7 +50,7 @@ Het bevindt zich tussen jouw code en de AI, leest alles en geeft alleen de delen
 |---|---|---|
 | 🐍 **Python** (pip) — *aanbevolen* | `pip install -U entroly` | Alles: CLI-tool, server, codebibliotheek |
 | 📦 **Node / npm** | `npm install -g entroly` | Dezelfde engine, geen Python vereist |
-| 🦀 **Rust** (broncode build) | `cd entroly-core && cargo build --release --bin entroly-rs --features proxy` | Eén op zichzelf staand programma |
+| 🦀 **Rust** (broncode build) | `cd entroly-core && cargo build --release --bin entroly-rs` | Eén op zichzelf staand programma |
 | 🍺 **Homebrew** | `brew install juyterman1000/entroly/entroly` | CLI-tool op macOS/Linux |
 | 🐳 **Docker** | `docker pull ghcr.io/juyterman1000/entroly:latest` | Draait in een container |
 
