@@ -115,29 +115,17 @@ def scenario_receipt_contract() -> ScenarioResult:
     )
 
 
-def scenario_persistence_contract(tmp_path=None) -> ScenarioResult:
-    import tempfile
-    from pathlib import Path
-
+def scenario_transient_isolation() -> ScenarioResult:
     fabric = MemoryFabric(enable_long_term=False, enable_native=False)
-    fabric.remember("Persistent fabric memory", agent_id="coder", importance=0.8)
-    if tmp_path is None:
-        td = tempfile.TemporaryDirectory()
-        path = Path(td.name) / "fabric.json"
-    else:
-        td = None
-        path = Path(tmp_path) / "fabric.json"
-    try:
-        fabric.save(path)
-        restored = MemoryFabric.load(path, enable_long_term=False, enable_native=False)
-        result = restored.recall("persistent fabric", agent_id="coder", budget=100)
-        passed = bool(result.context.selected)
-        details = {"path_exists": path.exists(), "selected_count": len(result.context.selected)}
-    finally:
-        if td is not None:
-            td.cleanup()
-    return ScenarioResult("persistence_contract", passed, 1.0 if passed else 0.0, details)
-
+    fabric.remember("Synthetic fabric evidence", agent_id="coder", importance=0.8)
+    result = fabric.recall("fabric evidence", agent_id="coder", budget=100)
+    other = MemoryFabric(enable_long_term=False, enable_native=False)
+    isolated = not other.recall("fabric evidence", agent_id="coder", budget=100).context.selected
+    no_disk_api = not hasattr(MemoryFabric, "save") and not hasattr(MemoryFabric, "load")
+    passed = bool(result.context.selected and isolated and no_disk_api)
+    return ScenarioResult("transient_isolation", passed, 1.0 if passed else 0.0,
+                          {"selected_count": len(result.context.selected),
+                           "isolated": isolated, "no_disk_api": no_disk_api})
 
 def run_benchmark() -> BenchmarkReport:
     scenarios = [
@@ -145,7 +133,7 @@ def run_benchmark() -> BenchmarkReport:
         scenario_capability_contract(),
         scenario_safety_contract(),
         scenario_receipt_contract(),
-        scenario_persistence_contract(),
+        scenario_transient_isolation(),
     ]
     score = sum(s.score for s in scenarios) / max(1, len(scenarios))
     passed = score == 1.0 and all(s.passed for s in scenarios)

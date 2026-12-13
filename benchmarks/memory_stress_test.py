@@ -8,16 +8,14 @@ Run:
 This benchmark is intentionally deterministic and offline. It does not claim to
 measure LLM answer quality. It measures whether the local memory-control layer
 keeps high-value evidence, suppresses stale/unsafe/noisy memory, respects token
-budgets, and survives persistence.
+budgets, and isolates transient instances.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import tempfile
 from dataclasses import asdict, dataclass
-from pathlib import Path
 
 from entroly.memory import MemoryOS
 
@@ -122,22 +120,19 @@ def scenario_budget_omission() -> ScenarioResult:
     )
 
 
-def scenario_persistence() -> ScenarioResult:
+def scenario_transient_isolation() -> ScenarioResult:
     mem = MemoryOS(default_budget=99, max_entries=10, max_tokens=1000)
-    mem.remember("Persisted auth lesson", agent_id="coder", importance=0.8, source="incident/auth")
-    with tempfile.TemporaryDirectory() as td:
-        path = Path(td) / "memory.json"
-        mem.save(path)
-        restored = MemoryOS.load(path)
-        ctx = restored.recall("persisted auth", agent_id="coder", budget=99)
-    passed = bool(ctx.selected and ctx.selected[0].source == "incident/auth" and restored.stats()["default_budget"] == 99)
+    mem.remember("Synthetic auth lesson", agent_id="coder", importance=0.8, source="incident/auth")
+    ctx = mem.recall("auth lesson", agent_id="coder", budget=99)
+    fresh = MemoryOS()
+    isolated = not fresh.recall("auth lesson", agent_id="coder", budget=99).selected
+    no_disk_api = not hasattr(MemoryOS, "save") and not hasattr(MemoryOS, "load")
+    passed = bool(ctx.selected and ctx.selected[0].source == "incident/auth"
+                  and mem.stats()["default_budget"] == 99 and isolated and no_disk_api)
     return ScenarioResult(
-        "persistence_roundtrip",
-        passed,
-        1.0 if passed else 0.0,
-        {"selected": [m.source for m in ctx.selected], "default_budget": restored.stats()["default_budget"]},
+        "transient_isolation", passed, 1.0 if passed else 0.0,
+        {"selected": [m.source for m in ctx.selected], "isolated": isolated, "no_disk_api": no_disk_api},
     )
-
 
 def scenario_capacity_eviction() -> ScenarioResult:
     mem = MemoryOS(max_entries=2, max_tokens=10_000)
@@ -161,7 +156,7 @@ def run_benchmark() -> BenchmarkReport:
         scenario_stale_suppression(),
         scenario_secret_blocking(),
         scenario_budget_omission(),
-        scenario_persistence(),
+        scenario_transient_isolation(),
         scenario_capacity_eviction(),
     ]
     score = sum(s.score for s in scenarios) / max(1, len(scenarios))

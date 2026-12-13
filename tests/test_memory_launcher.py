@@ -41,22 +41,16 @@ def test_bare_launcher_starts_mcp_under_stdio(monkeypatch) -> None:
     assert calls == ["native"]
 
 
-def test_docker_launcher_routes_memory_without_docker(monkeypatch) -> None:
-    calls: list[list[str] | None] = []
-
-    def fake_memory_main(argv=None):
-        calls.append(argv)
-        return 0
-
-    monkeypatch.setattr("entroly.memory_cli.main", fake_memory_main)
+def test_docker_launcher_does_not_dispatch_removed_memory_cli(monkeypatch) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr("entroly.cli.main", lambda: calls.append("cli"))
+    monkeypatch.setattr(_docker_launcher, "_docker_available",
+                        lambda: pytest.fail("removed command must not inspect Docker"))
+    monkeypatch.setattr(_docker_launcher, "_run_native",
+                        lambda: pytest.fail("removed command must not start MCP"))
     monkeypatch.setattr(sys, "argv", ["entroly", "memory", "stats"])
-
-    with pytest.raises(SystemExit) as exc:
-        _docker_launcher.launch()
-
-    assert exc.value.code == 0
-    assert calls == [["stats"]]
-
+    _docker_launcher.launch()
+    assert calls == ["cli"]
 
 @pytest.mark.parametrize(
     "command",

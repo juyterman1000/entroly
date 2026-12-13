@@ -728,7 +728,7 @@ def test_taste_inference_uses_only_observed_outbound_surface_traits() -> None:
     assert set(taste.evidence_event_ids) == {event.event_id for event in events}
 
 
-def test_communication_memory_persists_partitioned_episodic_taste(
+def test_communication_memory_is_transient_and_partitioned(
     tmp_path: Path,
 ) -> None:
     memory_path = tmp_path / "taste-memory.json"
@@ -742,8 +742,9 @@ def test_communication_memory_persists_partitioned_episodic_taste(
         emoji_level="light",
     )
 
+    with pytest.raises(CommunicationStateError, match="persistent communication memory has been removed"):
+        CommunicationMemory(memory_path, enable_long_term=False, enable_native=False)
     memory = CommunicationMemory(
-        memory_path,
         enable_long_term=False,
         enable_native=False,
     )
@@ -752,16 +753,13 @@ def test_communication_memory_persists_partitioned_episodic_taste(
     assert remembered["tier"] == "episodic"
     assert remembered["authority_expanded"] is False
 
-    restored = CommunicationMemory(
-        memory_path,
-        enable_long_term=False,
-        enable_native=False,
-    )
-    recalled = restored.recall_tastes(
+    fresh = CommunicationMemory(enable_long_term=False, enable_native=False)
+    assert fresh.recall_tastes(scope_type="contact", scope_id="person-a") == []
+    recalled = memory.recall_tastes(
         scope_type="contact",
         scope_id="person-a",
     )
-    wrong_scope = restored.recall_tastes(
+    wrong_scope = memory.recall_tastes(
         scope_type="contact",
         scope_id="person-b",
     )
@@ -770,6 +768,7 @@ def test_communication_memory_persists_partitioned_episodic_taste(
     assert recalled[0].response_length == "short"
     assert recalled[0].emoji_level == "light"
     assert wrong_scope == []
+    assert not memory_path.exists()
 
 
 def test_contact_taste_never_mirrors_to_global_hippocampus(tmp_path: Path) -> None:

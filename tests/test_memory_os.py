@@ -87,20 +87,18 @@ def test_memory_os_forgets_weak_working_memory_but_keeps_semantic() -> None:
     assert [m.id for m in ctx.selected] == [semantic_id]
 
 
-def test_memory_os_save_load_roundtrip(tmp_path) -> None:
-    path = tmp_path / "memory.json"
+def test_memory_os_transient_recall_and_isolation(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
     mem = MemoryOS(default_budget=333, max_entries=10, max_tokens=1000)
-    mem.remember("Persist this memory", agent_id="coder", importance=0.8)
-    mem.save(path)
-
-    restored = MemoryOS.load(path)
-    ctx = restored.recall("persist memory", agent_id="coder", budget=100)
-
-    assert path.exists()
-    assert restored.stats()["default_budget"] == 333
+    mem.remember("Synthetic auth evidence", agent_id="coder", importance=0.8)
+    ctx = mem.recall("auth evidence", agent_id="coder", budget=100)
+    assert mem.stats()["default_budget"] == 333
     assert ctx.selected
-    assert "Persist this memory" in ctx.as_text()
-
+    assert "Synthetic auth evidence" in ctx.as_text()
+    assert not MemoryOS().recall("auth evidence", agent_id="coder", budget=100).selected
+    assert not hasattr(MemoryOS, "save")
+    assert not hasattr(MemoryOS, "load")
+    assert not list(tmp_path.iterdir())
 
 def test_memory_os_snapshot_rejects_invalid_entries() -> None:
     with pytest.raises(ValueError):
