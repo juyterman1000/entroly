@@ -40,8 +40,6 @@ pub(crate) use entroly_engine::lsh;
 mod nkbe;
 mod py_json;
 pub(crate) use entroly_engine::prism;
-/// Single-binary HTTP proxy (transform is pure; server gated by `proxy` feature).
-pub mod proxy;
 mod qccr;
 pub(crate) use entroly_engine::query;
 pub use entroly_engine::query_persona;

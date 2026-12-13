@@ -12,7 +12,8 @@ boundaries, described below. A statement about the number of customers or
 absence of deployed services cannot be established from source code alone.
 
 Local indexing, context selection, and deterministic verification run on your
-machine. Cloud-provider requests and explicitly enabled integrations can transmit
+machine. The standalone Rust binary no longer has a provider forwarding server.
+The Python provider proxy and explicitly enabled integrations can transmit
 data. Product-health telemetry, surveys, and OpenTelemetry exporters have been
 removed from this source revision, not merely switched off. Update checks and
 runtime native-engine repair remain separate opt-in network operations.

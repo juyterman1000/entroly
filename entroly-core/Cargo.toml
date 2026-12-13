@@ -13,7 +13,6 @@ crate-type = ["cdylib", "rlib"]
 [features]
 default = []
 extension-module = ["pyo3/extension-module"]
-proxy = ["dep:tiny_http", "dep:ureq"]
 
 [dependencies]
 # The shared compute engine. Every algorithm lives there exactly once, so a fix
@@ -29,11 +28,6 @@ sha2 = "0.11"
 flate2 = "1.0"
 rayon = "1.12"
 rand = "0.10"
-tiny_http = { version = "0.12", optional = true }
-# platform-verifier: trust the operating-system store (macOS Keychain, Windows
-# certificate store, the distribution CA directory on Linux), where IT installs
-# the root of a TLS-inspecting corporate gateway. Compiled only with `proxy`.
-ureq = { version = "3", optional = true, features = ["platform-verifier"] }
 
 [dev-dependencies]
 tempfile = "3.12"

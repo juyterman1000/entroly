@@ -53,3 +53,8 @@ installations, customers, or historical data is inferred from source.
 The stateless reasoning governor is a separate PR. It never needs these
 analytics services. Integrate only through a content-free, caller-owned
 interface, not through the existing persistent ledgers.
+
+The standalone Rust forwarding server, its CLI subcommand, feature and HTTP
+client/server dependencies have been removed. The local compression binary
+remains. The Python provider proxy and persistent data paths still require
+separate removal; this is not an end-to-end zero-retention certification.
