@@ -275,7 +275,6 @@ def _install_observers() -> None:
     """Observe existing optimizer/provider accounting without changing policy."""
     try:
         from . import proxy as proxy_module, proxy_transform
-        from .optimization_ledger import OptimizationLedger
         from .session_rescue import SessionRescueController
     except Exception:
         return
@@ -314,47 +313,6 @@ def _install_observers() -> None:
             return result
         rescue.__entroly_value_observer_original__ = original_rescue
         SessionRescueController.rescue = rescue
-
-    current_opt = OptimizationLedger.record
-    if not hasattr(current_opt, "__entroly_value_observer_original__"):
-        original_opt = current_opt
-        def opt(self: Any, event: Any) -> bool:
-            inserted = original_opt(self, event)
-            state = CURRENT_ATTRIBUTION.get()
-            if inserted and state is not None:
-                tiers = {item.value: item for item in ValueTier}
-                raw = str(getattr(getattr(event, "tier", None), "value", "estimated"))
-                gross = int(getattr(event, "gross_micro_usd", 0) or 0)
-                cost = int(getattr(event, "cost_micro_usd", 0) or 0)
-                record_internal(
-                    getattr(event, "feature", "optimizer"),
-                    tier=tiers.get(raw, ValueTier.ESTIMATED),
-                    role=AccountingRole.EXPLANATORY,
-                    tokens=max(0, int(getattr(event, "gross_tokens_saved", 0) or 0)),
-                    micro_usd=(gross - cost if gross or cost else None), state=state,
-                )
-            return inserted
-        opt.__entroly_value_observer_original__ = original_opt
-        OptimizationLedger.record = opt
-
-    current_adjust = OptimizationLedger.adjust
-    if not hasattr(current_adjust, "__entroly_value_observer_original__"):
-        original_adjust = current_adjust
-        def adjust(self: Any, adjustment: Any) -> bool:
-            inserted = original_adjust(self, adjustment)
-            if inserted and CURRENT_ATTRIBUTION.get() is not None:
-                cost = max(0, int(getattr(adjustment, "cost_micro_usd", 0) or 0))
-                record_internal(
-                    "recovery_adjustment", tier=ValueTier.MEASURED,
-                    role=AccountingRole.ADJUSTMENT,
-                    tokens=-max(0, int(getattr(adjustment, "tokens_reexpanded", 0) or 0)),
-                    micro_usd=(-cost if cost else None),
-                )
-            return inserted
-        adjust.__entroly_value_observer_original__ = original_adjust
-        OptimizationLedger.adjust = adjust
-
-
 
 def _value_module():
     from . import proxy_traffic_value

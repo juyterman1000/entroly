@@ -14,7 +14,6 @@ from . import daemon_network_security as _daemon_network_security  # noqa: F401
 from . import dashboard_security as _dashboard_security  # noqa: F401
 from . import dashboard_response_integrity as _dashboard_response_integrity  # noqa: F401
 from .compression_retrieval_store_secure import CompressionRetrievalStore
-from .optimization_ledger import OptimizationLedger
 
 _MAX_PATH_CHARS = 4096
 
@@ -24,13 +23,6 @@ def _default_store_path() -> Path:
     if configured:
         return Path(configured).expanduser()
     return Path(os.environ.get("ENTROLY_DIR", ".entroly")).expanduser() / "compression-store.json"
-
-
-def _default_ledger_path() -> Path:
-    configured = os.environ.get("ENTROLY_OPTIMIZATION_LEDGER")
-    if configured:
-        return Path(configured).expanduser()
-    return Path(os.environ.get("ENTROLY_DIR", ".entroly")).expanduser() / "optimization-ledger.sqlite3"
 
 
 def _resolved_nonexistent_path(path: Path) -> Path:
@@ -151,7 +143,6 @@ def create_compression_mcp_server(store_path: str | None = None):
         path = _safe_store_path(path_override, store_path)
         return CompressionRetrievalStore(
             path,
-            optimization_ledger=OptimizationLedger(_default_ledger_path()),
             require_scope=True,
         )
 

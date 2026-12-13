@@ -78,6 +78,7 @@ described here remain subject to audit.
 The former per-request SQLite usage ledger and its CLI query/export command
 have been removed. Token parsing and per-call pricing remain local calculations;
 existing proxy aggregates and other storage surfaces are not removed by this change.
+The optimization SQLite ledger and its read/write integration have also been removed.
 Historical ledger files are not opened or deleted automatically.
 
 ## Local storage and recovery

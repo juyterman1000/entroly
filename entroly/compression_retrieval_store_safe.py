@@ -220,7 +220,6 @@ class CompressionRetrievalStore(_LegacyCompressionRetrievalStore):
         self,
         path: str | Path | None = None,
         *,
-        optimization_ledger=None,
         max_bytes: int | None = None,
         scope_id: str | None = None,
         require_scope: bool = True,
@@ -258,7 +257,6 @@ class CompressionRetrievalStore(_LegacyCompressionRetrievalStore):
         self.max_retrieval_ids = configured_history
         super().__init__(
             path,
-            optimization_ledger=optimization_ledger,
             max_bytes=configured_max,
         )
         self._validate_loaded_state()
@@ -408,30 +406,6 @@ class CompressionRetrievalStore(_LegacyCompressionRetrievalStore):
         )
         return validated or f"auto:{uuid.uuid4().hex}"
 
-    def _record_retrieval(
-        self,
-        receipt_id: str,
-        span_id: str,
-        token_count: int,
-        *,
-        retrieval_id: str,
-    ) -> None:
-        """Debit the ledger under an id owned by this scope's record.
-
-        ``retrieval_id`` arrives verbatim from a recovery caller, while the
-        optimization ledger keys adjustments in a single process-wide namespace
-        shared by every store and workspace. Binding the caller's value to the
-        scope, receipt, and span that produced it keeps a chosen id from
-        claiming, colliding with, or denying another record's ledger row while
-        preserving per-span retry idempotency.
-        """
-        super()._record_retrieval(
-            receipt_id,
-            span_id,
-            token_count,
-            retrieval_id=f"{self.scope_hash}:{receipt_id}:{span_id}:{retrieval_id}",
-        )
-
     def _record_locked(
         self,
         item: StoredCompression,
@@ -474,8 +448,6 @@ class CompressionRetrievalStore(_LegacyCompressionRetrievalStore):
         receipt_id = _validate_identifier(receipt_id, name="receipt_id")
         span_id = _validate_identifier(span_id, name="span_id")
         effective_id = self._effective_retrieval_id(retrieval_id)
-        ledger_id = effective_id
-        ledger_tokens = 0
         recorded = False
         with self._lock:
             with self._interprocess_lock():
@@ -487,7 +459,7 @@ class CompressionRetrievalStore(_LegacyCompressionRetrievalStore):
                 if span is None:
                     return None
                 previous_item = copy.deepcopy(item)
-                recorded, ledger_id, ledger_tokens = self._record_locked(
+                recorded, _, _ = self._record_locked(
                     item,
                     span,
                     token_count=_estimate_tokens(span.content),
@@ -501,13 +473,6 @@ class CompressionRetrievalStore(_LegacyCompressionRetrievalStore):
                         self._items[receipt_id] = previous_item
                         raise
                 view = _snapshot_span(span)
-        if recorded:
-            self._record_retrieval(
-                receipt_id,
-                span_id,
-                ledger_tokens,
-                retrieval_id=ledger_id,
-            )
         return view
 
     def retrieve_span_excerpt(
@@ -526,8 +491,6 @@ class CompressionRetrievalStore(_LegacyCompressionRetrievalStore):
         if isinstance(max_tokens, bool) or int(max_tokens) < 32 or int(max_tokens) > 100_000:
             raise ValueError("max_tokens must be between 32 and 100000")
         effective_id = self._effective_retrieval_id(retrieval_id)
-        ledger_id = effective_id
-        ledger_tokens = 0
         recorded = False
         with self._lock:
             with self._interprocess_lock():
@@ -547,7 +510,7 @@ class CompressionRetrievalStore(_LegacyCompressionRetrievalStore):
                     return None
                 token_count = _count_o200k_tokens(excerpt)
                 previous_item = copy.deepcopy(item)
-                recorded, ledger_id, ledger_tokens = self._record_locked(
+                recorded, _, _ = self._record_locked(
                     item,
                     span,
                     token_count=token_count,
@@ -569,13 +532,6 @@ class CompressionRetrievalStore(_LegacyCompressionRetrievalStore):
                     content_sha256=_sha256_text(excerpt),
                     retrieval_ids=list(span.retrieval_ids),
                 )
-        if recorded:
-            self._record_retrieval(
-                receipt_id,
-                span_id,
-                ledger_tokens,
-                retrieval_id=ledger_id,
-            )
         return view
 
     def search(

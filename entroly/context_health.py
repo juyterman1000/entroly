@@ -1,16 +1,14 @@
 """Evidence-classified aggregate context health for the local dashboard.
 
 The dashboard must not turn architectural capabilities into outcome claims.
-This module reports only counters that can be derived from local receipts,
-the optimization ledger, and the value tracker.  It never reads or returns
-prompt, code, path, query, model, receipt, or pseudonymous identifiers.
+This module reports aggregate receipt counters, caller-supplied numeric
+accounting evidence, and the existing local value tracker. It never opens
+an optimization database.
 """
 
 from __future__ import annotations
 
-import os
 import time
-from pathlib import Path
 from typing import Any, Mapping
 
 
@@ -37,22 +35,6 @@ def _nonnegative_float(value: object) -> float:
     except (TypeError, ValueError, OverflowError):
         return 0.0
     return number if number >= 0.0 and number < float("inf") else 0.0
-
-
-def default_ledger_path() -> Path:
-    configured = os.environ.get("ENTROLY_OPTIMIZATION_LEDGER", "").strip()
-    if configured:
-        return Path(configured).expanduser()
-    state = Path(os.environ.get("ENTROLY_DIR", ".entroly")).expanduser()
-    return state / "optimization-ledger.sqlite3"
-
-
-def _ledger_summary(path: Path) -> tuple[dict[str, int], bool]:
-    if not path.is_file():
-        return {}, False
-    from .optimization_ledger import OptimizationLedger
-
-    return OptimizationLedger(path).summary().as_dict(), True
 
 
 def _session_summary(index: Any) -> dict[str, Any]:
@@ -230,7 +212,7 @@ def _cache_economics(snapshot: Mapping[str, Any] | None) -> dict[str, Any]:
         "economically_net_positive": None,
         "scope": (
             "cache fields and token categories are bounded live provider observations; "
-            "durability and priced totals require the opt-in local usage ledger; "
+            "historical usage storage has been retired; "
             "prefix continuity is a local hash-only estimate; causality requires a paired baseline"
         ),
     }
@@ -239,7 +221,7 @@ def _cache_economics(snapshot: Mapping[str, Any] | None) -> dict[str, Any]:
 def build_context_health(
     *,
     index: Any | None = None,
-    ledger_path: str | Path | None = None,
+    recovery_accounting: Mapping[str, Any] | None = None,
     value_confidence: Mapping[str, Any] | None = None,
     provider_economics: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -256,8 +238,8 @@ def build_context_health(
         value_confidence = tracker.get_confidence()
 
     sessions = _session_summary(index)
-    path = Path(ledger_path).expanduser() if ledger_path else default_ledger_path()
-    ledger, ledger_available = _ledger_summary(path)
+    ledger = recovery_accounting if recovery_accounting is not None else {}
+    ledger_available = recovery_accounting is not None
     cache = _cache_economics(provider_economics)
 
     lifetime = value_confidence.get("lifetime", {})
@@ -277,7 +259,7 @@ def build_context_health(
 
     integrity_status = "measured" if sessions["sessions_sampled"] else "unavailable"
     recovery_status = (
-        "measured" if ledger_available and gross else
+        "caller_supplied" if ledger_available and gross else
         "available_no_measured_events" if ledger_available else
         "unavailable"
     )
@@ -291,7 +273,7 @@ def build_context_health(
             f"{sessions['valid_sessions']}/{sessions['sessions_sampled']} receipt chains verified"
         )
     if recovery_tax_pct is not None:
-        share_parts.append(f"{recovery_tax_pct:.1f}% measured recovery tax")
+        share_parts.append(f"{recovery_tax_pct:.1f}% caller-supplied recovery tax")
     if cache["request_hit_rate_pct"] is not None:
         share_parts.append(
             f"{cache['request_hit_rate_pct']:.1f}% live provider-observed request cache hit rate"
@@ -324,7 +306,7 @@ def build_context_health(
             "measured_net_tokens": net,
             "retrieval_adjusted_net_tokens": net,
             "retrieval_adjusted_net_label": (
-                "gross reduction minus measured re-expansion; excludes provider cache effects"
+                "caller-supplied gross reduction minus re-expansion; excludes provider cache effects"
             ),
             "measured_net_usd": round(net_micro_usd / 1_000_000.0, 6),
             "recovery_tax_pct": recovery_tax_pct,
@@ -369,4 +351,4 @@ def build_context_health(
     }
 
 
-__all__ = ["SCHEMA_VERSION", "build_context_health", "default_ledger_path"]
+__all__ = ["SCHEMA_VERSION", "build_context_health"]

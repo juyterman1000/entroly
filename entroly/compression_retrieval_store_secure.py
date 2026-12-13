@@ -9,7 +9,6 @@ all storage, locking, snapshot, and accounting logic in
 from __future__ import annotations
 
 import copy
-import logging
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -21,13 +20,9 @@ from .compression_retrieval_store import StoredCompression, StoredSpan
 from .compression_retrieval_store_safe import (
     CompressionRetrievalStore as _SafeCompressionRetrievalStore,
     _MAX_QUERY_CHARS,
-    _estimate_tokens,
     derive_recovery_scope,
     sanitize_recovery_metadata,
 )
-
-logger = logging.getLogger("entroly.compression_retrieval_store")
-
 
 def _public_item(item: StoredCompression | None) -> StoredCompression | None:
     if item is None:
@@ -50,95 +45,20 @@ class CompressionRetrievalStore(_SafeCompressionRetrievalStore):
         self,
         path: str | Path | None = None,
         *,
-        optimization_ledger=None,
         max_bytes: int | None = None,
         scope_id: str | None = None,
         require_scope: bool = True,
         allow_legacy_unscoped: bool | None = None,
         max_retrieval_ids: int | None = None,
     ) -> None:
-        # The legacy constructor replays all loaded records into a supplied
-        # ledger. Delay attachment until scope filtering is available so another
-        # workspace's records never enter this scope's accounting stream.
         super().__init__(
             path,
-            optimization_ledger=None,
             max_bytes=max_bytes,
             scope_id=scope_id,
             require_scope=require_scope,
             allow_legacy_unscoped=allow_legacy_unscoped,
             max_retrieval_ids=max_retrieval_ids,
         )
-        self.optimization_ledger = optimization_ledger
-        if optimization_ledger is not None:
-            for item in self._items.values():
-                if not self._scope_allows(item):
-                    continue
-                self._record_compression(item)
-                for span in item.spans:
-                    token_count = _estimate_tokens(span.content)
-                    for retrieval_id in span.retrieval_ids:
-                        self._backfill_retrieval(item, span, token_count, retrieval_id)
-
-    def _backfill_retrieval(
-        self,
-        item: StoredCompression,
-        span: StoredSpan,
-        token_count: int,
-        retrieval_id: str,
-    ) -> None:
-        """Replay one already-recorded retrieval into a freshly attached ledger.
-
-        This is reconciliation, not measurement. The store keeps the retrieval id
-        but not the token count that was debited for it, so the replay can only
-        offer an estimate; an excerpt retrieval debited the measured excerpt
-        instead. When the ledger already holds that authoritative row it rejects
-        the differing estimate as tampering, and letting that escape would make
-        every later construction of this store -- and therefore every recovery
-        tool call -- fail on state the store itself wrote.
-        """
-        try:
-            self._record_retrieval(
-                item.receipt_id,
-                span.span_id,
-                token_count,
-                retrieval_id=retrieval_id,
-            )
-        except ValueError as exc:
-            logger.warning(
-                "recovery ledger already holds retrieval %s for receipt %s span %s; "
-                "keeping the ledger's recorded debit (%s)",
-                retrieval_id,
-                item.receipt_id,
-                span.span_id,
-                exc,
-            )
-
-    def _record_compression(self, item: StoredCompression) -> None:
-        if self.optimization_ledger is None:
-            return
-        from .optimization_ledger import OptimizationEvent, SavingsTier
-
-        session_id = item.metadata.get("session_id") or item.metadata.get(
-            "session_id_sha256", ""
-        )
-        conversation_id = item.metadata.get("conversation_id") or item.metadata.get(
-            "conversation_id_sha256", ""
-        )
-        self.optimization_ledger.record(
-            OptimizationEvent(
-                event_id=f"compression:{item.receipt_id}",
-                feature="evidence_locked_compression",
-                tier=SavingsTier.MEASURED,
-                gross_tokens_saved=max(0, item.gross_tokens_saved),
-                session_id=str(session_id),
-                conversation_id=str(conversation_id),
-                provider=str(item.metadata.get("provider", "")),
-                model=str(item.metadata.get("model", "")),
-                metadata={"receipt_id": item.receipt_id},
-            )
-        )
-
     def _scoped_receipt(self, receipt: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(receipt, dict):
             raise ValueError("receipt must be an object")

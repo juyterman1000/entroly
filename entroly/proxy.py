@@ -87,7 +87,6 @@ from .provider_policy import (
     GatewayRedactionPolicy,
     ProviderTarget,
 )
-from .optimization_ledger import OptimizationEvent, OptimizationLedger, SavingsTier
 from .request_attribution import RequestAttributionStore, safe_request_id
 from .stable_prefix import compute_zone_budgets, conversation_anchor
 from .session_rescue import (
@@ -1089,15 +1088,6 @@ class PromptCompilerProxy:
                     "could not be initialized: %s",
                     exc,
                 )
-        optimization_path = os.environ.get(
-            "ENTROLY_OPTIMIZATION_LEDGER", ""
-        ).strip()
-        self._optimization_ledger = (
-            OptimizationLedger(optimization_path)
-            if optimization_path
-            else None
-        )
-
         # Gap #29: Last optimization context (for transparency endpoint)
         self._last_context_fragments: list = []
         self._last_excluded_fragments: list = []  # Top rejected candidates for /explain
@@ -2415,26 +2405,6 @@ class PromptCompilerProxy:
                         with self._stats_lock:
                             self._behavior_findings += len(findings)
                             self._behavior_last = rendered_findings[-10:]
-                        if self._optimization_ledger is not None:
-                            for finding in findings:
-                                self._optimization_ledger.record(
-                                    OptimizationEvent(
-                                        event_id=(
-                                            f"behavior:{conversation_id}:{finding.kind}:"
-                                            f"{finding.fingerprint}:{finding.occurrences}"
-                                        ),
-                                        feature=finding.kind,
-                                        tier=SavingsTier.OPPORTUNITY,
-                                        gross_tokens_saved=finding.estimated_wasted_tokens,
-                                        conversation_id=conversation_id,
-                                        provider=provider,
-                                        model=gateway_adapter.canonical.model,
-                                        metadata={
-                                            "confidence": finding.confidence,
-                                            "severity": finding.severity,
-                                        },
-                                    )
-                                )
                 except Exception as exc:
                     with self._stats_lock:
                         self._behavior_failures += 1
@@ -6588,7 +6558,6 @@ async def _proxy_stats(request: Request) -> JSONResponse:
         "findings": proxy._behavior_findings,
         "failures": proxy._behavior_failures,
         "last_findings": proxy._behavior_last,
-        "optimization_ledger_enabled": proxy._optimization_ledger is not None,
     }
     stats["session_rescue"] = {
         "enabled": proxy._session_rescue is not None,

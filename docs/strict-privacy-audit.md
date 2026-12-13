@@ -62,3 +62,9 @@ records are used for reconciliation, replay deduplication, or streaming receipt
 fallback. The remaining Python proxy must not advertise those guarantees.
 The Python provider proxy and persistent data paths still require
 separate removal; this is not an end-to-end zero-retention certification.
+
+The optimization SQLite ledger, its constructor and event replay/adjustment hooks
+have also been deleted. The health dashboard no longer reads the historical
+optimization database. Caller-supplied numeric accounting can still be calculated
+without a store; absent evidence is unavailable. Recovery store files and the
+remaining memory/vault/checkpoint paths are still present and are not certified.

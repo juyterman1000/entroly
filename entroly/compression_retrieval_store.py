@@ -24,13 +24,9 @@ import time
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Iterator
+from typing import Any, Iterator
 
 from .local_file_lock import exclusive_file_lock
-
-if TYPE_CHECKING:
-    from .optimization_ledger import OptimizationLedger
-
 
 @dataclass(slots=True)
 class StoredSpan:
@@ -152,11 +148,9 @@ class CompressionRetrievalStore:
         self,
         path: str | Path | None = None,
         *,
-        optimization_ledger: OptimizationLedger | None = None,
         max_bytes: int | None = None,
     ) -> None:
         self.path = Path(path) if path is not None else None
-        self.optimization_ledger = optimization_ledger
         if max_bytes is not None and int(max_bytes) < 1:
             raise ValueError("max_bytes must be positive when configured")
         self.max_bytes = int(max_bytes) if max_bytes is not None else None
@@ -174,19 +168,6 @@ class CompressionRetrievalStore:
                     str(self.path),
                 )
             self._load()
-        if self.optimization_ledger is not None:
-            for item in self._items.values():
-                self._record_compression(item)
-                for span in item.spans:
-                    token_count = _estimate_tokens(span.content)
-                    for retrieval_id in span.retrieval_ids:
-                        self._record_retrieval(
-                            item.receipt_id,
-                            span.span_id,
-                            token_count,
-                            retrieval_id=retrieval_id,
-                        )
-
     @property
     def _lock_path(self) -> Path | None:
         if self.path is None:
@@ -273,7 +254,6 @@ class CompressionRetrievalStore:
                 except Exception:
                     self._items.pop(receipt_id, None)
                     raise
-        self._record_compression(stored)
         return stored
 
     def put_exact_spans(
@@ -430,7 +410,6 @@ class CompressionRetrievalStore:
                 except Exception:
                     self._items.pop(receipt_id, None)
                     raise
-        self._record_compression(stored)
         return stored
 
     def get_receipt(self, receipt_id: str) -> StoredCompression | None:
@@ -508,12 +487,6 @@ class CompressionRetrievalStore:
                     ) = previous_span_state
                     item.retrieval_count, item.last_retrieved_ns = previous_item_state
                     raise
-        self._record_retrieval(
-            receipt_id,
-            span_id,
-            token_count,
-            retrieval_id=effective_id,
-        )
         return span
 
     def retrieve_span_excerpt(
@@ -600,13 +573,6 @@ class CompressionRetrievalStore:
                     content_sha256=_sha256_text(excerpt),
                     retrieval_ids=list(span.retrieval_ids),
                 )
-        if not already_recorded:
-            self._record_retrieval(
-                receipt_id,
-                span_id,
-                token_count,
-                retrieval_id=effective_id,
-            )
         return view
 
     def search_exact_excerpts(
@@ -775,46 +741,6 @@ class CompressionRetrievalStore:
             "retrieved_tokens": retrieved,
             "net_tokens_saved": max(0, gross - retrieved),
         }
-
-    def _record_compression(self, item: StoredCompression) -> None:
-        if self.optimization_ledger is None:
-            return
-        from .optimization_ledger import OptimizationEvent, SavingsTier
-
-        self.optimization_ledger.record(
-            OptimizationEvent(
-                event_id=f"compression:{item.receipt_id}",
-                feature="evidence_locked_compression",
-                tier=SavingsTier.MEASURED,
-                gross_tokens_saved=max(0, item.gross_tokens_saved),
-                session_id=str(item.metadata.get("session_id", "")),
-                conversation_id=str(item.metadata.get("conversation_id", "")),
-                provider=str(item.metadata.get("provider", "")),
-                model=str(item.metadata.get("model", "")),
-                metadata={"receipt_id": item.receipt_id},
-            )
-        )
-
-    def _record_retrieval(
-        self,
-        receipt_id: str,
-        span_id: str,
-        token_count: int,
-        *,
-        retrieval_id: str,
-    ) -> None:
-        if self.optimization_ledger is None:
-            return
-        from .optimization_ledger import OptimizationAdjustment
-
-        self.optimization_ledger.adjust(
-            OptimizationAdjustment(
-                adjustment_id=retrieval_id,
-                event_id=f"compression:{receipt_id}",
-                tokens_reexpanded=token_count,
-                metadata={"receipt_id": receipt_id, "span_id": span_id},
-            )
-        )
 
     def _load(self) -> None:
         assert self.path is not None

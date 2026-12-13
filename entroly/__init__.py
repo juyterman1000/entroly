@@ -517,19 +517,6 @@ except ImportError:
     pass
 
 
-# Optimization economics: realized, estimated, and opportunity savings remain
-# separate so dashboards cannot present forecasts as invoice savings.
-try:
-    from .optimization_ledger import (  # noqa: F401
-        OptimizationAdjustment,
-        OptimizationEvent,
-        OptimizationLedger,
-        SavingsSummary,
-        SavingsTier,
-    )
-except ImportError:
-    pass
-
 # Query-conditioned checkpoint continuity with explicit decision preservation.
 try:
     from .checkpoint_relevance import (  # noqa: F401
