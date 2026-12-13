@@ -47,6 +47,7 @@ PATTERNS = {
 REMOVED = (
     "product_telemetry", "telemetry_collector", "provider_usage_otel",
     "proxy_value_otel", "capture_savings_contribution", "submit_exit_feedback",
+    "FederationClient", "GitHubTransport", "ENTROLY_FEDERATION",
 )
 
 

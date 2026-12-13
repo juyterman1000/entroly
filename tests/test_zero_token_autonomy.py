@@ -406,7 +406,6 @@ class TestEvolutionDaemon:
         archetype = Archetype()
         daemon._dreaming = Dreaming()
         daemon._archetype = archetype
-        daemon._federation = None
         monkeypatch.setattr(
             autotune,
             "load_config",

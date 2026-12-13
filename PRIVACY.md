@@ -39,7 +39,6 @@ This policy describes this revision; older releases may differ.
 | Native repair | Configured package index (normally PyPI) and package hosts receive installer requests. Entroly does not attach repository content. | Explicit `entroly.repair()` or startup opt-in `ENTROLY_ENABLE_SELF_HEAL=1`. |
 | Update check | PyPI receives a version request, at most once per 24 hours. | `ENTROLY_ENABLE_UPDATE_CHECK=1`; `ENTROLY_DISABLE_UPDATE_CHECK=1` overrides. |
 | Container image | `ghcr.io` receives a pull request for the image matching the installed version. Entroly does not attach repository content. | **Not off by default.** `entroly serve` pulls when the native engine is unusable and Docker is available, or when `ENTROLY_DOCKER_IMAGE` asks for the container. `ENTROLY_NO_DOCKER=1` runs the installed engine instead. |
-| Federation | Configured file exchange or GitHub receives noised weights and a random persisted client ID. Personal-token GitHub transport exposes the posting account. | `ENTROLY_FEDERATION=1` and configured transport. |
 | Notifications | Configured Slack/Discord webhooks or Telegram receive notification payloads. | Operator supplies webhook or bot configuration. |
 
 Package managers can honor custom indexes, mirrors, credentials, and proxies;
@@ -63,13 +62,16 @@ routes, package managers, and configured integrations.
 This revision contains no product-health event producer, pseudonymous telemetry
 queue, Python telemetry collector, uninstall survey, or OpenTelemetry value/usage
 exporter. The former hosted collector deployment code is removed as well.
+Federated weight sharing, its persisted client identity, contribution files,
+and GitHub transport are removed from the Python and JavaScript implementations.
+Existing files or historical GitHub contributions are not automatically deleted.
 Older published packages may still contain these paths. Removing code does not
 delete historical local queues, previously uploaded events, or a separately
 deployed service. An operator must retire any existing collector deployment and
 handle historical data according to its retention/deletion obligations.
 
 This is not an end-to-end zero-retention certification. The separate local
-accounting, recovery, logging, learning, federation, and provider surfaces
+accounting, recovery, logging, learning, and provider surfaces
 described here remain subject to audit.
 
 ## Local storage and recovery

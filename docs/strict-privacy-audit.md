@@ -38,8 +38,8 @@ installations, customers, or historical data is inferred from source.
   retain user data. Rework or remove each persistent path; do not conflate a
   retention pruner with a data producer (Rust telemetry.rs currently prunes
   local JSONL).
-- Federation exports weights and a persisted client identity; notifications
-  and external verification can transmit data. Review Python and WASM paths.
+- Notifications and external verification can transmit data. Review Python and WASM paths.
+  The former Python and JavaScript federation implementation, transport and activation surfaces have been removed.
 - Provider traffic is the operator's authorized model traffic, not Entroly
   analytics; a provider's retention policy is outside Entroly's control.
 - Local and configured metrics endpoints are not the removed OTEL exporters.
