@@ -43,7 +43,8 @@ INSTALL_TEXT = Path("scripts/install.sh").read_text(encoding="utf-8")
 OPENCLAW_TEXT = Path("integrations/openclaw/README.md").read_text(encoding="utf-8")
 
 # === Intentional public product profiles ===
-# The headline below is FROZEN. Read this comment before editing the check.
+# The headline below is FROZEN. See the positioning adopted in #634 and
+# tests/test_discovery_metadata.py. Keep both checks aligned.
 #
 # This check pins the headline string. Historically each rewrite came with
 # someone updating this line, so it recorded drift rather than preventing it.
@@ -56,8 +57,9 @@ check(
         all(
             phrase in README_TEXT
             for phrase in (
-                "Entroly — Cut AI context cost and prove nothing was lost.",
-                "Every selection emits a receipt: what was kept, what was omitted, and the handle that recovers the exact original bytes.",
+                "Entroly · The local-first AI efficiency layer",
+                "Select context for coding agents and LLM apps, recover omitted evidence, check answers\n"
+                "against source, and pick up work in another agent.",
                 "content-addressed evidence",
                 "recoverable context compression",
                 "Context Assurance layer",
