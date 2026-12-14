@@ -10,7 +10,7 @@ import pytest
 
 from entroly.repository_intelligence import RepositoryIntelligenceService
 from entroly.repository_intelligence.verified_context import verify_context_commitment
-from entroly.work_context_snapshot_store import WorkContextSnapshotStore
+from entroly.work_context_snapshot_store import WorkContextSnapshotError, WorkContextSnapshotStore
 from entroly.work_graph_store import WorkGraphStore
 
 entroly_core = pytest.importorskip(
@@ -42,7 +42,7 @@ def _write(root: Path, path: str, text: str) -> None:
     NODE is None or not WASM_BINDING.is_file(),
     reason="Node.js and the exact-head WASM build are required for parity",
 )
-def test_python_node_context_snapshot_bytes_roundtrip(tmp_path: Path) -> None:
+def test_python_node_context_snapshot_bytes_without_storage(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     _write(
@@ -76,9 +76,14 @@ def test_python_node_context_snapshot_bytes_roundtrip(tmp_path: Path) -> None:
     py_root = tmp_path / "python-state"
     node_root = tmp_path / "node-state"
     py_store = WorkContextSnapshotStore(WorkGraphStore(repo_id, root=py_root))
-    token = py_store.put_json(payload)
     digest = payload["receipt"]["context_sha256"]
-    raw = (py_store.context_dir / f"{digest}.json").read_bytes()
+    token = py_store.token_for_commitment(digest)
+    raw = py_store._canonical_bytes(py_store._stable_payload(payload))
+    with pytest.raises(WorkContextSnapshotError, match="removed"):
+        py_store.put_json(payload)
+    with pytest.raises(WorkContextSnapshotError, match="removed"):
+        py_store.get_json(token)
+    assert not py_root.exists()
 
     # These two bytes prove the parity path cannot rely on JS object
     # reserialisation: ensure_ascii emits Unicode escapes, while Python keeps a
@@ -111,19 +116,30 @@ const { verifiedContextSnapshotVerifyBytes } = require(
   path.join(process.cwd(), 'pkg', 'entroly_wasm'),
 );
 
-const sourcePath = process.argv[3];
-const targetRoot = process.argv[4];
-const repoId = process.argv[5];
-const expected = process.argv[6];
-const raw = fs.readFileSync(sourcePath);
+const targetRoot = process.argv[3];
+const repoId = process.argv[4];
+const expected = process.argv[5];
+const raw = fs.readFileSync(0);
 if (verifiedContextSnapshotVerifyBytes(raw, expected) !== expected) {
   throw new Error('raw WASM verifier returned a different commitment');
 }
 const verified = verifyCanonicalSnapshotBytes(raw, expected);
 const store = new WorkContextSnapshotStore(new WorkGraphStore(repoId, { root: targetRoot }));
-const token = store.putCanonicalBytes(raw, expected);
-const reread = store.getCanonicalBytes(token);
-if (!raw.equals(reread)) throw new Error('Node changed canonical snapshot bytes');
+const token = WorkContextSnapshotStore.tokenForCommitment(expected);
+for (const operation of [
+  () => store.putCanonicalBytes(raw, expected),
+  () => store.getCanonicalBytes(token),
+  () => store.getJSON(token),
+]) {
+  let rejected = false;
+  try { operation(); }
+  catch (error) {
+    rejected = error instanceof WorkContextSnapshotError && /removed/.test(error.message);
+  }
+  if (!rejected) throw new Error('retired storage operation did not reject');
+}
+if (fs.existsSync(targetRoot)) throw new Error('snapshot state directory created');
+if (!raw.equals(verified.bytes)) throw new Error('Node changed canonical snapshot bytes');
 
 const tampered = Buffer.from(raw);
 const marker = Buffer.from('snowman \\u2603', 'ascii');
@@ -148,10 +164,9 @@ if (!rewriteRejected) throw new Error('noncanonical rewrite was accepted');
 process.stdout.write(JSON.stringify({
   token,
   commitment: verified.commitment,
-  sha256: require('crypto').createHash('sha256').update(reread).digest('hex'),
+  sha256: require('crypto').createHash('sha256').update(verified.bytes).digest('hex'),
 }));
 """
-    source_path = py_store.context_dir / f"{digest}.json"
     completed = subprocess.run(
         [
             str(NODE),
@@ -159,12 +174,12 @@ process.stdout.write(JSON.stringify({
             script,
             str(graph_module),
             str(node_module),
-            str(source_path),
             str(node_root),
             repo_id,
             digest,
         ],
         cwd=root / "entroly-wasm",
+        input=raw.decode("ascii"),
         text=True,
         capture_output=True,
         check=False,
@@ -176,10 +191,9 @@ process.stdout.write(JSON.stringify({
     assert result["commitment"] == digest
     assert result["sha256"] == hashlib.sha256(raw).hexdigest()
 
-    # Python must accept the exact bytes written by Node under the same repo ID
-    # and semantic context commitment.
-    node_store = WorkContextSnapshotStore(WorkGraphStore(repo_id, root=node_root))
-    restored = node_store.get_json(token)
-    assert restored["receipt"]["context_sha256"] == digest
-    assert verify_context_commitment(restored)
-    assert restored == py_store.get_json(token)
+    # No historical snapshot exists on either runtime. The original explicit
+    # bytes remain verifiable without either store.
+    assert not py_root.exists()
+    assert not node_root.exists()
+    assert verified_context_snapshot_verify_bytes(raw, digest) == digest
+    assert verify_context_commitment(json.loads(raw))
