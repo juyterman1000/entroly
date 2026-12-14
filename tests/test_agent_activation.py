@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -69,18 +70,12 @@ def test_host_hook_activates_without_any_model_mcp_call(tmp_path: Path) -> None:
     assert "entroly/retry.py" in hook_output["additionalContext"]
 
     report = activation_status(project, state_dir=state)
-    assert report["state"] == "active"
-    assert report["activation_events"] == 1
-    assert report["by_host"] == {"claude-code": 1}
-    receipt = report["latest"]
-    assert receipt["prompt_persisted"] is False
-    assert receipt["prompt_sha256"]
-    persisted = Path(receipt["receipt_path"]) if "receipt_path" in receipt else next(
-        (state / report["project_fingerprint"] / "events").glob("*.json")
-    )
-    raw = persisted.read_text(encoding="utf-8")
-    assert prompt not in raw
-    assert "private-session-id" not in raw
+    assert report["state"] == "unobserved"
+    assert report["activation_events"] == 0
+    assert report["latest"] is None
+    assert not state.exists()
+    assert prompt not in json.dumps(report)
+    assert "private-session-id" not in json.dumps(report)
 
 
 def test_hook_delivery_preserves_complete_fragments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -137,7 +132,7 @@ def test_activated_hook_exposes_delivery_omissions(tmp_path: Path) -> None:
         host="claude-code", state_dir=tmp_path / "state", selector=lambda *_: selection,
     )
     assert detail in out["hookSpecificOutput"]["additionalContext"]
-    assert activation_status(tmp_path, state_dir=tmp_path / "state")["latest"]["detail"] == detail
+    assert activation_status(tmp_path, state_dir=tmp_path / "state")["latest"] is None
 
 def test_gemini_before_agent_injects_turn_context(tmp_path: Path) -> None:
     project = tmp_path / "project"
@@ -153,7 +148,7 @@ def test_gemini_before_agent_injects_turn_context(tmp_path: Path) -> None:
     assert "status: no_match" in output["hookSpecificOutput"]["additionalContext"]
 
 
-def test_codex_environment_is_recorded_without_noisy_success_message(
+def test_codex_environment_is_transient_without_noisy_success_message(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
@@ -165,7 +160,8 @@ def test_codex_environment_is_recorded_without_noisy_success_message(
     assert "systemMessage" not in output
     assert activation_status(project_dir=Path.cwd(), state_dir=tmp_path / "state")[
         "by_host"
-    ] == {"codex": 1}
+    ] == {}
+    assert not (tmp_path / "state").exists()
 
 
 def test_cursor_environment_supplies_project_and_host(
@@ -187,8 +183,9 @@ def test_cursor_environment_supplies_project_and_host(
     )
     assert observed == {"query": "Review auth", "cwd": project.resolve()}
     report = activation_status(project, state_dir=tmp_path / "state")
-    assert report["state"] == "active"
-    assert report["by_host"] == {"cursor": 1}
+    assert report["state"] == "unobserved"
+    assert report["by_host"] == {}
+    assert not (tmp_path / "state").exists()
 
 
 def test_kiro_prompt_submit_uses_environment_and_emits_context(
@@ -223,9 +220,8 @@ def test_kiro_prompt_submit_uses_environment_and_emits_context(
     context = hook_context(output)
     assert "performed by the host hook" in context
     assert "entroly/budget.py" in context
-    assert activation_status(project, state_dir=tmp_path / "state")["by_host"] == {
-        "kiro": 1
-    }
+    assert activation_status(project, state_dir=tmp_path / "state")["by_host"] == {}
+    assert not (tmp_path / "state").exists()
 
 
 def test_kiro_hook_install_is_idempotent_and_uninstall_is_recoverable(
@@ -351,9 +347,7 @@ def test_activation_failure_fails_open_without_leaking_exception(tmp_path: Path)
     context = output["hookSpecificOutput"]["additionalContext"]
     assert "status: error" in context
     assert "secret provider token" not in context
-    assert activation_status(project, state_dir=tmp_path / "state")["state"] == (
-        "observed_degraded"
-    )
+    assert activation_status(project, state_dir=tmp_path / "state")["state"] == "unobserved"
 
 
 def test_latest_failed_hook_does_not_leave_status_active(tmp_path: Path) -> None:
@@ -370,13 +364,13 @@ def test_latest_failed_hook_does_not_leave_status_active(tmp_path: Path) -> None
     def broken(*_):
         raise RuntimeError("failed")
 
-    run_hook(payload, state_dir=state, selector=broken)
+    failure = run_hook(payload, state_dir=state, selector=broken)
+    assert "status: error" in hook_context(failure)
     report = activation_status(project, state_dir=state)
-    assert report["state"] == "observed_degraded"
-    assert report["activation_events"] == 2
-    assert report["effective_activation_events"] == 1
-    assert report["latest"]["status"] == "error"
-    assert report["latest_effective"]["status"] == "activated"
+    assert report["state"] == "unobserved"
+    assert report["activation_events"] == report["effective_activation_events"] == 0
+    assert report["latest"] is report["latest_effective"] is None
+    assert not state.exists()
 
 
 def test_install_is_not_reported_as_activation(tmp_path: Path) -> None:
@@ -387,7 +381,7 @@ def test_install_is_not_reported_as_activation(tmp_path: Path) -> None:
     assert report["activation_events"] == 0
 
 
-def test_old_effective_receipt_is_reported_as_stale(tmp_path: Path) -> None:
+def test_old_effective_receipt_is_never_loaded(tmp_path: Path) -> None:
     project = tmp_path / "project"
     project.mkdir()
     state = tmp_path / "state"
@@ -396,14 +390,15 @@ def test_old_effective_receipt_is_reported_as_stale(tmp_path: Path) -> None:
         state_dir=state,
         selector=lambda *_: ActivationSelection("activated", ("app.py",), "x", 1, True),
     )
-    receipt_path = next(state.rglob("*.json"))
-    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-    receipt["recorded_at_unix"] = time.time() - ACTIVE_FRESHNESS_SECONDS - 60
-    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
-
+    assert not state.exists()
+    state.mkdir()
+    receipt_path = state / "legacy.json"
+    legacy = json.dumps({"recorded_at_unix": time.time() - ACTIVE_FRESHNESS_SECONDS - 60})
+    receipt_path.write_text(legacy, encoding="utf-8")
     report = activation_status(project, state_dir=state)
-    assert report["state"] == "stale"
-    assert report["latest_age_seconds"] > ACTIVE_FRESHNESS_SECONDS
+    assert report["state"] == "unobserved"
+    assert report["latest_age_seconds"] is None
+    assert receipt_path.read_text(encoding="utf-8") == legacy
 
 
 def test_hook_clamps_resource_controls(tmp_path: Path) -> None:
@@ -443,10 +438,6 @@ def _degraded_selection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     project = tmp_path / "project"
     project.mkdir()
-    monkeypatch.setattr(
-        activation_module, "_default_state_dir", lambda: tmp_path / "state" / "inner"
-    )
-
     class _PythonOnlyEngine:
         _use_rust = False
 
@@ -528,7 +519,7 @@ def test_degraded_detail_claims_no_cause_it_did_not_check(
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows retains legacy path normalization")
-def test_activation_fingerprints_distinguish_case_sensitive_projects(tmp_path: Path) -> None:
+def test_legacy_fingerprints_are_ignored_for_both_projects(tmp_path: Path) -> None:
     first = tmp_path / "Project"
     second = tmp_path / "project"
     first.mkdir()
@@ -555,18 +546,338 @@ def test_activation_fingerprints_distinguish_case_sensitive_projects(tmp_path: P
 
     first_report = activation_status(first, state_dir=state)
     second_report = activation_status(second, state_dir=state)
-    assert first_report["project_fingerprint"] != legacy_key
-    assert second_report["project_fingerprint"] != legacy_key
-    assert first_report["project_fingerprint"] != second_report["project_fingerprint"]
-    assert first_report["state"] == "active"
-    assert first_report["activation_events"] == 1
-    assert second_report["activation_events"] == 0
+    assert first_report == second_report
+    assert "project_fingerprint" not in first_report
+    assert first_report["activation_events"] == 0
+    assert list(state.rglob("*.json")) == [legacy_events / "legacy.json"]
 
 
 @pytest.mark.skipif(os.name == "nt", reason="backslash is a Windows path separator")
-def test_activation_fingerprints_preserve_literal_posix_backslash(tmp_path: Path) -> None:
+def test_activation_distinguishes_literal_posix_backslash_without_state(tmp_path: Path) -> None:
     literal = tmp_path / "a\\b"
     nested = tmp_path / "a" / "b"
     literal.mkdir()
     nested.mkdir(parents=True)
-    assert activation_module._project_fingerprint(literal) != activation_module._project_fingerprint(nested)
+    for project in (literal, nested):
+        output = run_hook({"prompt": "review", "cwd": str(project)}, state_dir=tmp_path / "state",
+                          selector=lambda *_: ActivationSelection("no_match", (), "", 0, True))
+        assert f"source_root: {project.resolve()}\n" in hook_context(output)
+    assert not (tmp_path / "state").exists()
+
+
+def test_volatile_state_omits_what_it_cannot_derive(tmp_path: Path) -> None:
+    """A directory with no git history must yield no git facts, not wrong ones.
+
+    The whole value of this block is that a reader may trust it over their own
+    recollection. One invented field destroys that, so absence is the only
+    acceptable answer when a fact is not derivable.
+    """
+    plain = tmp_path / "not-a-repo"
+    plain.mkdir()
+
+    facts = activation_module._volatile_state(plain)
+
+    for git_only in ("head", "branch", "vs_upstream", "worktree"):
+        assert git_only not in facts, f"{git_only} was invented outside a repository"
+    # Package facts do not depend on git and must still be present.
+    assert facts.get("package_version"), "package version should still resolve"
+
+
+@pytest.mark.parametrize("event", ["PreCompact", "SessionStart", "SessionEnd"])
+def test_lifecycle_notices_are_transient(tmp_path: Path, event: str) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    state = tmp_path / "state"
+    payload = {"hook_event_name": event, "cwd": str(project),
+               "session_id": "synthetic-private-session", "trigger": "synthetic-private-trigger"}
+    for _ in range(3):
+        output = run_hook(payload, state_dir=state)
+        context = output["hookSpecificOutput"]["additionalContext"]
+        assert output["hookSpecificOutput"]["hookEventName"] == event
+        assert context
+        assert "synthetic-private" not in context
+        assert not state.exists()
+        assert not list(project.iterdir())
+        if event == "PreCompact":
+            assert "compaction boundary" in context and "lossy" in context
+        elif event == "SessionStart":
+            assert "no previous-session history" in context
+        else:
+            assert "no departure record" in context
+
+
+def test_lifecycle_does_not_consult_old_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    state = tmp_path / "state"
+    state.mkdir()
+    legacy = state / "session-departure.json"
+    legacy.write_text("synthetic-private-old-session", encoding="utf-8")
+    def unexpected(*args, **kwargs):
+        pytest.fail("lifecycle event must not read history or inspect the worktree")
+    monkeypatch.setattr(activation_module, "_git_value", unexpected)
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "read_text", unexpected)
+        mp.setattr(os, "open", unexpected)
+        for event in ("SessionStart", "SessionEnd", "PreCompact"):
+            output = run_hook({"hook_event_name": event, "cwd": str(project)}, state_dir=state)
+            assert "synthetic-private" not in output["hookSpecificOutput"]["additionalContext"]
+    assert legacy.read_text(encoding="utf-8") == "synthetic-private-old-session"
+    assert list(state.iterdir()) == [legacy]
+
+
+def _init_repo_with(tmp_path: Path, names: list[str]) -> Path:
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    run = lambda *a: subprocess.run(  # noqa: E731 - terse by design in a fixture
+        a, cwd=str(repo), capture_output=True, text=True, check=False
+    )
+    run("git", "init", "-q", ".")
+    run("git", "config", "user.email", "t@t")
+    run("git", "config", "user.name", "t")
+    for name in names:
+        target = repo / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("seed\n", encoding="utf-8")
+    run("git", "add", "-A")
+    run("git", "commit", "-q", "-m", "init")
+    for name in names:
+        (repo / name).write_text("modified\n", encoding="utf-8")
+    return repo
+
+
+SECRET_SHAPED = ["config/.env.production", "id_rsa", "aws_secret_access_key.pem"]
+
+
+def test_secret_shaped_filenames_are_not_disclosed_by_lifecycle(tmp_path: Path) -> None:
+    repo = _init_repo_with(tmp_path, [*SECRET_SHAPED, "normal.py"])
+    state = tmp_path / "state"
+    for event in ("SessionEnd", "SessionStart", "PreCompact"):
+        output = run_hook({"hook_event_name": event, "cwd": str(repo)}, state_dir=state)
+        context = output["hookSpecificOutput"]["additionalContext"]
+        for name in [*SECRET_SHAPED, "normal.py"]:
+            assert name not in context
+        assert not state.exists()
+
+
+def test_path_classification_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """If the policy cannot be consulted, a path must not be assumed safe."""
+    import builtins
+
+    real_import = builtins.__import__
+
+    def deny(name, *args, **kwargs):
+        if "work_graph_path_policy" in name:
+            raise ImportError("policy unavailable")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", deny)
+
+    assert activation_module._safe_path("config/.env.production") == "[unclassified]"
+    assert activation_module._safe_path("normal.py") == "[unclassified]"
+
+
+def test_clean_worktree_reports_clean_not_unknown(tmp_path: Path) -> None:
+    """A clean checkout is "nothing changed", never "git could not answer".
+
+    `git status --porcelain` prints nothing when the worktree is clean, and
+    `_git_value` collapsed empty output to None, so `_modified_tracked_paths`
+    returned the failure sentinel and the `worktree` fact vanished from the
+    anchor. A developer with uncommitted work never sees this; CI checks out
+    clean and hit it immediately.
+
+    The two states must stay distinguishable: [] means nothing changed, None
+    means the question could not be answered.
+    """
+    import subprocess
+
+    repo = tmp_path / "clean"
+    repo.mkdir()
+    run = lambda *a: subprocess.run(  # noqa: E731 - terse by design in a fixture
+        a, cwd=str(repo), capture_output=True, text=True, check=False
+    )
+    run("git", "init", "-q", ".")
+    run("git", "config", "user.email", "t@t")
+    run("git", "config", "user.name", "t")
+    (repo / "a.py").write_text("x = 1\n", encoding="utf-8")
+    run("git", "add", "-A")
+    run("git", "commit", "-q", "-m", "init")
+    if not (repo / ".git").exists():  # pragma: no cover - git unavailable
+        pytest.skip("git unavailable")
+
+    paths = activation_module._modified_tracked_paths(repo)
+    assert paths == [], f"a clean worktree must be [], got {paths!r}"
+
+    facts = activation_module._volatile_state(repo)
+    assert facts.get("worktree") == "clean", (
+        "the anchor must say 'clean', not omit the fact"
+    )
+
+
+def test_porcelain_parsing_does_not_truncate_the_first_path() -> None:
+    """The first modified path must survive verbatim.
+
+    `git status --porcelain` uses a two-character status field whose first
+    character is often a space (' M path'). Stripping the whole command output
+    removes that leading space on the *first line only*, shifting one path left
+    by a character -- ' M pay.py' was reported as 'ay.py'. Every other line was
+    unaffected, so the result stayed a plausible-looking filename and the count
+    stayed correct, which is why it survived both the unit tests and a reading
+    of the output.
+    """
+    repo_root = Path(__file__).resolve().parent.parent
+    if not (repo_root / ".git").exists():  # pragma: no cover - env dependent
+        pytest.skip("not run from a git checkout")
+
+    paths = activation_module._modified_tracked_paths(repo_root)
+    if paths is None:  # pragma: no cover - restricted git in some CI sandboxes
+        pytest.skip("git could not answer here; nothing to check for truncation")
+    for path in paths:
+        assert not path.startswith(("ay.py", "/")), f"suspicious path: {path!r}"
+        # A truncated path loses its leading character, so any entry that does
+        # not exist on disk while its one-character-extended sibling does is the
+        # signature of this bug.
+        if not (repo_root / path).exists():
+            for prefix in "abcdefghijklmnopqrstuvwxyz._":
+                assert not (repo_root / (prefix + path)).exists(), (
+                    f"{path!r} looks truncated: {prefix + path!r} exists"
+                )
+
+
+def test_modified_paths_distinguishes_clean_from_unknown(tmp_path: Path) -> None:
+    """[] and None are different facts and must not collapse."""
+    plain = tmp_path / "not-a-repo"
+    plain.mkdir()
+    assert activation_module._modified_tracked_paths(plain) is None
+
+
+def test_new_session_has_no_implicit_history(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    state = tmp_path / "state"
+    run_hook({"hook_event_name": "SessionEnd", "cwd": str(project),
+              "session_id": "synthetic-prior"}, host="codex", state_dir=state)
+    output = run_hook({"hook_event_name": "SessionStart", "cwd": str(project)},
+                      host="claude-code-or-compatible", state_dir=state)
+    context = output["hookSpecificOutput"]["additionalContext"]
+    assert "no previous-session history" in context
+    assert "codex" not in context
+    assert "synthetic-prior" not in context
+    assert not state.exists()
+
+
+def test_volatile_state_reports_head_and_branch_inside_a_repository() -> None:
+    """The positive case, which absence-only tests cannot cover.
+
+    This exists because of a real miss: batching the two `rev-parse` calls into
+    `rev-parse --short HEAD --abbrev-ref HEAD` returns
+    `fatal: Needed a single revision` (exit 128), so `head` and `branch` --
+    the two facts that most often catch a stale claim -- silently vanished while
+    every other field still rendered. The suite passed, because it only asserted
+    that git facts are *absent* outside a repository.
+    """
+    repo_root = Path(__file__).resolve().parent.parent
+    if not (repo_root / ".git").exists():  # pragma: no cover - env dependent
+        pytest.skip("not run from a git checkout")
+
+    facts = activation_module._volatile_state(repo_root)
+
+    assert facts.get("head"), "head missing inside a git repository"
+    assert facts.get("branch"), "branch missing inside a git repository"
+    assert re.fullmatch(r"[0-9a-f]{7,40}", facts["head"]), (
+        f"head is not an object id: {facts['head']!r}"
+    )
+    assert "fatal" not in facts["head"] and "fatal" not in facts["branch"]
+
+
+def test_anchor_omits_healthy_facts_but_surfaces_unhealthy_ones() -> None:
+    """The anchor is a per-turn tax, so it must not spend tokens on good news.
+
+    Measured at 113 tokens, 9.4% of the 1,200-token default this hook runs at.
+    `package_path` and `native_engine` are only interesting when wrong, so
+    confirming them every turn is pure cost. Dropping them while healthy is
+    safe precisely because the unhealthy forms still carry their own markers.
+    """
+    healthy = {
+        "head": "abc1234",
+        "branch": "main",
+        "package_version": "1.0.93",
+        "package_path": r"C:\repo",
+        "native_engine": "usable (1.0.93)",
+    }
+    rendered = activation_module._render_volatile_state(healthy)
+    assert "head" in rendered and "branch" in rendered
+    assert "package_path" not in rendered, "healthy path should not be restated"
+    assert "native_engine" not in rendered, "a usable engine is not news"
+
+    unhealthy = dict(healthy)
+    unhealthy["package_path"] = r"C:\other  <-- NOT the source_root above"
+    unhealthy["native_engine"] = "entroly_core 1.0.91 is below the required 1.0.93"
+    rendered = activation_module._render_volatile_state(unhealthy)
+    assert "NOT the source_root" in rendered, "a wrong-tree import must still show"
+    assert "below the required" in rendered, "a degraded engine must still show"
+
+
+def test_volatile_state_survives_a_broken_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The submit path must not fail because git did."""
+
+    def exploding(*_args, **_kwargs):
+        raise OSError("git is not installed")
+
+    monkeypatch.setattr(activation_module.subprocess, "run", exploding)
+    plain = tmp_path / "proj"
+    plain.mkdir()
+
+    facts = activation_module._volatile_state(plain)
+
+    assert "head" not in facts
+    assert isinstance(facts, dict)
+
+
+def test_volatile_state_flags_a_package_loaded_from_another_tree(
+    tmp_path: Path,
+) -> None:
+    """The wrong-tree import must be visible, not merely reported as a version.
+
+    A second checkout reports a plausible older version, which reads as "this
+    tree is behind" rather than "you imported the wrong tree". Provenance is
+    what separates the two, so the path travels with the version and a mismatch
+    is called out rather than left for the reader to notice.
+    """
+    elsewhere = tmp_path / "some-other-checkout"
+    elsewhere.mkdir()
+
+    facts = activation_module._volatile_state(elsewhere)
+
+    assert "NOT the source_root" in facts.get("package_path", ""), (
+        "a package loaded from outside the project root must be flagged"
+    )
+
+
+def test_degraded_turn_still_delivers_verified_ground_truth(tmp_path: Path) -> None:
+    """The turn that injects no evidence is the one that most needs facts.
+
+    Before this, a non-activated status returned only the header and a detail
+    line, so the turn on which a model is most likely to answer from recall was
+    the turn that received nothing to check against.
+    """
+    project = tmp_path / "project"
+    project.mkdir()
+
+    output = run_hook(
+        {"prompt": "what did we land earlier?", "cwd": str(project)},
+        state_dir=tmp_path / "state",
+        selector=lambda *_: ActivationSelection(
+            "degraded", (), "", 0, False, "native engine unavailable (stub)"
+        ),
+    )
+    context = output["hookSpecificOutput"]["additionalContext"]
+
+    assert "status: degraded" in context
+    assert "verified_now" in context, "a degraded turn delivered no ground truth"
+    assert "Prefer these over" in context
+    assert "package_version" in context
