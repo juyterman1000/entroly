@@ -25,3 +25,7 @@ The baseline tree contains 2,254 blobs; 21 match the configured binary extension
 ## Remaining blockers
 
 Full semantic review is not complete. The manifest contains five AI-reviewed leaf files only. Actual dependency contents and generated release artifacts need independent inspection. Direct provider integrations, background evolution, skill and tuning history, repository analysis caches and other independent I/O paths remain open. Runtime canaries and full CI must execute successfully; no passing result is claimed.
+
+## Runtime canary implementation
+
+Added independent exact-head Python/native and Node/WASM CI jobs. The synthetic probes run in a separate Linux network namespace as the unprivileged runner identity with a minimal environment. strace observes attempted networking, path mutations and extra executable invocations, including denied attempts. Trace contents and child output are not uploaded. Checks include fresh-engine isolation and retired storage interfaces. This covers only the exercised code paths on Linux; it does not prove that all runtime paths or platforms are private. Tests are pending.

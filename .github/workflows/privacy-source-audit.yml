@@ -56,3 +56,42 @@ jobs:
         run: |
           node test_retired_value_tracker.js
           node test_retired_vault_work_graph.js
+
+  runtime-privacy-canary:
+    name: Synthetic runtime privacy canary (${{ matrix.runtime }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [python, node]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22.19.0"
+      - name: Install tracing infrastructure
+        run: sudo apt-get update && sudo apt-get install -y strace
+      - name: Test trace parser
+        run: python -m unittest discover -s tests -p test_privacy_runtime_trace_parser.py
+      - name: Build exact-head Python native extension
+        if: matrix.runtime == 'python'
+        run: python scripts/ci_install_exact_head.py
+      - name: Build exact-head WASM
+        if: matrix.runtime == 'node'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-pack --locked
+          cd entroly-wasm
+          npm run build
+      - name: Execute synthetic canary without network access
+        run: |
+          sudo unshare --net -- setpriv --reuid "$(id -u)" --regid "$(id -g)" --clear-groups \
+            env -i PATH="$PATH" HOME="$RUNNER_TEMP" LANG=C.UTF-8 \
+            "$(command -v python)" -B scripts/verify_privacy_runtime.py --runtime "${{ matrix.runtime }}"
