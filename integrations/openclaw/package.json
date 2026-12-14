@@ -27,6 +27,7 @@
     "node": ">=24.16.0 <25 || >=26.1.0"
   },
   "files": [
+    "assets/icon.png",
     "bridge-client.js",
     "communication-hooks.js",
     "communication-tools.js",
