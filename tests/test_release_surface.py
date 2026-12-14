@@ -73,12 +73,13 @@ def test_built_mcpb_matches_source_and_is_reproducible(tmp_path: Path) -> None:
 #: rejected as `manifest-unknown-fields` and blocks publication -- v1.0.75 was
 #: rejected for a top-level `uiHints` object. Presentation metadata belongs in
 #: the JSON Schema's own `title`/`description`, not beside it.
+#: Plugin branding belongs in the packaged assets/icon.png, not a manifest URL.
 #:
 #: Widening this set is a deliberate act: confirm the field against the host
 #: version first with
 #:     clawhub package validate integrations/openclaw --openclaw-version <ver>
 OPENCLAW_MANIFEST_TOP_LEVEL_KEYS = frozenset(
-    {"id", "kind", "activation", "name", "description", "icon", "configSchema", "contracts", "toolMetadata"}
+    {"id", "kind", "activation", "name", "description", "configSchema", "contracts", "toolMetadata"}
 )
 
 
@@ -99,6 +100,20 @@ def test_openclaw_manifest_has_no_unsupported_top_level_fields() -> None:
         "OPENCLAW_MANIFEST_TOP_LEVEL_KEYS once `clawhub package validate` "
         "accepts it."
     )
+
+
+def test_openclaw_plugin_icon_is_a_packaged_local_png() -> None:
+    """Use the host\'s portable icon convention without manifest URL metadata."""
+    manifest = _read_json("integrations/openclaw/openclaw.plugin.json")
+    package = _read_json("integrations/openclaw/package.json")
+    assert "icon" not in manifest
+    assert "assets/icon.png" in package["files"]
+    icon = (ROOT / "integrations/openclaw/assets/icon.png").read_bytes()
+    assert icon.startswith(b"\x89PNG\r\n\x1a\n")
+    assert icon[12:16] == b"IHDR"
+    width = int.from_bytes(icon[16:20], "big")
+    height = int.from_bytes(icon[20:24], "big")
+    assert width == height and width > 0
 
 
 def test_openclaw_config_properties_keep_their_labels_and_help() -> None:
