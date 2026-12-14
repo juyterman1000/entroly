@@ -136,3 +136,11 @@ variables. Explicit hook-install configuration changes are separate. Auto-index
 no longer launches automatic belief seeding or reads the old vault for attached
 beliefs. Git discovery's temporary output capture and other index/runtime paths
 remain subject to the all-language audit; this is not a no-I/O certification.
+
+Python and JavaScript runtime value-tracking storage, historical activity reads,
+recording, lock files, automatic pricing-file lookup and singleton state are
+removed from the tracker implementations. The compatibility API explicitly
+reports measurement unavailable and refuses to fund external evolution. Static
+pricing arithmetic remains, using only bundled rates. Old tracking files are
+not accessed or automatically deleted. Other attribution/receipt and native
+accounting surfaces still require review.

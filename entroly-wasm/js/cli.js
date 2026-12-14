@@ -116,25 +116,7 @@ function cmdStats() {
 
 function cmdValue(args) {
   const receipt = getTracker().getValueReceipt();
-  if (args.includes('--json')) {
-    console.log(JSON.stringify(receipt, null, 2));
-    return;
-  }
-  const provider = receipt.provider_path;
-  const local = receipt.local_operations;
-  const legacy = receipt.legacy_unclassified;
-  console.log(banner());
-  console.log(`\n  ${C.BOLD}Context Value Receipt${C.RESET}`);
-  console.log(`  Provider-bound: ${provider.requests_observed} requests · ${provider.input_tokens_reduced.toLocaleString()} input tokens reduced`);
-  console.log(`  Modeled API input cost avoided: $${provider.modeled_input_cost_avoided_usd.toFixed(4)} (not an invoice)`);
-  if (provider.unpriced_requests) {
-    console.log(`  Unpriced provider traffic: ${provider.unpriced_requests} requests · ${provider.unpriced_input_tokens.toLocaleString()} reduced tokens`);
-  }
-  console.log(`  Local-only: ${local.operations} operations · ${local.tokens_reduced.toLocaleString()} tokens reduced · $0 claimed`);
-  if (legacy.operations || legacy.tokens_reduced) {
-    console.log(`  Legacy unclassified: ${legacy.operations} operations · ${legacy.tokens_reduced.toLocaleString()} tokens · $0 claimed`);
-  }
-  console.log(`  Pricing: ${receipt.pricing.source}, as of ${receipt.pricing.as_of}`);
+  console.log(args.includes('--json') ? JSON.stringify(receipt, null, 2) : receipt.reason);
 }
 
 function cmdInit() {

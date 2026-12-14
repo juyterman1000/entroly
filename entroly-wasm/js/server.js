@@ -9,7 +9,6 @@ const { EntrolyConfig } = require('./config');
 const { autoIndex, startIncrementalWatcher } = require('./auto_index');
 const { applyTaskProfile } = require('./autotune');
 const { VaultManager } = require('./vault');
-const { getTracker } = require('./value_tracker');
 const { EpistemicRouter, BeliefCompiler, VerificationEngine, ChangePipeline, FlowOrchestrator, compileDocs, exportTrainingData } = require('./cogops');
 const { WorkspaceChangeListener } = require('./workspace');
 const { SkillEngine } = require('./skills');
@@ -68,11 +67,6 @@ class EntrolyMCPServer {
     this.config = config || new EntrolyConfig();
     this.engine = new WasmEntrolyEngine();
     this.turnCounter = 0;
-
-    // Shared cross-runtime telemetry sink — SAME file/schema/dir as the
-    // Python tracker, so npm users' value shows up on the same dashboard
-    // as pip/MCP/SDK users. Fail-open: never let telemetry break a tool.
-    try { this.valueTracker = getTracker(); } catch (_) { this.valueTracker = null; }
 
     // CogOps layer — epistemic engine, vault, compiler, verifier, etc.
     const vaultBase = process.env.ENTROLY_VAULT || path.join(process.env.ENTROLY_DIR || path.join(process.cwd(), '.entroly'), 'vault');
@@ -247,18 +241,6 @@ class EntrolyMCPServer {
           result = this.engine.optimize(budget, query);
         }
         result._taskProfile = { taskType: profile.taskType, confidence: profile.confidence };
-        // Record value to the shared sink (mirrors entroly/server.py).
-        try {
-          const ts = (result && result.tokens_saved) || 0;
-          if (this.valueTracker && ts > 0) {
-            this.valueTracker.record({
-              tokensSaved: ts,
-              model: (result && result.model) || '',
-              duplicates: (result && result.duplicates_caught) || 0,
-              optimized: true,
-            });
-          }
-        } catch (_) { /* never fail optimization for telemetry */ }
         return result;
       }
 
@@ -312,15 +294,7 @@ class EntrolyMCPServer {
         // surface the persisted cross-session value here directly.
         let value = null;
         try {
-          if (this.valueTracker) {
-            const tr = this.valueTracker.getTrends();
-            value = {
-              lifetime: tr.lifetime,
-              today: (tr.daily.slice(-1)[0]) || null,
-              recent_activity: tr.activity.slice(0, 10),
-              data_source: 'shared telemetry file (cross-runtime)',
-            };
-          }
+
         } catch (_) { /* fail-open */ }
         return { stats, explanation, value, turn: this.turnCounter };
       }
