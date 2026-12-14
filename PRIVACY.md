@@ -69,6 +69,15 @@ pseudonyms from the configured collector. It does not prove that an unreachable
 collector completed deletion. Contributions already folded into identifier-free
 cumulative counters cannot be linked back and individually subtracted.
 
+## Persistent reasoning governor
+
+The standalone [reasoning governor SDK](docs/persistent-reasoning-governor.md)
+accepts only caller-owned bounded token counters and boolean signals. It has
+no collection, retention, network, logging, or telemetry path of its own. It is
+not automatically enabled in the proxy or other integrations. This narrow
+contract does not change the data handling of the other features below or of
+any host/provider using the SDK.
+
 ## Local storage and recovery
 
 State can include code, original prompts, paths, receipts, Context Commits,
