@@ -30,6 +30,24 @@ class RuntimeTraceParserTest(unittest.TestCase):
         self.assertEqual(result, {"filesystem_mutation": 2, "network_attempt": 1,
                                   "additional_process_execution": 1, "uninspected_async_io": 1})
 
+    def test_node_control_ring_must_be_provably_blocked(self):
+        start = 'execve("/usr/bin/node", [], []) = 0'
+        denied = 'io_uring_setup(256, 0xabc) = -1 ENOSYS (Function not implemented) (INJECTED)'
+        self.assertEqual(mod.inspect_trace([start, denied], restrict_node=True), ({}, 1))
+        self.assertIn("uninspected_async_io", mod.violations([start, denied]))
+        self.assertIn("missing_control_ring_denial",
+                      mod.inspect_trace([start], restrict_node=True)[0])
+        for other in (
+            denied.replace(" (INJECTED)", ""),
+            denied.replace("256", "64"),
+            "io_uring_setup(256, {}) = 4",
+            "io_uring_enter(4, 1, 0, 0, NULL, 0) = 1",
+            "io_uring_register(4, 0, NULL, 0) = 0",
+        ):
+            findings, blocked = mod.inspect_trace([start, denied, other], restrict_node=True)
+            self.assertEqual(blocked, 1)
+            self.assertEqual(findings, {"uninspected_async_io": 1})
+
     def test_empty_trace_is_not_a_pass(self):
         self.assertEqual(mod.violations([]), {"missing_execution_trace": 1})
 

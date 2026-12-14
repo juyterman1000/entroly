@@ -94,6 +94,29 @@ assert.equal(profileForQuery('fix synthetic bug').confidence, 0);
 """
 
 
+# Node 22.19's libuv always requests a 256-entry control ring for
+# epoll batching, even with UV_USE_IO_URING=0. For the restricted probe
+# force kernel-unavailable semantics at setup, before any ring can exist.
+# Keep the generic parser strict, including for ordinary denied attempts.
+_BLOCKED_CONTROL_RING = re.compile(
+    r"^io_uring_setup\(256, [^\n]*\)\s+= -1 ENOSYS [^\n]*\(INJECTED\)$"
+)
+
+
+def inspect_trace(lines: list[str], *, restrict_node: bool) -> tuple[dict[str, int], int]:
+    blocked = 0
+    inspected = []
+    for line in lines:
+        if restrict_node and _BLOCKED_CONTROL_RING.fullmatch(line.strip()):
+            blocked += 1
+        else:
+            inspected.append(line)
+    findings = violations(inspected)
+    if restrict_node and not blocked:
+        findings["missing_control_ring_denial"] = 1
+    return findings, blocked
+
+
 def run_probe(name: str, argv: list[str]) -> dict:
     with tempfile.TemporaryDirectory(prefix="entroly-synthetic-privacy-") as temp:
         base = Path(temp)
@@ -106,17 +129,26 @@ def run_probe(name: str, argv: list[str]) -> dict:
             "ENTROLY_DIR": str(home / "never-created"),
             "XDG_CACHE_HOME": str(home / "cache"), "XDG_CONFIG_HOME": str(home / "config"),
         }
+        restrict_node = name == "node"
+        options = ["-e", "inject=io_uring_setup:error=ENOSYS"] if restrict_node else []
+        # Separate threads prevent unfinished/resumed lines from hiding
+        # arguments. Combine them before checking the total exec count.
         proc = subprocess.run(
-            ["strace", "-f", "-qq", "-s", "256", "-o", str(trace),
+            ["strace", "-ff", *options, "-qq", "-s", "256", "-o", str(trace),
              "-e", "trace=%file,%network,%process,ftruncate,fchmod,fchown,fsetxattr,fremovexattr,io_uring_setup,io_uring_enter,io_uring_register",
              *argv],
             env=env, cwd=home, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             timeout=90, check=False,
         )
-        findings = violations(trace.read_text(encoding="utf-8", errors="replace").splitlines()) if trace.is_file() else {"missing_trace": 1}
+        lines = []
+        for part in base.glob("trace.*"):
+            lines.extend(part.read_text(encoding="utf-8", errors="replace").splitlines())
+        findings, blocked = inspect_trace(lines, restrict_node=restrict_node)
         if any(home.iterdir()):
             findings["synthetic_workspace_changed"] = 1
-        return {"probe": name, "exit_code": proc.returncode, "violations": findings,
+        return {"probe": name, "io_profile": "no_control_ring" if restrict_node else "default",
+                "blocked_control_ring_setups": blocked,
+                "exit_code": proc.returncode, "violations": findings,
                 "passed": proc.returncode == 0 and not findings}
 
 
