@@ -1,4 +1,50 @@
 {
   "schema": "entroly.privacy-review.v1",
-  "files": {}
+  "files": {
+    "entroly/relate/counterfactual.py": {
+      "sha256": "23e9f68e0ccd1b91d6428a17ae6d77c9a61df9e089399e273ea4c0083651df5a",
+      "full_file_reviewed": true,
+      "disposition": "caller_owned_transient_input_or_output",
+      "data_flow": "Explicit text is compared against fixed substitution pairs using standard-library regular expressions. Match offsets and replacement text are local to the call and the result is returned. No I/O, callback, process, logging or input-dependent global assignment.",
+      "reviewer": "AI-assisted full-file review (GPT-6.2; 2026-12-13; not independent human review)",
+      "candidates": {}
+    },
+    "entroly-wasm/js/vault_observer.js": {
+      "sha256": "934b0ff4a41fb890539bf58412f6f196fb3e87cddda12bcd0b12c9a1277d8d31",
+      "full_file_reviewed": true,
+      "disposition": "pure_local_computation",
+      "data_flow": "An empty instance is frozen; methods return fresh constant status objects, empty arrays or an empty string. No imports, storage, timers or network.",
+      "reviewer": "AI-assisted full-file review (GPT-6.2; 2026-12-13; not independent human review)",
+      "candidates": {
+        "2:collection": {
+          "disposition": "non_runtime_documentation",
+          "data_flow": "Comment describes retired tracking file access; no executable collection."
+        }
+      }
+    },
+    "entroly/proxy_value_dashboard.py": {
+      "sha256": "cc93b252b6584b610333c368372621146ac1adcb57bcab0f5cda656554d4ac27",
+      "full_file_reviewed": true,
+      "disposition": "pure_local_computation",
+      "data_flow": "Docstring and one function returning None. No import, callback registration or I/O.",
+      "reviewer": "AI-assisted full-file review (GPT-6.2; 2026-12-13; not independent human review)",
+      "candidates": {}
+    },
+    "entroly/proxy_value_projection.py": {
+      "sha256": "10d71a4c06457d867683750d019ff498833540d486d3993e86b75269017dce03",
+      "full_file_reviewed": true,
+      "disposition": "pure_local_computation",
+      "data_flow": "Docstring and one function returning None. No projection state or I/O.",
+      "reviewer": "AI-assisted full-file review (GPT-6.2; 2026-12-13; not independent human review)",
+      "candidates": {}
+    },
+    "entroly/proxy_traffic_receipt_final.py": {
+      "sha256": "3bdc55bdab483ce77828cff47493395b360d345c773f7f0283925523422e5b0f",
+      "full_file_reviewed": true,
+      "disposition": "pure_local_computation",
+      "data_flow": "Docstring and one function returning None. No interception, receipt tracking or I/O.",
+      "reviewer": "AI-assisted full-file review (GPT-6.2; 2026-12-13; not independent human review)",
+      "candidates": {}
+    }
+  }
 }
