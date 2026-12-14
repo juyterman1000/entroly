@@ -7,7 +7,7 @@ preserve errors, warnings, and salient information while stripping progress bars
 verbose logs, and repeated boilerplate.
 
 Compression runs through `entroly shrink -- <command>`, which applies the
-patterns below and stores the full output behind a recovery handle.
+conservative progress filtering below without storing the output.
 
 `entroly hook install` used to append a shell block that compressed nothing
 (see `install_hook`); it now changes nothing and says so.
@@ -17,7 +17,6 @@ patterns below and stores the full output behind a recovery handle.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import os
@@ -216,91 +215,68 @@ def detect_command(text: str) -> str | None:
     return None
 
 
+# Deliberately narrow: do not discard arbitrary middle lines, file changes,
+# warnings or unknown output to hit a cosmetic line target.
+_PROGRESS_ONLY = re.compile(
+    r"^(?:remote: (?:Counting|Compressing) objects:|"
+    r"Receiving objects:|Resolving deltas:|Unpacking objects:)\s+"
+    r"\d{1,3}%\s+\(\d+/\d+\)(?:,\s+[\d.]+\s+"
+    r"(?:bytes|KiB|MiB|GiB)(?:\s+\|\s+[\d.]+\s+(?:KiB|MiB|GiB)/s)?)?"
+    r"(?:,\s+done\.)?\s*$"
+)
+
+
 def compress_shell_output(
     text: str,
     command: str | None = None,
     max_lines: int = 50,
 ) -> tuple[str, int, int, str | None]:
-    """
-    Compress CLI output using command-specific patterns.
+    """Conservative local projection; never store output or issue a handle.
 
-    Returns (compressed_text, original_lines, compressed_lines, recovery_handle).
-    The recovery_handle can be used to retrieve the full output.
+    Only recognized intermediate Git progress lines are removed. The final
+    progress line, all diagnostics, and unknown output are preserved. The
+    requested max_lines is a soft target, not authority to discard evidence.
+    Exact historical recovery requires the caller to keep the original.
     """
+    if type(max_lines) is not int or max_lines < 1:
+        raise ValueError("max_lines must be a positive integer")
     if not text:
         return text, 0, 0, None
-
-    if command is None:
-        command = detect_command(text)
-
-    lines = text.split("\n")
-    original_count = len(lines)
-
-    if command and command in PATTERNS:
-        pattern = PATTERNS[command]
-        compressed_lines = _apply_patterns(lines, pattern)
-    else:
-        # Generic compression: remove blank lines and obvious progress
-        compressed_lines = [
-            line for line in lines
-            if line.strip() and not re.match(r"^[\s.#=\-]{4,}$", line)
-        ]
-
-    if len(compressed_lines) > max_lines:
-        # Keep first and last sections, insert ellipsis
-        half = max_lines // 2
-        compressed_lines = (
-            compressed_lines[:half]
-            + [f"... ({len(compressed_lines) - max_lines} lines omitted) ..."]
-            + compressed_lines[-half:]
-        )
-
-    # Store full output for recovery
-    recovery_handle = _store_for_recovery(text) if original_count > len(compressed_lines) + 5 else None
-
-    compressed = "\n".join(compressed_lines)
-    return compressed, original_count, len(compressed_lines), recovery_handle
+    lines = text.splitlines(keepends=True)
+    # Preserve exact line endings and keep final progress reports.
+    kept = [
+        line for line in lines
+        if not (_PROGRESS_ONLY.fullmatch(line.rstrip("\r\n"))
+                and "100%" not in line and not line.rstrip().endswith("done."))
+    ]
+    if len(kept) == len(lines):
+        return text, len(lines), len(lines), None
+    # Explicitly disclose that progress lines were omitted; no recovery claim.
+    notice = f"[{len(lines) - len(kept)} recognized progress lines omitted; no stored copy]\n"
+    projected = notice + "".join(kept)
+    if len(projected) >= len(text):
+        return text, len(lines), len(lines), None
+    return projected, len(lines), len(kept) + 1, None
 
 
 def _apply_patterns(
     lines: list[str], pattern: CompressionPattern,
 ) -> list[str]:
-    """Apply strip/preserve patterns to filter lines."""
-    result = []
-    for line in lines:
-        # Always preserve lines matching preserve patterns
-        if any(p.search(line) for p in pattern.preserve_patterns):
-            result.append(line)
-            continue
-        # Strip lines matching strip patterns
-        if any(p.search(line) for p in pattern.strip_patterns):
-            continue
-        # Keep everything else
-        result.append(line)
-    return result
+    """Legacy explicit filtering helper; not used for safe shell projection."""
+    return [
+        line for line in lines
+        if any(p.search(line) for p in pattern.preserve_patterns)
+        or not any(p.search(line) for p in pattern.strip_patterns)
+    ]
 
 
 def _store_for_recovery(text: str) -> str:
-    """Store full output and return a recovery handle."""
-    store_dir = Path(os.environ.get("ENTROLY_DIR", ".entroly")) / "shell_recovery"
-    store_dir.mkdir(parents=True, exist_ok=True)
-
-    content_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
-    handle = f"sh_{content_hash}"
-    path = store_dir / f"{handle}.txt"
-
-    if not path.exists():
-        path.write_text(text, encoding="utf-8")
-
-    return handle
+    """Compatibility boundary; no historical storage."""
+    raise RuntimeError("Shell recovery storage removed")
 
 
 def recover_shell_output(handle: str) -> str | None:
-    """Retrieve full output from a recovery handle."""
-    store_dir = Path(os.environ.get("ENTROLY_DIR", ".entroly")) / "shell_recovery"
-    path = store_dir / f"{handle}.txt"
-    if path.exists():
-        return path.read_text(encoding="utf-8")
+    """Historical recovery is unavailable; never inspect old files."""
     return None
 
 

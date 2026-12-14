@@ -1,0 +1,16 @@
+[package]
+name = "entroly-math"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+autobins = false
+autoexamples = false
+autobenches = false
+build = false
+description = "Standalone bounded numerical decision core without OS or provider capabilities"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]

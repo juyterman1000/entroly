@@ -167,37 +167,30 @@ class TestCacheAlignerIntegration:
         assert aligned == ctx
         assert hit is False
 
-        # Second call with identical context hits cache
-        aligned2, hit2 = aligner.align("client_1", ctx)
-        assert aligned2 == ctx
-        assert hit2 is True
-
-        stats = aligner.stats()
-        assert stats["cache_hits"] == 1
-        assert stats["cache_misses"] == 1
-        assert stats["hit_rate"] == 0.5
+        # No implicit warm hit: the host owns the previous delivery.
+        assert aligner.align("client_1", ctx) == (ctx, False)
+        aligned2, hit2 = aligner.align("client_1", ctx, host_verified_same_context=True)
+        assert aligned2 == ctx and hit2 is True
+        assert aligner.stats()["measurement_available"] is False
+        assert aligner.stats()["active_clients"] == 0
 
     def test_align_prompt_flow(self):
         aligner = CacheAligner(default_provider="anthropic")
-        # x120 was 960 o200k tokens, under the 1024 minimum; x300 clears it.
         prefix = "System: Core guidelines and tool schemas.\n" * 300
         tail = "User: Execute step 1."
-
-        # Turn 1: Cold start
         res1 = aligner.align_prompt("agent_session_1", prefix, tail, provider="anthropic")
         assert res1.is_cache_hit is False
         assert res1.receipt.provider == "anthropic"
-
-        # Turn 2: Warm prefix, new user turn
         new_tail = "User: Execute step 2 with additional parameters."
-        res2 = aligner.align_prompt("agent_session_1", prefix, new_tail, provider="anthropic")
+        cold = aligner.align_prompt("agent_session_1", prefix, new_tail, provider="anthropic")
+        assert cold.is_cache_hit is False
+        res2 = aligner.align_prompt(
+            "agent_session_1", prefix, new_tail, provider="anthropic", host_verified_warm=True)
         assert res2.is_cache_hit is True
         assert res2.receipt.economic_decision == "cache_locked_tail_compressed"
         assert res2.receipt.cached_prefix_tokens > 0
-
-        stats = aligner.stats()
-        assert stats["cache_hits"] == 1
-        assert stats["projected_dollar_savings"] > 0.0
+        assert aligner.stats()["active_clients"] == 0
+        assert aligner.stats()["measurement_available"] is False
 
     def test_invalidate(self):
         aligner = CacheAligner()

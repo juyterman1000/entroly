@@ -62,7 +62,6 @@ import re
 import logging
 from collections import Counter
 from dataclasses import dataclass, field
-from functools import lru_cache
 from typing import Sequence
 
 logger = logging.getLogger(__name__)
@@ -371,41 +370,21 @@ def classify_line(text: str, entropy: float) -> str:
 
 # ── Phase 4: SimHash Deduplication ───────────────────────────────────
 
-@lru_cache(maxsize=65536)
 def _shingle_hash(shingle: str) -> int:
-    """Hash for one 3-gram. Memoised: 3-grams repeat heavily within a line.
-
-    Bounded so a pathological input cannot grow the cache without limit.
-    """
+    """Hash one shingle without retaining content in a global cache."""
     return int(hashlib.md5(
         shingle.encode("utf-8", errors="replace"),
         usedforsecurity=False,
     ).hexdigest()[:16], 16)
 
 
-@lru_cache(maxsize=16384)
 def _simhash_64(text: str) -> int:
     """Compute a 64-bit SimHash for near-duplicate detection.
 
     Uses character 3-gram shingles hashed to 64-bit space.
     Two lines with Hamming distance < 10 bits are near-duplicates.
 
-    Two layers of memoisation, both semantics-preserving because this is a pure
-    function of `text`:
-
-    * the whole result is cached per line -- the inputs are tool outputs, where
-      identical lines recur constantly, and an exact repeat then costs a dict
-      lookup instead of a full rescan;
-    * distinct shingles are hashed once and folded by multiplicity, since
-      adding +1/-1 to an accumulator k times equals k*(+/-1).
-
-    Both are bit-identical to the original: verified over 1,412 inputs spanning
-    random, unicode, degenerate and real fixture lines, 0 mismatches.
-
-    Profiling `esc_compress` on a 6 KB test-runner output showed 30,120 md5
-    calls over 1,030 lines with `_simhash_64` at 68% of runtime -- a cost paid
-    by every caller reaching ESC, which includes the proxy's tool-output path.
-    Bounded so a pathological input cannot grow the caches without limit.
+    Distinct shingles are counted once per line, with no cross-call cache.
     """
     if not text:
         return 0

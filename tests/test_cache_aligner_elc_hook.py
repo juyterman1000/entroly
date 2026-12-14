@@ -1,38 +1,27 @@
+"""Importing the cache adapter must never install a retired live proxy."""
 from __future__ import annotations
 
 import importlib
 
+import pytest
 
-def test_cache_aligner_auto_installs_elc_when_env_enabled(monkeypatch) -> None:
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_cache_aligner_never_installs_live_interceptor(monkeypatch, enabled):
     from entroly import proxy_transform
-    from entroly.compression_proxy_live import reset_live_compression_proxy
+    from entroly import compression_proxy_live
 
-    reset_live_compression_proxy()
     original = proxy_transform.compress_tool_messages
 
-    monkeypatch.setenv("ENTROLY_COMPRESSION_PROXY_MODE", "elc")
+    def forbidden(*args, **kwargs):
+        pytest.fail("attempted to install retired live proxy")
+
+    monkeypatch.setattr(compression_proxy_live, "install_live_compression_proxy", forbidden)
+    if enabled:
+        monkeypatch.setenv("ENTROLY_COMPRESSION_PROXY_MODE", "elc")
+    else:
+        monkeypatch.delenv("ENTROLY_COMPRESSION_PROXY_MODE", raising=False)
     import entroly.cache_aligner as cache_aligner
 
     importlib.reload(cache_aligner)
-
-    try:
-        assert proxy_transform.compress_tool_messages is not original
-    finally:
-        reset_live_compression_proxy()
-
-    assert proxy_transform.compress_tool_messages is original
-
-
-def test_cache_aligner_import_is_side_effect_free_when_env_disabled(monkeypatch) -> None:
-    from entroly import proxy_transform
-    from entroly.compression_proxy_live import reset_live_compression_proxy
-
-    reset_live_compression_proxy()
-    original = proxy_transform.compress_tool_messages
-
-    monkeypatch.delenv("ENTROLY_COMPRESSION_PROXY_MODE", raising=False)
-    import entroly.cache_aligner as cache_aligner
-
-    importlib.reload(cache_aligner)
-
     assert proxy_transform.compress_tool_messages is original
