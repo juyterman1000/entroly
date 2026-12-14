@@ -62,3 +62,9 @@ does not establish reachability, mathematical novelty, or functional parity.
 The current draft is not a privacy certification. Do not mark the review
 manifest complete without actual SHA-bound review. No test results are implied
 by adding tests, and no gate should be removed to make a merge green.
+
+## Resource and cache migration increment
+
+The strict numerical Rust core now implements exact discrete max-min allocation of residual resources after mandatory minima and exact modeled-cost selection over host-verified feasible plans. It counts disjoint billing classes without double-counting reasoning. The proof of residual water filling follows from progressive filling: at the maximal common integer level, each unsaturated demand can receive at most one additional unit before a higher common level becomes feasible. Equal remainders use ordinal order. These calculations assume the caller's counts, quality evidence and price units are valid; they do not establish provider savings or task correctness.
+
+The legacy PAC-KV cache aligner no longer owns client keys, raw prompts, hashes, prior receipts or cumulative statistics. Callers must independently verify warmth for each call. Existing callers without that evidence take the cold path; automatic cross-turn savings are not claimed. The PAC-KV adapter still processes raw content transiently and does not belong to the strict core. Other legacy cache surfaces, including MCP read-delivery session state and KV lease tracking, remain open privacy blockers. The previous restricted Node canary still encountered six uninspected io_uring syscalls; the trace gate is not waived.

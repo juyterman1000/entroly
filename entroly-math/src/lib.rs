@@ -5,6 +5,8 @@
 //! Callers compute features, own the workspace and apply decisions.
 //! Scalars can themselves be sensitive; this is not a confidentiality proof.
 
+pub mod resource;
+
 pub const MAX_SCENARIOS: usize = 64;
 pub const MAX_ACTIONS: usize = 64;
 pub const MAX_CANDIDATES: usize = 64;
