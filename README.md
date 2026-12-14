@@ -9,6 +9,8 @@ against source, and pick up work in another agent.</p>
 
 **Smaller context. Recoverable evidence. Costs you can inspect.**
 
+> **Privacy-remediation branch (not a release).** The research target is transient local computation. Provider forwarding, persistent recovery, tracking and durable state are being retired; historical examples and benchmarks below describe earlier implementations and are not a supported interface or a privacy guarantee for this branch. See [privacy audit](docs/strict-privacy-audit.md) and [evidence status](docs/privacy-audit-evidence-2026-12-13.md).
+
 Start with a local proof, connect the agent you already use, and measure the
 requests that actually pass through Entroly. Context receipts explain what was
 kept and omitted; provider usage shows input, output, cache reads, and cache
@@ -538,7 +540,8 @@ requires shared local state. A customer-hosted multi-machine service, identity
 policy, and audit administration are separate enterprise work.
 
 The documented model-provider focus is Anthropic, Google (Gemini), and OpenAI.
-The host's MCP or extension contract is the integration boundary.
+The MCP path is provider-neutral: the host's MCP or extension contract is the
+integration boundary, not a separate plugin marketplace for each model provider.
 
 | Agent / platform | Path | Status |
 |---|---|---|
