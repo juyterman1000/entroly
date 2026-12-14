@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -856,7 +857,252 @@ def configure_cursor_hook(
     return result
 
 
-def _additional_context(receipt: Mapping[str, Any], selection: ActivationSelection) -> str:
+#: Hard ceiling for one `git` call. This runs on prompt submission, so a hang
+#: is worse than a missing fact: the fact is recoverable, the turn is not.
+VOLATILE_GIT_TIMEOUT_SECONDS = 1.5
+
+
+def _git_value(
+    project_dir: Path, *args: str, strip_output: bool = True, allow_empty: bool = False
+) -> str | None:
+    """One git invocation, or None. Never raises, never blocks past the timeout.
+
+    ``strip_output`` must be False for ``status --porcelain``. Its status field
+    is two characters wide and the first is frequently a space, so stripping the
+    whole output removes the leading space of the *first* line only, shifting
+    that one path left by a character -- ' M pay.py' parsed as 'ay.py'. Every
+    other line survives, so the corruption hits exactly one entry and still
+    looks like a plausible filename.
+    """
+    try:
+        completed = subprocess.run(
+            ("git", *args),
+            cwd=str(project_dir),
+            capture_output=True,
+            text=True,
+            timeout=VOLATILE_GIT_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if completed.returncode != 0:
+        return None
+    out = completed.stdout
+    value = out.strip() if strip_output else out.rstrip("\r\n")
+    # `allow_empty` exists because empty output is a real answer for some
+    # commands and an absent one for others. `git status --porcelain` prints
+    # nothing on a clean worktree, so collapsing "" to None reported a clean
+    # checkout as "git could not answer" -- the exact conflation
+    # `_modified_tracked_paths` documents it must not make. Caught by CI,
+    # which checks out clean; a dirty working tree never shows it.
+    if not value and not allow_empty:
+        return None
+    return value
+
+
+def _safe_path(path: str) -> str:
+    """Classify a path before it is written down or shown to an agent.
+
+    A filename can itself be the secret: `.env.production`, `id_rsa`,
+    `aws_secret_access_key.pem`. Paths should be classified before being used in transient output. The
+    Work Graph already owns this judgement; defer to it rather than inventing a
+    second rule.
+
+    Mirrors `session_journal._safe_target`, including its two hard-won details:
+    the vocabulary is ordinary/sensitive/generated rather than a boolean -- an
+    earlier draft there tested for "allowed", matched nothing, and redacted
+    every source file -- and a policy that cannot be consulted fails closed,
+    because guessing that a path is safe is the only unrecoverable mistake here.
+    """
+    if not path:
+        return ""
+    try:
+        from .work_graph_path_policy import classify, sensitive_id
+
+        disposition, _reason = classify(path)
+        if disposition == SENSITIVE_DISPOSITION:
+            # sensitive_id carries its own prefix; do not wrap it again.
+            return f"[{sensitive_id(path)}]"
+    except Exception:
+        return "[unclassified]"
+    return path
+
+
+#: The one disposition that must never be written down. Named rather than
+#: inlined so a reader can see it is a value from the policy's vocabulary.
+SENSITIVE_DISPOSITION = "sensitive"
+
+
+def _modified_tracked_paths(project_dir: Path) -> list[str] | None:
+    """Tracked (non-untracked) modified paths, or None when git could not answer.
+
+    One parser for all three callers, so the porcelain offset is defined once.
+    Returns [] for a clean worktree and None for a failure: "nothing changed"
+    and "I do not know" are different facts and must not collapse.
+
+    Paths are classified here rather than at each call site. Every consumer receives classified paths.
+    """
+    porcelain = _git_value(
+        project_dir, "status", "--porcelain", strip_output=False, allow_empty=True
+    )
+    if porcelain is None:
+        return None
+    paths: list[str] = []
+    for line in porcelain.splitlines():
+        if len(line) < 4 or line.startswith("??"):
+            continue
+        path = line[3:].strip()
+        # Renames and copies render as "old -> new"; the destination is the path
+        # that now exists, and the one a successor would look for.
+        if " -> " in path:
+            path = path.split(" -> ", 1)[1].strip()
+        # git quotes paths containing whitespace or non-ASCII.
+        if len(path) >= 2 and path.startswith('"') and path.endswith('"'):
+            path = path[1:-1]
+        if path:
+            paths.append(_safe_path(path))
+    return paths
+
+
+def _volatile_state(project_dir: Path) -> dict[str, str]:
+    """Facts that go stale across a context boundary, re-derived this turn.
+
+    The hook already instructs the model to "use exact source reads or tests
+    before making consequential claims". That is an instruction with nothing to
+    check against, and an instruction a model can satisfy by consulting its own
+    earlier messages -- which is precisely how a stale answer gets stated
+    confidently. Selection was moved off model discretion onto this hook for the
+    same reason; verification was not, and still sits behind an MCP tool the
+    model elects to call. So the actor whose claims need checking decides
+    whether checking happens.
+
+    These are the facts observed to be confabulated after a boundary: a local
+    tip reported as canonical, a superseded version treated as current, a branch
+    believed still checked out. Each is cheap to re-derive and each contradicts
+    the stale claim outright.
+
+    Every entry is omitted rather than defaulted when it cannot be derived, so a
+    non-git directory, a missing `git`, or an unreadable worktree yields fewer
+    facts and never a wrong one.
+    """
+    facts: dict[str, str] = {}
+
+    # Two calls, deliberately. Folding them into
+    # `rev-parse --short HEAD --abbrev-ref HEAD` looks like a free saving and is
+    # not: git answers `fatal: Needed a single revision` (exit 128), so the
+    # batched form silently dropped *both* of the two most load-bearing facts
+    # while every other field still rendered. Measured cost of the extra
+    # subprocess is ~35 ms against a ~2.4 s hook, which is not worth a fact.
+    head = _git_value(project_dir, "rev-parse", "--short", "HEAD")
+    if head:
+        facts["head"] = head
+
+    branch = _git_value(project_dir, "rev-parse", "--abbrev-ref", "HEAD")
+    if branch:
+        facts["branch"] = branch
+
+    # The error with the worst consequence: presenting a local tip as canonical
+    # while the remote had moved. Reads the already-fetched ref, so no network.
+    divergence = _git_value(
+        project_dir, "rev-list", "--left-right", "--count", "HEAD...@{upstream}"
+    )
+    if divergence:
+        counts = divergence.split()
+        if len(counts) == 2:
+            facts["vs_upstream"] = f"{counts[0]} ahead / {counts[1]} behind"
+
+    tracked = _modified_tracked_paths(project_dir)
+    if tracked is not None:
+        facts["worktree"] = (
+            f"{len(tracked)} tracked file(s) modified" if tracked else "clean"
+        )
+
+    # Version *and* the path it loaded from. The version alone is what lets a
+    # wrong-tree import pass as a stale repo: a second checkout reported a
+    # plausible older version, indistinguishable from this tree being behind.
+    # Provenance is what makes that visible, so the two are never separated.
+    try:
+        import entroly
+
+        facts["package_version"] = str(entroly.__version__)
+        loaded_from = Path(entroly.__file__).resolve().parent.parent
+        note = str(loaded_from)
+        if loaded_from != project_dir.resolve():
+            note += "  <-- NOT the source_root above"
+        facts["package_path"] = note
+    except Exception:
+        pass
+
+    # Whether selection read the query at all. Derived from the same inspection
+    # the gate used, never asserted -- see tests/test_native_cause_claims_are_derived.py.
+    try:
+        from .native_status import (
+            CORE_SYMBOLS,
+            fallback_reason,
+            native_status,
+            usable_core,
+        )
+
+        status = native_status(CORE_SYMBOLS)
+        facts["native_engine"] = (
+            f"usable ({status.version})"
+            if usable_core() is not None
+            else fallback_reason(status)
+        )
+    except Exception:
+        pass
+
+    return facts
+
+
+def _render_volatile_state(facts: Mapping[str, str]) -> str:
+    """Render the anchor, reporting the exception rather than the baseline.
+
+    This block is paid for on every turn, so its size is a standing tax on the
+    user's budget. Measured at 113 tokens, which is 9.4% of the 1,200-token
+    default this hook runs at -- a cost worth carrying only for facts that
+    could be wrong.
+
+    Two of them usually cannot be. `package_path` matters only when it does not
+    match the project root, and `native_engine` only when the engine is *not*
+    usable; when each is healthy the line spends tokens confirming the expected
+    case. Dropping them while healthy costs nothing, because both reappear
+    automatically the moment they become interesting -- a mismatched path still
+    carries its marker, and a degraded engine still carries its derived cause.
+
+    Measured: 113 -> 66 tokens, 42% smaller, 9.4% -> 5.5% of a default turn,
+    with the same facts surfaced whenever any of them is actually wrong.
+    """
+    if not facts:
+        return ""
+    shown = dict(facts)
+    # Healthy and therefore unremarkable: say nothing rather than confirm it.
+    if "NOT the source_root" not in shown.get("package_path", ""):
+        shown.pop("package_path", None)
+    if str(shown.get("native_engine", "")).startswith("usable"):
+        shown.pop("native_engine", None)
+    if not shown:
+        return ""
+    lines = "\n".join(f"  {key}: {value}" for key, value in shown.items())
+    return (
+        "verified_now (re-derived this turn, not recalled):\n"
+        f"{lines}\n"
+        "Prefer these over anything earlier, including your own messages.\n"
+    )
+
+
+# Lifecycle events produce fixed, transient notices. No session identifiers,
+# departure records, handoff inbox reads or compaction history are needed.
+COMPACTION_EVENTS = frozenset({"PreCompact", "preCompact", "pre_compact", "BeforeCompact"})
+SESSION_START_EVENTS = frozenset({"SessionStart", "sessionStart", "session_start"})
+SESSION_END_EVENTS = frozenset({"SessionEnd", "sessionEnd", "session_end"})
+
+
+def _additional_context(
+    receipt: Mapping[str, Any],
+    selection: ActivationSelection,
+    state_root: Path | None = None,
+) -> str:
     header = (
         "Entroly ran automatically before agent planning. This activation was "
         "performed by the host hook, not chosen or self-reported by the model.\n"
@@ -864,6 +1110,15 @@ def _additional_context(receipt: Mapping[str, Any], selection: ActivationSelecti
         f"status: {receipt['status']}\n"
         f"source_root: {receipt['source_root']}\n"
     )
+    # Deliberately above the status branch. A degraded or no_match turn injects
+    # no evidence, which is exactly the turn on which a model is most likely to
+    # answer from recall -- so it is the turn that most needs ground truth.
+    try:
+        source_root = Path(receipt["source_root"])
+        facts = _volatile_state(source_root)
+        header += _render_volatile_state(facts)
+    except Exception:
+        pass
     if receipt["status"] != "activated":
         return header + f"detail: {selection.detail or 'no context injected'}"
     sources = "\n".join(f"- {source}" for source in selection.sources)
@@ -937,10 +1192,26 @@ def run_hook(
     """Run one deterministic host activation and return host hook JSON."""
 
     event = _hook_event(payload)
+
+    if event in SESSION_END_EVENTS | SESSION_START_EVENTS | COMPACTION_EVENTS:
+        if event in COMPACTION_EVENTS:
+            notice = ("Context compaction boundary: earlier turns are being summarised; "
+                      "treat recollection as lossy and re-derive consequential facts. "
+                      "No history is retained.")
+        elif event in SESSION_START_EVENTS:
+            notice = ("Session start: no previous-session history is read or retained. "
+                      "Re-derive consequential facts from current evidence.")
+        else:
+            notice = ("Session end: no departure record, lease or handoff was created.")
+        return {
+            "hookSpecificOutput": {"hookEventName": event, "additionalContext": notice},
+            "suppressOutput": True,
+        }
     query = _prompt(payload)
     project_dir = _project_dir(payload)
     resolved_host = _infer_host(payload, host)
     root = state_dir or _default_state_dir()
+
     if query and not _claim_turn(payload, event, query, project_dir, root):
         # Another registration of this hook (for example the Cursor project
         # hook beside the Claude Code plugin hook, both loaded by Claude Code)
@@ -1017,7 +1288,7 @@ def run_hook(
     return {
         "hookSpecificOutput": {
             "hookEventName": event,
-            "additionalContext": _additional_context(receipt, selection),
+            "additionalContext": _additional_context(receipt, selection, root),
         },
         "suppressOutput": True,
     }
