@@ -19,19 +19,7 @@ def main(argv: list[str] | None = None) -> None:
     args = [item for item in args if item != "--proxy"]
 
     if proxy_mode:
-        if args:
-            raise SystemExit(
-                "container proxy mode accepts configuration through ENTROLY_* "
-                f"environment variables; unsupported arguments: {args!r}"
-            )
-        os.environ.setdefault("ENTROLY_CONTAINER_MODE", "proxy")
-        # Safe default for Linux --network=host. Bridge users must deliberately
-        # select a remote bind and satisfy the authenticated remote-proxy contract.
-        os.environ.setdefault("ENTROLY_PROXY_HOST", "127.0.0.1")
-        from .container_proxy import main as proxy_main
-
-        proxy_main()
-        return
+        raise SystemExit("Container provider proxy has been removed")
 
     allowed = {"--sse"}
     unknown = [item for item in args if item not in allowed]

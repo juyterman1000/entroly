@@ -153,7 +153,6 @@ _FULL_MCP_PROFILES = {"full", "all", "legacy", "research"}
 _PUBLIC_MCP_PROFILES = {"public", "marketplace", "core"}
 _PUBLIC_MCP_TOOLS = frozenset(
     {
-        "checkpoint_state",
         "create_context_receipt",
         "get_session_stats",
         "locate_evidence",
@@ -163,7 +162,6 @@ _PUBLIC_MCP_TOOLS = frozenset(
         "recover_receipt_omission",
         "remember_fragment",
         "read_source_file",
-        "resume_state",
         "retrieve_context",
         "verify_response",
         "work_acknowledge_recovery",
@@ -188,7 +186,7 @@ _PUBLIC_MCP_TOOL_ALIASES = {
 _FULL_MCP_INSTRUCTIONS = (
     "Information-theoretic context optimization for AI coding agents. "
     "Knapsack-optimal token budgeting, Shannon entropy scoring, "
-    "SimHash deduplication, predictive pre-fetch, and checkpoint/resume. "
+    "SimHash deduplication, predictive pre-fetch. "
     "Use work_resume for evidence-backed cross-session or cross-vendor continuity. "
     "At the start of each task, call recall_relevant once with a concise "
     "task-derived query, top_k=3, and full=false before loading broader "
@@ -207,7 +205,7 @@ _PUBLIC_MCP_INSTRUCTIONS = (
     "from the indexed corpus. "
     "Use create_context_receipt when selection needs an audit trail, then "
     "recover_receipt_omission for omitted receipt chunks or retrieve_context for "
-    "a CCR handle. Use checkpoint_state and resume_state across interruptions. "
+    "a CCR handle. "
     "verify_response estimates grounding against supplied evidence; it is not an "
     "external fact-check. record_test_result records a test that already ran. "
     "For cross-agent code review, confirm work_capabilities, then use work_claim, "
@@ -336,35 +334,6 @@ def _prepare_public_mcp_surface(mcp: Any) -> None:
             "parameters": {
                 "receipt_json": "Complete JSON returned by create_context_receipt.",
                 "chunk_id": "Specific omitted chunk to recover; empty recovers every omitted chunk.",
-            },
-        },
-        "checkpoint_state": {
-            "description": (
-                "Persist Entroly task state and explicit continuation metadata locally. "
-                "Use before a planned handoff, restart, or context loss; use resume_state "
-                "to restore it. This writes a local checkpoint, does not edit source "
-                "files, and makes no network call."
-            ),
-            "annotations": (False, False, False, False),
-            "parameters": {
-                "task_description": "Concise description used to identify the checkpoint later.",
-                "current_step": "Last completed step or next action for continuation.",
-                "decisions": "Important decisions that a resumed agent must preserve.",
-                "modified_files": "Workspace paths already changed during the task.",
-                "project": "Optional project path or identifier used to scope recovery.",
-            },
-        },
-        "resume_state": {
-            "description": (
-                "Restore a local Entroly checkpoint into the current engine. Use after a "
-                "restart or context loss; use checkpoint_state to create checkpoints and "
-                "recall_relevant for read-only fragment search. This changes in-memory "
-                "Entroly state, does not edit source files, and makes no network call."
-            ),
-            "annotations": (False, False, False, False),
-            "parameters": {
-                "query": "Optional task terms; empty selects the latest checkpoint.",
-                "project": "Optional project path or identifier used to narrow matching.",
             },
         },
         "get_session_stats": {

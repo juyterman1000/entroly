@@ -39,7 +39,6 @@ This policy describes this revision; older releases may differ.
 | Cloud LLM proxy | Configured provider receives requests, including selected code, prompts, and tool data. Its data policy applies. | Operator configures and uses a provider route. |
 | WITNESS NLI | OpenAI receives verification prompts, evidence, and extracted claims. | `--witness-nli` or `ENTROLY_WITNESS_NLI=1`, with credentials. |
 | Native repair | Configured package index (normally PyPI) and package hosts receive installer requests. Entroly does not attach repository content. | Explicit `entroly.repair()` or startup opt-in `ENTROLY_ENABLE_SELF_HEAL=1`. |
-| Update check | PyPI receives a version request, at most once per 24 hours. | `ENTROLY_ENABLE_UPDATE_CHECK=1`; `ENTROLY_DISABLE_UPDATE_CHECK=1` overrides. |
 | Container image | `ghcr.io` receives a pull request for the image matching the installed version. Entroly does not attach repository content. | **Not off by default.** `entroly serve` pulls when the native engine is unusable and Docker is available, or when `ENTROLY_DOCKER_IMAGE` asks for the container. `ENTROLY_NO_DOCKER=1` runs the installed engine instead. |
 
 Package managers can honor custom indexes, mirrors, credentials, and proxies;
@@ -117,3 +116,8 @@ recovery artifacts to a public report.
 The Python and JavaScript notification gateways and durable event-delivery
 queue have been removed. Existing notification databases are not replayed or
 automatically deleted. Other network and storage paths remain under review.
+
+The main Python provider-forwarding implementation, live compression installer,
+proxy launcher and automatic update check have been retired. Direct provider
+integration modules and legacy transport adapters still require review; the
+remaining network-recipient table is not a zero-egress certification.

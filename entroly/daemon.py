@@ -149,7 +149,7 @@ class EntrolyDaemon:
         dashboard_port: int = 9378,
         mcp_port: int = 9379,
         host: str = "127.0.0.1",
-        enable_proxy: bool = True,
+        enable_proxy: bool = False,
         enable_mcp: bool = True,
         quality: str = "balanced",
         repo_paths: list[str] | None = None,
@@ -161,7 +161,7 @@ class EntrolyDaemon:
         self.state.quality_mode = quality
 
         self._host = host
-        self._enable_proxy = enable_proxy
+        self._enable_proxy = False
         self._enable_mcp = enable_mcp
         self._repo_paths = repo_paths or [os.getcwd()]
 
@@ -363,55 +363,9 @@ class EntrolyDaemon:
             logger.error(f"Dashboard failed to start: {e}")
 
     def _start_proxy_worker(self):
-        """Start proxy server on :9377 in a background thread."""
-
-        def _run_proxy():
-            try:
-                from entroly.proxy import create_proxy_app
-                from entroly.proxy_config import ProxyConfig, resolve_quality
-
-                config = ProxyConfig.from_env()
-                config.port = self.state.proxy.port
-                config.host = self._host
-
-                quality_val = resolve_quality(self.state.quality_mode)
-                config.quality = quality_val
-                config._apply_quality_dial(quality_val)
-                self._proxy_config = config  # store ref for live quality toggle
-
-                if self.state.bypass_mode:
-                    os.environ["ENTROLY_BYPASS"] = "1"
-
-                app = create_proxy_app(
-                    self._engine,
-                    config,
-                    start_dashboard=False,
-                )
-                self._proxy_runtime = getattr(getattr(app, "state", None), "proxy", None)
-                self.state.proxy.running = True
-                self.state.proxy.started_at = time.time()
-
-                import uvicorn
-
-                uconfig = uvicorn.Config(
-                    app,
-                    host=self._host,
-                    port=self.state.proxy.port,
-                    log_level="warning",
-                )
-                server = uvicorn.Server(uconfig)
-                self._proxy_server = server
-                server.run()
-            except Exception as e:
-                self.state.proxy.error = str(e)
-                logger.exception("Proxy failed: %s", e)
-            finally:
-                self._proxy_runtime = None
-                self.state.proxy.running = False
-
-        t = threading.Thread(target=_run_proxy, daemon=True, name="entroly-proxy")
-        t.start()
-        self._workers["proxy"] = t
+        """No proxy process or worker can be started."""
+        from .proxy import ProviderProxyRemovedError
+        raise ProviderProxyRemovedError("Provider proxy transport has been removed")
 
     def _start_mcp_worker(self):
         """Start MCP server on :9379 (SSE transport) in a background thread.

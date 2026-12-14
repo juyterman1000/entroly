@@ -121,3 +121,10 @@ is now scoped to the live engine object, not persisted, and does not cross insta
 The engine no longer initializes long-term memory automatically. This does not
 remove separate recovery stores, explicit native persistence APIs, or other Python
 integration storage. Per-engine transient state still needs lifecycle isolation testing.
+
+The primary Python reverse-proxy request handlers and provider forwarding
+implementation were removed. The old app factory and class reject construction;
+CLI/container proxy startup and daemon worker entry paths cannot start them.
+The live interceptor no longer installs import-time transport patches. The optional
+PyPI update checker and its cache were removed. Independent legacy transport
+adapters and provider integrations remain audit blockers; do not certify zero egress.

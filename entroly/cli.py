@@ -321,72 +321,7 @@ def _version_is_newer(candidate: str, current: str) -> bool:
 
 
 def _check_for_update() -> None:
-    """Check PyPI for a newer version when the user explicitly opts in.
-
-    Prints a one-line notice if a newer version exists. Fails silently
-    on network errors — never blocks CLI startup.
-    """
-    if (
-        os.environ.get("ENTROLY_ENABLE_UPDATE_CHECK", "0") != "1"
-        or os.environ.get("ENTROLY_DISABLE_UPDATE_CHECK", "0") == "1"
-    ):
-        return
-
-    cache_file = _ENTROLY_DIR / ".update_check"
-    now = __import__("time").time()
-
-    # Only check once per 24 hours
-    try:
-        if cache_file.exists():
-            data = json.loads(cache_file.read_text())
-            if now - data.get("ts", 0) < 86400:
-                cached = data.get("newer")
-                # Re-compare against the version running NOW. The cache records
-                # that a newer release existed, but it outlives the upgrade that
-                # resolves it -- so replaying it blindly told a user who had just
-                # updated "Update available: 1.0.72 -> 1.0.72", on every command,
-                # for up to 24 hours.
-                if cached and _version_is_newer(cached, __version__):
-                    print(
-                        f"  {C.YELLOW}Update available:{C.RESET} "
-                        f"{__version__} -> {cached}  "
-                        f"{C.GRAY}(pip install --upgrade entroly){C.RESET}",
-                        file=sys.stderr,
-                    )
-                return
-    except (OSError, json.JSONDecodeError, KeyError):
-        pass
-
-    # Non-blocking check in a background thread
-    import threading
-
-    def _do_check():
-        try:
-            import urllib.request
-            resp = urllib.request.urlopen(
-                "https://pypi.org/pypi/entroly/json", timeout=3
-            )
-            pypi = json.loads(resp.read())
-            latest = pypi.get("info", {}).get("version", __version__)
-
-            # Simple version comparison (works for semver)
-            newer = latest if _version_is_newer(latest, __version__) else None
-
-            _ENTROLY_DIR.mkdir(parents=True, exist_ok=True)
-            cache_file.write_text(json.dumps({"ts": now, "newer": newer}))
-
-            if newer:
-                print(
-                    f"  {C.YELLOW}Update available:{C.RESET} "
-                    f"{__version__} -> {newer}  "
-                    f"{C.GRAY}(pip install --upgrade entroly){C.RESET}",
-                    file=sys.stderr,
-                )
-        except Exception:
-            pass  # Never block or error on update checks
-
-    t = threading.Thread(target=_do_check, daemon=True)
-    t.start()
+    """Automatic update checks and their disk cache have been removed."""
 
 
 def _detect_project_type() -> dict:
@@ -1093,169 +1028,10 @@ def cmd_autotune(args):
         return 1
 
 
-def _should_check_upstream() -> bool:
-    """Return whether startup may contact provider hosts for diagnostics."""
-    return os.environ.get("ENTROLY_CHECK_UPSTREAM", "0") == "1"
-
-
-def _check_upstream(config) -> None:
-    """Quick connectivity test against upstream LLM APIs.
-
-    Sends a HEAD request with a 3s timeout to catch DNS/firewall/VPN issues
-    before the first real request hangs for 120s. Warns but doesn't block.
-    """
-    import urllib.request
-    endpoints = [
-        ("OpenAI", config.openai_base_url),
-        ("Anthropic", config.anthropic_base_url),
-    ]
-    for name, base_url in endpoints:
-        try:
-            req = urllib.request.Request(base_url, method="HEAD")
-            urllib.request.urlopen(req, timeout=3)
-            print(f"  {C.GREEN}[OK]{C.RESET} {name} API reachable")
-        except Exception:
-            print(
-                f"  {C.YELLOW}[!!]{C.RESET} {name} API unreachable ({base_url})\n"
-                f"       {C.GRAY}Requests will still be forwarded — "
-                f"the circuit breaker will handle failures.{C.RESET}"
-            )
-
-
 def cmd_proxy(args):
-    """entroly proxy — start the invisible prompt compiler proxy."""
-    if getattr(args, "debug", False):
-        logging.basicConfig(
-            level=logging.DEBUG,
-            format="%(asctime)s [entroly:%(name)s] %(levelname)s %(message)s",
-            stream=sys.stderr,
-            force=True,
-        )
-
-    # Gap #28: --bypass flag sets env var consumed by proxy
-    if getattr(args, "bypass", False):
-        os.environ["ENTROLY_BYPASS"] = "1"
-
-    rc = _auto_repair_for_service("proxy")
-    if rc is not None:
-        sys.exit(rc)
-
-    try:
-        from entroly.auto_index import auto_index, start_incremental_watcher
-        from entroly.proxy import create_proxy_app
-        from entroly.proxy_config import ProxyConfig, resolve_quality
-        from entroly.server import EntrolyEngine
-    except ImportError as exc:
-        missing = getattr(exc, "name", None) or str(exc)
-        if missing not in {"httpx", "starlette"}:
-            raise
-        print(
-            f"  {C.RED}Proxy dependency missing:{C.RESET} {missing}\n"
-            f"  {C.GRAY}Install proxy support with: python -m pip install 'entroly[proxy]'{C.RESET}",
-            file=sys.stderr,
-        )
-        return 1
-
-    print(f"""
-{C.CYAN}{C.BOLD}  Entroly Prompt Compiler Proxy{C.RESET}
-{C.GRAY}  Invisible intelligence layer for any AI coding tool{C.RESET}
-""")
-
-    # Load config from environment
-    config = ProxyConfig.from_env()
-    if args.port:
-        config.port = args.port
-    if args.host:
-        config.host = args.host
-    if args.quality is not None:
-        quality_val = resolve_quality(args.quality)
-        config.quality = quality_val
-        config._apply_quality_dial(quality_val)
-    if getattr(args, "witness", None) is not None:
-        config.witness_mode = args.witness
-    if getattr(args, "witness_nli", False):
-        config.witness_use_nli = True
-    if getattr(args, "witness_embed", False):
-        config.witness_embed = True
-    if getattr(args, "witness_profile", None):
-        config.witness_profile = args.witness_profile
-
-    # Initialize engine + auto-index codebase (non-blocking for large repos)
-    engine = EntrolyEngine()
-
-    import threading
-
-    _index_ready = threading.Event()
-    _index_result = {}
-
-    def _bg_index():
-        nonlocal _index_result
-        _index_result = auto_index(engine, force=args.force)
-        _index_ready.set()
-
-    idx_thread = threading.Thread(target=_bg_index, daemon=True, name="entroly-autoindex")
-    idx_thread.start()
-
-    # Wait up to 5s for auto-index. If it takes longer, proceed — the proxy
-    # is usable immediately (it just won't have context yet).
-    if _index_ready.wait(timeout=5.0):
-        result = _index_result
-        if result["status"] == "indexed":
-            print(f"  {C.GREEN}Indexed {result['files_indexed']} files ({result['total_tokens']:,} tokens) in {result['duration_s']}s{C.RESET}")
-        elif result["status"] == "skipped":
-            print(f"  {C.GRAY}Using persistent index ({result['existing_fragments']} fragments){C.RESET}")
-    else:
-        print(f"  {C.YELLOW}Auto-indexing in progress...{C.RESET} Proxy starting now (context available shortly)")
-
-    # Start incremental file watcher so new/modified files are picked up
-    start_incremental_watcher(engine)
-
-    # Run a warm-up optimize to populate all engine subsystems
-    engine.optimize_context(token_budget=128000, query="project overview")
-
-    # Refuse to interfere with existing services on the proxy or dashboard ports.
-    if not _free_port(config.port):
-        print(f"  {C.RED}Port {config.port} is already in use.{C.RESET}")
-        print(f"  {C.GRAY}Try: entroly proxy --port <other-port>{C.RESET}")
-        return
-    dashboard_port = _resolve_dashboard_port(args)
-    if not _free_port(dashboard_port):
-        _report_busy_dashboard_port(dashboard_port, "proxy")
-        return
-
-    # Opt-in connectivity probe — useful for diagnosing DNS/firewall/VPN
-    # failures without contacting provider hosts during a default startup.
-    if _should_check_upstream():
-        _check_upstream(config)
-
-    # Create the ASGI app (this also starts the dashboard)
-    app = create_proxy_app(
-        engine,
-        config,
-        start_autotune=getattr(args, "autotune_daemon", False),
-    )
-
-    print(f"""
-  {C.GREEN}{C.BOLD}Proxy live at http://{config.host}:{config.port}{C.RESET}
-  {C.GREEN}{C.BOLD}Dashboard at http://localhost:{dashboard_port}{C.RESET}
-
-  {C.BOLD}To use:{C.RESET} Set your AI tool's API base URL to:
-    {C.CYAN}http://localhost:{config.port}/v1{C.RESET}
-
-  {C.GRAY}Every LLM request is intercepted -> optimized -> forwarded.{C.RESET}
-  {C.GRAY}Live pipeline latency: http://localhost:{dashboard_port} — or `entroly status`.{C.RESET}
-  {C.GRAY}File watcher active — new/modified files auto-indexed every 120s.{C.RESET}
-  {C.GRAY}Press Ctrl+C to stop.{C.RESET}
-""")
-
-    try:
-        import uvicorn
-        uvicorn.run(app, host=config.host, port=config.port, log_level="warning")
-    except ImportError:
-        print(f"  {C.RED}uvicorn not installed. Install with: pip install uvicorn{C.RESET}")
-        print(f"  {C.GRAY}Or run directly: uvicorn entroly.proxy:app --port {config.port}{C.RESET}")
-    except KeyboardInterrupt:
-        print(f"\n  {C.GRAY}Proxy stopped.{C.RESET}")
+    """The provider proxy command is retired."""
+    print("Provider proxy transport has been removed.", file=sys.stderr)
+    return 2
 
 
 def cmd_daemon(args):
@@ -1293,7 +1069,7 @@ def cmd_daemon(args):
         dashboard_port=_port("dashboard_port", "ENTROLY_DASHBOARD_PORT", 9378),
         mcp_port=getattr(args, "mcp_port", 9379),
         host=getattr(args, "host", "127.0.0.1"),
-        enable_proxy=not getattr(args, "no_proxy", False),
+        enable_proxy=False,
         enable_mcp=not getattr(args, "no_mcp", False),
         quality=getattr(args, "quality", "balanced") or "balanced",
     )
@@ -2287,88 +2063,8 @@ def _split_wrap_agent_args(
 
 
 def _start_proxy_if_needed(port: int) -> bool:
-    """Start the proxy daemon if it isn't already listening on `port`."""
-    if _is_entroly_proxy_running(port):
-        print(f"  {C.GREEN}Proxy already running at http://localhost:{port}{C.RESET}")
-        return True
-    if not _free_port(port):
-        print(f"  {C.RED}Port {port} is occupied by a non-Entroly service.{C.RESET}")
-        print(f"  {C.GRAY}Choose another port with: entroly wrap <agent> --port <other-port>{C.RESET}\n")
-        return False
-
-    print(f"  {C.GRAY}Starting proxy on port {port}...{C.RESET}")
-    proxy_cmd = [sys.executable, "-m", "entroly.cli", "proxy", "--port", str(port)]
-    log_path: Path | None = _ENTROLY_DIR / f"wrap-proxy-{port}.log"
-    try:
-        _ENTROLY_DIR.mkdir(parents=True, exist_ok=True)
-        log_fh = log_path.open("wb")
-    except OSError:
-        log_fh = subprocess.DEVNULL
-        log_path = None
-
-    try:
-        if hasattr(log_fh, "write"):
-            log_fh.write(f"\n--- entroly wrap proxy start port={port} ---\n".encode("utf-8"))
-            log_fh.flush()
-        try:
-            proc = subprocess.Popen(proxy_cmd, stdout=log_fh, stderr=subprocess.STDOUT)
-        except OSError as e:
-            print(f"  {C.RED}Could not start proxy process:{C.RESET} {e}")
-            if log_path is not None:
-                print(f"  {C.GRAY}Proxy log: {log_path}{C.RESET}")
-            print(f"  {C.GRAY}Try: entroly proxy --port {port} in another terminal to reproduce interactively.{C.RESET}\n")
-            return False
-    finally:
-        if hasattr(log_fh, "close"):
-            log_fh.close()
-    import time as _time
-    # Poll for up to 30s (150 × 0.2s). The proxy loads a persistent index before
-    # uvicorn binds the port — on machines with large indexes this can take 10–15s.
-    for _ in range(150):
-        _time.sleep(0.2)
-        if _is_entroly_proxy_running(port):
-            print(f"  {C.GREEN}Proxy running at http://localhost:{port}{C.RESET}")
-            return True
-        if proc.poll() is not None:
-            print(f"  {C.RED}Proxy exited before becoming healthy (exit {proc.returncode}).{C.RESET}")
-            if log_path is not None:
-                print(f"  {C.GRAY}Proxy log: {log_path}{C.RESET}")
-                tail = _tail_text_file(log_path)
-                if tail:
-                    print(f"\n{tail}\n")
-            print(f"  {C.GRAY}Try: entroly proxy --port {port} in another terminal to reproduce interactively.{C.RESET}\n")
-            return False
-    print(f"  {C.RED}Proxy failed to start on port {port} within 30s.{C.RESET}")
-    if log_path is not None:
-        print(f"  {C.GRAY}Proxy log: {log_path}{C.RESET}")
-        tail = _tail_text_file(log_path)
-        if tail:
-            print(f"\n{tail}\n")
-    _stop_process_best_effort(proc)
-    print(f"  {C.GRAY}Try: entroly proxy --port {port} in another terminal to see the error.{C.RESET}\n")
+    """Never probe, spawn or connect to a provider proxy."""
     return False
-
-
-# ── Preflight + watchdog for CLI wraps (gh#44) ───────────────────────
-#
-# Some CLIs silently ignore the OPENAI_BASE_URL override we set, so the
-# proxy never sees their traffic and the dashboard stays empty — the
-# user just sees "nothing is tracked" with no explanation.
-#
-# Defense in depth, fail-open:
-#   • Preflight  — predictive. Inspects the tool's own auth/config and
-#                  prints likely causes + exact fixes BEFORE launch.
-#                  Never blocks: a wrong heuristic must not break a
-#                  working `wrap`. Read-only; never raises.
-#   • Watchdog   — empirical ground truth. Snapshots the proxy's request
-#                  counter around the session; if the agent exits having
-#                  sent the proxy zero requests, prints the remediation.
-#                  Catches every cause, including ones not enumerated.
-#
-# Codex schema verified against openai/codex source (auth.rs AuthDotJson,
-# config-reference): auth.json keys are `auth_mode` (canonical),
-# `OPENAI_API_KEY`, `tokens`; the config key is `forced_login_method`
-# (values chatgpt|api), and `model_provider` defaults to "openai".
 
 
 def _read_codex_config(codex_home: Path) -> dict:
@@ -2569,6 +2265,9 @@ def cmd_wrap(args):
 
     spec = _WRAP_AGENTS[agent]
     kind = spec.get("kind", "cli")
+    if kind != "mcp":
+        print("Provider proxy wrapping has been removed.", file=sys.stderr)
+        return 2
 
     # MCP-mode integrations don't need a project codebase nor the proxy —
     # they only patch a config file. Skip the codebase check for them.
@@ -3030,109 +2729,9 @@ def _proxy_base_url_guide(port: int) -> str:
 
 
 def cmd_go(args):
-    """Start local MCP setup, proxy, and dashboard."""
-    print(f"""
-{C.CYAN}{C.BOLD}  ⚡ Entroly Go{C.RESET} — local MCP, proxy, and dashboard setup
-""")
-
-    # Step 0: Codebase check
-    if not _check_codebase():
-        if not getattr(args, 'force', False):
-            return
-
-    # Step 1: Detect project
-    project = _detect_project_type()
-    langs = ', '.join(project['languages'])
-    fw = project.get('frameworks', [])
-    fw_str = f" + {', '.join(fw)}" if fw else ""
-    print(f"  {C.GRAY}Project:{C.RESET}  {C.BOLD}{project['name']}{C.RESET} ({langs}{fw_str})")
-
-    # Step 2: Auto-detect AI tools and write configs
-    tools = _detect_ai_tool()
-    if tools["tools"]:
-        project_dir = os.getcwd()
-        for tool in tools["tools"]:
-            try:
-                path = _write_config(tool, project_dir=project_dir)
-                print(f"  {C.GREEN}Registered MCP{C.RESET} for {tool['name']} ({path})")
-            except Exception as e:
-                print(f"  {C.YELLOW}Skipped{C.RESET} {tool['name']}: {e}")
-    else:
-        print(f"  {C.GRAY}No MCP client detected -- route API traffic to the proxy manually{C.RESET}")
-
-    # Step 3: Initialize engine + auto-index
-    from entroly.auto_index import auto_index, start_incremental_watcher
-    from entroly.proxy import create_proxy_app
-    from entroly.proxy_config import ProxyConfig, resolve_quality
-    from entroly.server import EntrolyEngine
-
-    engine = EntrolyEngine()
-    result = auto_index(engine, force=getattr(args, "force", False))
-
-    file_count = 0
-    if result["status"] == "indexed":
-        file_count = result["files_indexed"]
-        print(f"  {C.GREEN}Indexed {file_count} files ({result['total_tokens']:,} tokens) in {result['duration_s']}s{C.RESET}")
-    elif result["status"] == "skipped":
-        file_count = result.get("existing_fragments", 0)
-        print(f"  {C.GRAY}Using persistent index ({file_count} fragments){C.RESET}")
-
-    # Step 4: Smart quality recommendation
-    config = ProxyConfig.from_env()
-    recommended = _recommend_quality(project, file_count)
-    quality_val = resolve_quality(getattr(args, "quality", None) or recommended)
-    config.quality = quality_val
-    config._apply_quality_dial(quality_val)
-    if args.port:
-        config.port = args.port
-
-    print(f"  {C.CYAN}Quality:{C.RESET}  {recommended} (auto-detected for {file_count} files)")
-
-    # Start file watcher
-    start_incremental_watcher(engine)
-
-    # Warm up engine
-    engine.optimize_context(token_budget=128000, query="project overview")
-
-    # Refuse to interfere with existing services on the proxy or dashboard ports.
-    if not _free_port(config.port):
-        print(f"  {C.RED}Port {config.port} is already in use.{C.RESET}")
-        print(f"  {C.GRAY}Try: entroly go --port <other-port>{C.RESET}")
-        return
-    dashboard_port = _resolve_dashboard_port(args)
-    if not _free_port(dashboard_port):
-        _report_busy_dashboard_port(dashboard_port, "go")
-        return
-
-    # Start proxy + dashboard
-    app = create_proxy_app(engine, config)
-
-    print(f"""
-  {C.GREEN}{C.BOLD}Local services ready!{C.RESET}
-
-  {C.GREEN}Proxy:{C.RESET}      http://localhost:{config.port}
-  {C.GREEN}Dashboard:{C.RESET}  http://localhost:{dashboard_port}
-
-{_proxy_base_url_guide(config.port)}
-  {C.GRAY}Only traffic sent to this URL can be optimized; MCP registration alone does not route requests.{C.RESET}
-  {C.GRAY}After a real request, run `entroly value --json` and check provider_path.requests_observed.{C.RESET}
-  {C.GRAY}Press Ctrl+C to stop.{C.RESET}
-""")
-
-    # Auto-open dashboard
-    try:
-        import webbrowser
-        webbrowser.open(f"http://localhost:{dashboard_port}")
-    except Exception:
-        pass
-
-    try:
-        import uvicorn
-        uvicorn.run(app, host=config.host, port=config.port, log_level="warning")
-    except ImportError:
-        print(f"  {C.RED}uvicorn not installed. Install with: pip install uvicorn{C.RESET}")
-    except KeyboardInterrupt:
-        print(f"\n  {C.GRAY}Entroly stopped.{C.RESET}")
+    """The former combined proxy setup command is retired."""
+    print("Provider proxy setup has been removed.", file=sys.stderr)
+    return 2
 
 
 def cmd_demo(args):
@@ -6930,6 +6529,8 @@ def main():
         wrap_agent_names=_wrap_agent_names,
     )
     args = parser.parse_args()
+    if args.command in {"proxy", "go"}:
+        raise SystemExit("Provider proxy transport has been removed")
 
     # First-run output would corrupt the stdio JSON-RPC stream used by an
     # attached MCP server, so the internal serve action stays protocol-clean.
