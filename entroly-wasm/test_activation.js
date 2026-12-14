@@ -6,7 +6,6 @@ const path = require('path');
 const { spawn, execFileSync } = require('child_process');
 
 const {
-  ACTIVE_FRESHNESS_SECONDS,
   activationStatus,
   formatSelectedFragments,
   parseHookInput,
@@ -42,7 +41,6 @@ async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'entroly-activation-test-'));
   const project = path.join(root, 'project');
   const state = path.join(root, 'state');
-  const staleState = path.join(root, 'stale-state');
   const concurrentState = path.join(root, 'concurrent-state');
   fs.mkdirSync(path.join(project, 'src'), { recursive: true });
   fs.writeFileSync(
@@ -115,76 +113,19 @@ async function main() {
   assert.match(fake.hookSpecificOutput.additionalContext, /status: activated/);
   assert.match(fake.hookSpecificOutput.additionalContext, /src\/auth\.js/);
 
-  // Read every receipt without relying on a platform-specific recursive entry type.
-  const receiptFiles = [];
-  const collect = directory => {
-    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-      const absolute = path.join(directory, entry.name);
-      if (entry.isDirectory()) collect(absolute);
-      else if (entry.name.endsWith('.json')) receiptFiles.push(absolute);
-    }
-  };
-  receiptFiles.length = 0;
-  collect(state);
-  const persisted = receiptFiles.map(file => fs.readFileSync(file, 'utf8')).join('\n');
-  assert(!persisted.includes(prompt), 'raw prompt must not be persisted');
-  assert(!persisted.includes(session), 'raw session id must not be persisted');
-  assert.match(persisted, /"prompt_persisted": false/);
+  assert(!fs.existsSync(state), 'hook must not create state');
+  assert.doesNotMatch(fake.hookSpecificOutput.additionalContext, /activation_id|prompt_sha256|session_fingerprint/);
+  assert(!fake.hookSpecificOutput.additionalContext.includes(prompt));
+  assert(!fake.hookSpecificOutput.additionalContext.includes(session));
+  assert.strictEqual(activationStatus(project, state).state, 'unobserved');
 
-  // Distinct POSIX workspaces must not share activation receipts.
-  const caseVariant = path.join(root, 'Project');
-  if (process.platform !== 'win32' && !fs.existsSync(caseVariant)) {
-    fs.mkdirSync(caseVariant);
-    const legacyPath = fs.realpathSync(caseVariant).replace(/\\/g, '/').toLowerCase();
-    const legacyKey = crypto.createHash('sha256').update(legacyPath).digest('hex').slice(0, 16);
-    const legacyEvents = path.join(state, legacyKey, 'events');
-    fs.mkdirSync(legacyEvents, { recursive: true });
-    fs.writeFileSync(
-      path.join(legacyEvents, 'legacy.json'),
-      JSON.stringify({ source_root: fs.realpathSync(caseVariant) }),
-    );
-
-    const first = activationStatus(project, state);
-    const second = activationStatus(caseVariant, state);
-    assert.notStrictEqual(first.project_fingerprint, legacyKey);
-    assert.notStrictEqual(second.project_fingerprint, legacyKey);
-    assert.notStrictEqual(first.project_fingerprint, second.project_fingerprint);
-    assert.strictEqual(first.activation_events, 1);
-    assert.strictEqual(second.activation_events, 0);
-  }
-  if (process.platform !== 'win32') {
-    const literal = path.join(root, 'a\\b');
-    const nested = path.join(root, 'a', 'b');
-    fs.mkdirSync(literal);
-    fs.mkdirSync(nested, { recursive: true });
-    assert.notStrictEqual(
-      activationStatus(literal, state).project_fingerprint,
-      activationStatus(nested, state).project_fingerprint,
-    );
-  }
-
-  const stale = runHook(payload, {
-    host: 'codex',
-    stateDir: staleState,
-    selector: () => ({
-      status: 'activated', sources: ['src/auth.js'], context: 'safe',
-      selectedTokens: 1, nativeEngine: true, detail: '',
-    }),
-  });
-  assert(stale.hookSpecificOutput.additionalContext.includes('status: activated'));
-  const staleReceipts = [];
-  const collectStale = directory => {
-    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-      const absolute = path.join(directory, entry.name);
-      if (entry.isDirectory()) collectStale(absolute);
-      else if (entry.name.endsWith('.json')) staleReceipts.push(absolute);
-    }
-  };
-  collectStale(staleState);
-  const staleReceipt = JSON.parse(fs.readFileSync(staleReceipts[0], 'utf8'));
-  staleReceipt.recorded_at_unix -= ACTIVE_FRESHNESS_SECONDS + 60;
-  fs.writeFileSync(staleReceipts[0], JSON.stringify(staleReceipt));
-  assert.strictEqual(activationStatus(project, staleState).state, 'stale');
+  // Existing historical files must be ignored, not replayed or changed.
+  fs.mkdirSync(state);
+  const legacy = path.join(state, 'legacy.json');
+  const old = JSON.stringify({prompt: 'synthetic old prompt', status: 'activated'});
+  fs.writeFileSync(legacy, old);
+  assert.strictEqual(activationStatus(project, state).activation_events, 0);
+  assert.strictEqual(fs.readFileSync(legacy, 'utf8'), old);
 
   process.env.ENTROLY_DIR = state;
   const real = runHook({ ...payload, prompt: 'Fix token authentication in src auth' }, {
@@ -195,12 +136,14 @@ async function main() {
   assert.match(real.hookSpecificOutput.additionalContext, /<entroly-evidence/);
   assert.match(real.hookSpecificOutput.additionalContext, /src\/auth\.js/);
 
-  fs.appendFileSync(path.join(project, 'src', 'auth.js'), '// invalidate cache\n');
+  fs.appendFileSync(path.join(project, 'src', 'auth.js'), '// fresh evidence on next call\n');
   const refreshed = runHook({ ...payload, prompt: 'Review token authentication' }, {
     host: 'codex',
     stateDir: state,
   });
   assert.match(refreshed.hookSpecificOutput.additionalContext, /status: activated/);
+  assert.deepStrictEqual(fs.readdirSync(state), ['legacy.json']);
+  assert.strictEqual(fs.readFileSync(legacy, 'utf8'), old);
 
   const cliPath = path.join(__dirname, 'js', 'cli.js');
   const concurrentPayload = { ...payload, prompt: 'Locate token authentication' };
@@ -214,8 +157,9 @@ async function main() {
     assert.strictEqual(parsed.hookSpecificOutput.hookEventName, 'UserPromptSubmit');
   }
   const concurrentStatus = activationStatus(project, path.join(concurrentState, 'activation'));
-  assert.strictEqual(concurrentStatus.activation_events, 4);
-  assert(concurrentStatus.effective_activation_events >= 1);
+  assert.strictEqual(concurrentStatus.activation_events, 0);
+  assert.strictEqual(concurrentStatus.effective_activation_events, 0);
+  assert(!fs.existsSync(concurrentState), 'concurrent calls must not create state');
 
   const invalid = await invokeCli(cliPath, '{not-json', concurrentEnv);
   assert.strictEqual(invalid.code, 0);

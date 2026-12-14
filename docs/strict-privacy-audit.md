@@ -104,3 +104,10 @@ functions with explicit ordered numeric samples; no learned profile is retained
 by those functions. The former background dreaming loop is replaced by a pure
 caller-invoked numerical cycle. Other runtime state, including Python learning
 paths, remains subject to review.
+
+Node/WASM activation now builds a fresh in-process index per invocation. Its
+lock files, persistent cache, index metadata, activation receipts and prompt/
+session fingerprints have been removed. Status explicitly reports unobserved,
+not a fabricated active history. Existing state files are ignored. Project
+source indexing remains a local read path; Python activation and other runtime
+stores remain blockers.
