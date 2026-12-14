@@ -15,7 +15,7 @@ kept and omitted; provider usage shows input, output, cache reads, and cache
 writes. Both help you investigate a bill without treating every removed token
 as a full-price saving.
 
-**9,469 of 9,469 omitted code chunks recovered byte for byte.** We tested the
+**Historical Entroly 1.0.93 result: 9,469 of 9,469 omitted code chunks recovered byte for byte.** We tested the
 native SDK on 340 files from this repository with a 256-token budget per
 file. Recovery used known chunk IDs and a local store about 5.1 times the
 source size. [Rerun the test](docs/benchmarks/source-recovery.md) or inspect the
@@ -571,10 +571,9 @@ reviewer's model identity or prove the verdict correct. This flow currently
 requires shared local state. A customer-hosted multi-machine service, identity
 policy, and audit administration are separate enterprise work.
 
-The MCP path is provider-neutral: the host can use OpenAI, Anthropic, Google,
-Mistral, DeepSeek, Kimi, GLM, or a local model. There is no separate plugin
-marketplace for each model provider; the host's MCP or extension contract is
-the integration boundary.
+The documented model-provider focus is Anthropic, Google (Gemini), and OpenAI.
+The MCP path is provider-neutral: the host's MCP or extension contract is the
+integration boundary, not a separate plugin marketplace for each model provider.
 
 | Agent / platform | Path | Status |
 |---|---|---|
@@ -590,12 +589,11 @@ the integration boundary.
 | Cortex Code | SDK/library boundary only | Not validated as a wrap target |
 | Aider, OpenCode, and 30+ more | Session-scoped OpenAI-compatible proxy | One command |
 
-Hook enforcement belongs to the host, so it is independent of whether that
-host runs an OpenAI, Anthropic, Gemini, Kimi, DeepSeek, Mistral, or GLM model.
+Hook enforcement belongs to the host, independent of the model provider.
 Status describes integration depth, not a savings guarantee. Provider-observed
 savings require requests to traverse an Entroly proxy route. Entroly does not claim interception of GitHub-hosted subscription inference on Copilot's native path. Full compatibility matrix: **[docs/agent-compatibility.md](docs/agent-compatibility.md)**.
 
-Entroly carries verified metadata for current models from OpenAI, Anthropic, Google, Meta, and others. It auto-discovers local Ollama models. Model-specific details: **[docs/DETAILS.md](docs/DETAILS.md)**.
+For model-specific details, including Anthropic, Google, and OpenAI metadata, see **[docs/DETAILS.md](docs/DETAILS.md)**.
 
 ---
 ## When to use it · when to skip it

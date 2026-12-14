@@ -1,5 +1,7 @@
 # Can you get back the code your agent didn't see?
 
+> Historical benchmark of release 1.0.93. This protocol depends on a temporary recovery store; it is not evidence for the zero-retention implementation under development in #690. Do not enable historical storage to reproduce this measurement on the privacy-remediation branch.
+
 We gave Entroly 1.0.93 a 256-token selection budget per file, saved the
 receipt and recovery bundle, then asked for every omitted chunk by ID. For
 each response we compared the returned bytes with the original Git blob.
