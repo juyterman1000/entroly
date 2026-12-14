@@ -111,3 +111,13 @@ session fingerprints have been removed. Status explicitly reports unobserved,
 not a fabricated active history. Existing state files are ignored. Project
 source indexing remains a local read path; Python activation and other runtime
 stores remain blockers.
+
+The Python checkpoint manager's disk reads, writes, file locks, identity generation,
+peer merging and retention scans are removed. Legacy checkpoint entry points fail
+closed or return no historical records; the MCP checkpoint/resume tools and shutdown
+checkpoint write are removed. Python engine warm-start index I/O is removed even
+when an old configuration requests it. Reconciliation duplicate/freshness metadata
+is now scoped to the live engine object, not persisted, and does not cross instances.
+The engine no longer initializes long-term memory automatically. This does not
+remove separate recovery stores, explicit native persistence APIs, or other Python
+integration storage. Per-engine transient state still needs lifecycle isolation testing.

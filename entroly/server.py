@@ -2403,77 +2403,6 @@ def create_mcp_server(
             return json.dumps({"status": "error", "reason": str(exc)}, indent=2)
 
     @mcp.tool()
-    def checkpoint_state(
-        task_description: str = "",
-        current_step: str = "",
-        decisions: list[str] | None = None,
-        modified_files: list[str] | None = None,
-        project: str = "",
-    ) -> str:
-        """Save state plus explicit decisions needed for safe continuation."""
-        metadata: dict[str, Any] = {}
-        if task_description:
-            metadata["task"] = task_description
-        if current_step:
-            metadata["step"] = current_step
-        if decisions:
-            metadata["decisions"] = decisions
-        if modified_files:
-            metadata["modified_files"] = modified_files
-        if project:
-            metadata["project"] = project
-
-        path = engine.checkpoint(metadata)
-        return json.dumps({
-            "status": "checkpoint_saved",
-            "path": path,
-        }, indent=2)
-
-    @mcp.tool()
-    def resume_state(
-        query: Annotated[
-            str,
-            Field(description="Optional task terms used to select the most relevant checkpoint; empty loads the latest checkpoint."),
-        ] = "",
-        project: Annotated[
-            str,
-            Field(description="Optional project path or identifier used to scope relevance matching."),
-        ] = "",
-    ) -> str:
-        """Restore a local checkpoint into the current engine and return continuity metadata.
-
-        Use this after a restart or context loss when prior task state should be
-        restored. Supplying ``query`` selects a relevant checkpoint; leaving it
-        empty loads the latest checkpoint. ``project`` narrows relevance
-        matching. The tool changes in-memory Entroly state and reads the local
-        checkpoint store, but does not edit source files or call a model. It
-        returns ``resumed``, ``no_checkpoint_found``, or
-        ``no_relevant_checkpoint_found`` with bounded metadata and recovery
-        context.
-
-        Use ``checkpoint_state`` to create a checkpoint and ``recall_relevant``
-        when you only need read-only fragment search without restoring state.
-
-        Args:
-            query: Optional task description or terms for relevance matching.
-            project: Optional project scope for relevance matching.
-        """
-        result = engine.resume(query=query, project=project)
-
-        # A checkpoint carries what the previous agent chose to write down.
-        # This carries what it actually did -- files touched, commands run,
-        # what failed -- ranked against the same query. It rides on
-        # resume_state rather than arriving as a new tool, because a capability
-        # behind a flag or an unfamiliar name has no users.
-        try:
-            from .session_journal import recall as _recall_work
-
-            result["recent_work"] = _recall_work(query, limit=8).as_dict()
-        except Exception:
-            result["recent_work"] = {"reason": "journal_unavailable"}
-        return json.dumps(result, indent=2)
-
-    @mcp.tool()
     def prefetch_related(
         file_path: str,
         source_content: str = "",
@@ -5421,12 +5350,7 @@ def main():
         if engine is None or shutdown["persisted"]:
             return
         shutdown["persisted"] = True
-        logger.info("Shutdown signal received -- persisting state...")
-        try:
-            engine.checkpoint()
-            logger.info("State persisted successfully")
-        except Exception as e:
-            logger.warning(f"Failed to persist state on shutdown: {e}")
+        logger.info("Shutdown signal received; no checkpoint is written")
 
     stopping = threading.Lock()
 

@@ -14,7 +14,7 @@ LPI (Lazy Progressive Index):
 
 from __future__ import annotations
 
-import json
+import copy
 import logging
 import os
 import signal
@@ -800,13 +800,6 @@ def _export_file_fragments(engine: EntrolyEngine) -> dict[str, list[dict]]:
 _DUPLICATE_LEDGER_SCHEMA_VERSION = 2
 
 
-def _duplicate_ledger_path(engine: EntrolyEngine) -> Path | None:
-    checkpoint_dir = getattr(getattr(engine, "config", None), "checkpoint_dir", None)
-    if not checkpoint_dir:
-        return None
-    return Path(checkpoint_dir) / "reconcile_duplicates.json"
-
-
 def _valid_sha256(value: object) -> bool:
     return (
         isinstance(value, str)
@@ -816,97 +809,17 @@ def _valid_sha256(value: object) -> bool:
 
 
 def _load_duplicate_ledger(engine: EntrolyEngine) -> dict[str, dict[str, str]]:
-    """Load duplicate entries that identify their live representative fragment."""
-    path = _duplicate_ledger_path(engine)
-    if path is None or not path.exists():
-        return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        logger.warning("Ignoring unreadable duplicate ledger %s: %s", path, exc)
-        return {}
-    if not isinstance(data, dict):
-        logger.warning("Ignoring malformed duplicate ledger %s", path)
-        return {}
-    if data.get("schema_version") != _DUPLICATE_LEDGER_SCHEMA_VERSION:
-        # Version 1 stored only source -> digest. It could not prove that the
-        # canonical fragment still existed, so trusting it could silently omit
-        # the only surviving copy of a file. Fail open and rebuild it.
-        logger.info(
-            "Ignoring legacy duplicate ledger %s; entries will be revalidated",
-            path,
-        )
-        return {}
-    entries = data.get("entries")
-    if not isinstance(entries, dict):
-        logger.warning("Ignoring malformed duplicate ledger entries in %s", path)
-        return {}
-
-    validated: dict[str, dict[str, str]] = {}
-    for source, entry in entries.items():
-        if not isinstance(source, str) or not source.startswith("file:"):
-            continue
-        if not isinstance(entry, dict):
-            continue
-        content_sha256 = entry.get("content_sha256")
-        representative_id = entry.get("representative_fragment_id")
-        if not _valid_sha256(content_sha256):
-            continue
-        if not isinstance(representative_id, str) or not representative_id:
-            continue
-        validated[source] = {
-            "content_sha256": content_sha256,
-            "representative_fragment_id": representative_id,
-        }
-    return validated
+    """Return only the current engine's in-process reconciliation metadata."""
+    return copy.deepcopy(getattr(engine, "_transient_duplicate_ledger", {}))
 
 
 def _save_duplicate_ledger(
     engine: EntrolyEngine,
     ledger: dict[str, dict[str, str]],
 ) -> dict[str, object]:
-    """Persist the duplicate ledger atomically and report the outcome."""
-    path = _duplicate_ledger_path(engine)
-    if path is None:
-        return {"status": "disabled"}
-    tmp_path: Path | None = None
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            "schema_version": _DUPLICATE_LEDGER_SCHEMA_VERSION,
-            "entries": ledger,
-        }
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as tmp:
-            json.dump(payload, tmp, sort_keys=True, separators=(",", ":"))
-            tmp.flush()
-            os.fsync(tmp.fileno())
-            tmp_path = Path(tmp.name)
-        os.replace(tmp_path, path)
-        tmp_path = None
-        return {
-            "status": "persisted",
-            "entries": len(ledger),
-            "schema_version": _DUPLICATE_LEDGER_SCHEMA_VERSION,
-        }
-    except OSError as exc:
-        logger.warning("Failed to persist duplicate ledger %s: %s", path, exc)
-        return {
-            "status": "error",
-            "error": f"{type(exc).__name__}: {exc}",
-        }
-    finally:
-        if tmp_path is not None:
-            try:
-                tmp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
+    engine._transient_duplicate_ledger = copy.deepcopy(ledger)
+    return {"status": "transient", "entries": len(ledger),
+            "schema_version": _DUPLICATE_LEDGER_SCHEMA_VERSION}
 
 
 def _fragments_by_id(
@@ -988,14 +901,6 @@ def _ledger_representative_is_live(
 # prove freshness rather than fail to disprove it. `method` in the report says
 # which one ran, so a caller is never left guessing how strong the claim is.
 _FRESHNESS_LEDGER_SCHEMA_VERSION = 1
-_FRESHNESS_LEDGER_NAME = "index_freshness.json"
-
-
-def _freshness_ledger_path(engine: EntrolyEngine) -> Path | None:
-    checkpoint_dir = getattr(getattr(engine, "config", None), "checkpoint_dir", None)
-    if not checkpoint_dir:
-        return None
-    return Path(checkpoint_dir) / _FRESHNESS_LEDGER_NAME
 
 
 def _stat_signature(
@@ -1057,60 +962,10 @@ def _valid_signature_entry(entry: object) -> bool:
 def _load_freshness_ledger(
     engine: EntrolyEngine,
 ) -> tuple[dict[str, dict[str, object]], dict[str, object]]:
-    """Load recorded ingest signatures and say whether the record is usable.
-
-    The metadata never reports a usable record it does not have. An absent,
-    corrupt or wrong-schema ledger yields ``{}`` with a status that is not
-    ``"loaded"``, which `index_freshness` turns into ``"unavailable"`` instead
-    of an empty, reassuring "nothing is stale".
-    """
-    path = _freshness_ledger_path(engine)
-    if path is None:
-        return {}, {"status": "disabled", "reason": "no_state_directory"}
-    if not path.exists():
-        return {}, {"status": "missing", "reason": "never_recorded", "path": str(path)}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        return {}, {
-            "status": "unreadable",
-            "reason": f"{type(exc).__name__}: {exc}",
-            "path": str(path),
-        }
-    if not isinstance(data, dict):
-        return {}, {"status": "unreadable", "reason": "not_an_object", "path": str(path)}
-    if data.get("schema_version") != _FRESHNESS_LEDGER_SCHEMA_VERSION:
-        return {}, {
-            "status": "schema_mismatch",
-            "reason": f"found {data.get('schema_version')!r}",
-            "path": str(path),
-        }
-    raw_entries = data.get("entries")
-    if not isinstance(raw_entries, dict):
-        return {}, {"status": "unreadable", "reason": "malformed_entries", "path": str(path)}
-
-    entries: dict[str, dict[str, object]] = {}
-    dropped = 0
-    for rel_path, entry in raw_entries.items():
-        if not isinstance(rel_path, str) or not rel_path:
-            dropped += 1
-            continue
-        if not _valid_signature_entry(entry):
-            dropped += 1
-            continue
-        entries[rel_path] = dict(entry)
-
-    coverage = data.get("coverage")
-    meta: dict[str, object] = {
-        "status": "loaded",
-        "path": str(path),
-        "recorded_at": data.get("recorded_at"),
-        "project_dir": data.get("project_dir"),
-        "entries": len(entries),
-        "malformed_entries_dropped": dropped,
-        "coverage": coverage if isinstance(coverage, dict) else {"status": "unknown"},
-    }
-    return entries, meta
+    record = getattr(engine, "_transient_freshness_ledger", None)
+    if record is None:
+        return {}, {"status": "missing", "reason": "no_current_engine_record"}
+    return copy.deepcopy(record)
 
 
 def _save_freshness_ledger(
@@ -1120,49 +975,14 @@ def _save_freshness_ledger(
     project_dir: str,
     coverage: dict[str, object],
 ) -> dict[str, object]:
-    """Persist the freshness ledger atomically and report the outcome."""
-    path = _freshness_ledger_path(engine)
-    if path is None:
-        return {"status": "disabled", "reason": "no_state_directory"}
-    tmp_path: Path | None = None
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
+    meta = {"status": "loaded", "recorded_at": time.time(),
+            "project_dir": project_dir, "entries": len(entries),
+            "malformed_entries_dropped": 0, "coverage": copy.deepcopy(coverage),
+            "storage": "transient"}
+    engine._transient_freshness_ledger = (copy.deepcopy(entries), meta)
+    return {"status": "transient", "entries": len(entries),
             "schema_version": _FRESHNESS_LEDGER_SCHEMA_VERSION,
-            "project_dir": project_dir,
-            "recorded_at": time.time(),
-            "coverage": coverage,
-            "entries": entries,
-        }
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as tmp:
-            json.dump(payload, tmp, sort_keys=True, separators=(",", ":"))
-            tmp.flush()
-            os.fsync(tmp.fileno())
-            tmp_path = Path(tmp.name)
-        os.replace(tmp_path, path)
-        tmp_path = None
-        return {
-            "status": "persisted",
-            "entries": len(entries),
-            "schema_version": _FRESHNESS_LEDGER_SCHEMA_VERSION,
-            "coverage": coverage,
-        }
-    except OSError as exc:
-        logger.warning("Failed to persist index freshness ledger %s: %s", path, exc)
-        return {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
-    finally:
-        if tmp_path is not None:
-            try:
-                tmp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
+            "coverage": copy.deepcopy(coverage)}
 
 
 def _signature_entry(

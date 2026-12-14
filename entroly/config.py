@@ -222,24 +222,14 @@ class EntrolyConfig:
     """Maximum fragments to pre-fetch per symbol lookup."""
 
     # ── Checkpoint ──────────────────────────────────────────────────────
-    checkpoint_dir: Path = field(default_factory=lambda: _project_checkpoint_dir())
-    """Directory for persisting checkpoint state (project-isolated)."""
+    checkpoint_dir: Path = field(default_factory=lambda: _project_checkpoint_dir(read_only=True))
+    """Legacy state path used by other integrations; the engine does not persist checkpoints."""
 
-    auto_checkpoint_interval: int = 5
-    """Auto-checkpoint every N tool calls."""
+    auto_checkpoint_interval: int = 0
+    """Deprecated compatibility argument; automatic checkpoints are removed."""
 
-    use_persistent_index: bool = True
-    """Controls the shared warm-start index at `<checkpoint_dir>/index.json.gz`.
-
-    When True (production default), EntrolyEngine loads the index on construction
-    and writes back on every auto-checkpoint so subsequent sessions warm-start
-    instantly.
-
-    When False, the engine neither reads nor writes the shared index — it is
-    fully ephemeral. Use this for isolated engines (tests, probes, multi-tenant
-    workers, anything where state from another session would contaminate
-    results, or where saving could corrupt another caller's state).
-    """
+    use_persistent_index: bool = False
+    """Deprecated compatibility flag; the engine no longer loads or saves an index."""
 
     # ── Server ──────────────────────────────────────────────────────────
     server_name: str = "entroly"
