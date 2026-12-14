@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import contextvars
 import re
 import threading
-from collections import OrderedDict
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any, Iterable, Mapping
@@ -145,219 +143,41 @@ class AttributionState:
             return True
 
 
-CURRENT_ATTRIBUTION: contextvars.ContextVar[AttributionState | None] = contextvars.ContextVar(
-    "entroly_value_attribution", default=None
-)
-_LOCK = threading.RLock()
-_ACTIVE: dict[str, AttributionState] = {}
-_META: OrderedDict[str, dict[str, Any]] = OrderedDict()
-
-
-def remember_active(state: AttributionState) -> None:
-    with _LOCK:
-        _ACTIVE[state.request_id] = state
-
-
-def active_state(request_id: str) -> AttributionState | None:
-    with _LOCK:
-        return _ACTIVE.get(str(request_id or ""))
-
-
-def forget_active(request_id: str) -> None:
-    with _LOCK:
-        _ACTIVE.pop(str(request_id or ""), None)
-
-
-def remember_receipt_meta(receipt_id: str, meta: Mapping[str, Any]) -> None:
-    key = str(receipt_id or "")
-    if not key:
-        return
-    with _LOCK:
-        _META[key] = dict(meta)
-        _META.move_to_end(key)
-        while len(_META) > _MAX_META:
-            _META.popitem(last=False)
-
-
-def receipt_meta(receipt_id: str) -> dict[str, Any]:
-    with _LOCK:
-        return dict(_META.get(str(receipt_id or ""), {}))
-
-
-def clear_attribution_state() -> None:
-    with _LOCK:
-        _ACTIVE.clear()
-        _META.clear()
-
-
-def record_internal(
-    source: object,
-    *,
-    tier: ValueTier,
-    role: AccountingRole,
-    tokens: int = 0,
-    micro_usd: int | None = None,
-    evidence_source: EvidenceSource = EvidenceSource.LOCAL_OBSERVATION,
-    headline_included: bool = False,
-    details: Mapping[str, Any] | None = None,
-    state: AttributionState | None = None,
-    replace_headline: bool = False,
-) -> bool:
-    target = state or CURRENT_ATTRIBUTION.get()
-    if target is None:
-        return False
-    try:
-        item = ValueContribution(
-            _name(source), tier, role, tokens, micro_usd,
-            evidence_source, headline_included, details or {}
-        )
-    except (TypeError, ValueError, OverflowError):
-        return False
-    return target.add(item, replace_headline=replace_headline)
-
-
-def set_canonical_context_delta(state: AttributionState, tokens: int) -> None:
-    record_internal(
-        "context_optimization", tier=ValueTier.MEASURED,
-        role=AccountingRole.ADDITIVE, tokens=max(0, int(tokens or 0)),
-        headline_included=True, state=state, replace_headline=True,
-    )
-
-
-def record_value_contribution(
-    source: object, *, tokens: int = 0, micro_usd: int | None = None,
-    tier: str = "estimated", details: Mapping[str, Any] | None = None,
-) -> bool:
-    """Public seam: callers cannot self-promote to measured/headline value."""
-    safe = ValueTier.OPPORTUNITY if str(tier).lower() == "opportunity" else ValueTier.ESTIMATED
-    return record_internal(
-        source, tier=safe, role=AccountingRole.EXPLANATORY,
-        tokens=max(0, int(tokens or 0)), micro_usd=micro_usd,
-        evidence_source=EvidenceSource.MODELLED, details=details,
-    )
-
-
-def _measured(source: str, tokens: int, **details: Any) -> None:
-    if tokens > 0:
-        record_internal(
-            source, tier=ValueTier.MEASURED, role=AccountingRole.EXPLANATORY,
-            tokens=tokens, details=details,
-        )
-
-
-def record_tool_schema_deferral(
-    tokens: int,
-    *,
-    schemas_before: int,
-    schemas_after: int,
-) -> bool:
-    """Record an outbound, explicitly requested schema reduction.
-
-    This row explains part of the canonical whole-request token delta. It is
-    deliberately non-headline so projection layers cannot add it twice.
-    """
-
-    if int(tokens or 0) <= 0:
-        return False
-    return record_internal(
-        "tool_schema_deferral",
-        tier=ValueTier.MEASURED,
-        role=AccountingRole.EXPLANATORY,
-        tokens=max(0, int(tokens)),
-        details={
-            "schemas_before": max(0, int(schemas_before)),
-            "schemas_after": max(0, int(schemas_after)),
-        },
-    )
-
-
-def _install_observers() -> None:
-    """Observe existing optimizer/provider accounting without changing policy."""
-    try:
-        from . import proxy as proxy_module, proxy_transform
-        from .session_rescue import SessionRescueController
-    except Exception:
-        return
-
-    current = proxy_transform.compress_tool_messages
-    if not hasattr(current, "__entroly_value_observer_original__"):
-        original = current
-        def tool(*args: Any, **kwargs: Any):
-            messages, saved = original(*args, **kwargs)
-            _measured("tool_output_compression", max(0, int(saved or 0)))
-            return messages, saved
-        tool.__entroly_value_observer_original__ = original
-        proxy_transform.compress_tool_messages = tool
-
-    current_conv = proxy_module.compress_conversation_messages
-    if not hasattr(current_conv, "__entroly_value_observer_original__"):
-        original_conv = current_conv
-        def conversation(messages: list[dict], *args: Any, **kwargs: Any):
-            before = proxy_module._estimate_message_tokens(messages)
-            result = original_conv(messages, *args, **kwargs)
-            _measured("conversation_compression", max(0, before - proxy_module._estimate_message_tokens(result)))
-            return result
-        conversation.__entroly_value_observer_original__ = original_conv
-        proxy_module.compress_conversation_messages = conversation
-
-    current_rescue = SessionRescueController.rescue
-    if not hasattr(current_rescue, "__entroly_value_observer_original__"):
-        original_rescue = current_rescue
-        def rescue(self: Any, *args: Any, **kwargs: Any):
-            result = original_rescue(self, *args, **kwargs)
-            _measured(
-                "session_rescue", max(0, int(getattr(result, "tokens_saved", 0) or 0)),
-                recovery_receipts=len(getattr(result, "recovery_receipts", ()) or ()),
-                blocked=bool(getattr(result, "blocked", False)),
-            )
-            return result
-        rescue.__entroly_value_observer_original__ = original_rescue
-        SessionRescueController.rescue = rescue
-
-def _value_module():
-    from . import proxy_traffic_value
-    return proxy_traffic_value
-
-
-def _record_session_receipt(receipt: Any) -> bool:
-    return _value_module()._record_session_receipt(receipt)
-
-
-def _record_with_session(receipt: Any, *, tracker: Any | None = None) -> bool:
-    return _value_module().record_traffic_value_receipt(receipt, tracker=tracker)
-
-
-def _session_rollup(*, now: float | None = None) -> dict[str, Any]:
-    return _value_module()._session_rollup(now=now)
-
-
-def _snapshot_with_session(tracker: Any | None = None, *, today: Any | None = None, now: float | None = None) -> dict[str, Any]:
-    return _value_module().build_traffic_value_snapshot(tracker, today=today, now=now)
-
-
-def _reset_session_state_for_tests(*, started_at: float | None = None) -> None:
-    _value_module()._reset_session_state_for_tests(started_at=started_at)
-    clear_attribution_state()
-
-
-def install_session_value() -> None:
-    _install_observers()
-
-
-_install_observers()
-try:
-    from . import proxy_value_projection as _proxy_value_projection  # noqa: F401
-except ImportError:
+# Explicit numerical contributions may be aggregated by their caller. No
+# observer, implicit context, global request map, or receipt history is retained.
+def remember_active(*args: Any, **kwargs: Any) -> None:
     pass
 
+forget_active = remember_active
+remember_receipt_meta = remember_active
+clear_attribution_state = remember_active
+install_session_value = remember_active
 
-__all__ = [
-    "ATTRIBUTION_SCHEMA", "AccountingRole", "AttributionState",
-    "CURRENT_ATTRIBUTION", "EvidenceSource", "ValueContribution", "ValueTier",
-    "active_state", "aggregate_contributions", "clear_attribution_state",
-    "forget_active", "receipt_meta", "record_internal", "record_tool_schema_deferral",
-    "record_value_contribution", "remember_active", "remember_receipt_meta",
-    "set_canonical_context_delta",
-    "_record_session_receipt", "_record_with_session", "_reset_session_state_for_tests",
-    "_session_rollup", "_snapshot_with_session", "install_session_value",
-]
+def active_state(*args: Any, **kwargs: Any) -> None:
+    return None
+
+def receipt_meta(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return {}
+
+def record_internal(*args: Any, **kwargs: Any) -> bool:
+    return False
+
+record_value_contribution = record_internal
+record_tool_schema_deferral = record_internal
+
+def set_canonical_context_delta(state: AttributionState, tokens: int) -> None:
+    # This operation acts on the explicit caller-owned object only.
+    state.add(ValueContribution("context_optimization", ValueTier.MEASURED,
+              AccountingRole.ADDITIVE, max(0, int(tokens)), headline_included=True),
+              replace_headline=True)
+
+def _record_session_receipt(*args: Any, **kwargs: Any) -> bool:
+    return False
+
+_record_with_session = _record_session_receipt
+
+def _session_rollup(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return {"status": "removed", "measurement_available": False}
+
+_snapshot_with_session = _session_rollup
+_reset_session_state_for_tests = remember_active
