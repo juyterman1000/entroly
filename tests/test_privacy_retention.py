@@ -26,7 +26,7 @@ def test_retention_days_parsing(monkeypatch):
     assert priv.retention_days() == 30
 
 
-def test_activity_jsonl_pruned_by_retention(tmp_path: Path, monkeypatch):
+def test_activity_jsonl_is_neither_consumed_nor_pruned(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("ENTROLY_DIR", str(tmp_path))
     monkeypatch.setenv("ENTROLY_RETENTION_DAYS", "7")
 
@@ -42,6 +42,8 @@ def test_activity_jsonl_pruned_by_retention(tmp_path: Path, monkeypatch):
     importlib.reload(vt)
     t = vt.ValueTracker(tmp_path)
     rows = t.get_activity(50)
-    assert len(rows) == 1
-    assert rows[0]["summary"] == "new"
+    assert rows == []
+    assert (tmp_path / "activity.jsonl").read_text(encoding="utf-8").splitlines() == [
+        json.dumps(old), json.dumps(new)
+    ]
 
