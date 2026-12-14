@@ -1148,6 +1148,7 @@ def create_mcp_server(
     def optimize_context(
         token_budget: int = 128000,
         query: str = "",
+        full_diagnostics: bool = False,
     ) -> str:
         """Select a high-value context subset for a token budget.
 
@@ -1170,6 +1171,8 @@ def create_mcp_server(
         Args:
             token_budget: Maximum tokens allowed (default: 128K)
             query: Current query/task for semantic relevance scoring (can be vague)
+            full_diagnostics: Include optional diagnostics on this call; omitted
+                diagnostics are not retained or exactly recoverable later.
         """
         nonlocal _last_opt_ctx
         engine._turn_counter += 1
@@ -1672,15 +1675,11 @@ def create_mcp_server(
             query=query, token_budget=token_budget,
         )
 
-        # Agents pay for the receipt on every call, and the receipt is not
-        # cacheable the way the tool catalog is. Measured on a call that
-        # selected zero fragments: 1,967 tokens across 34 keys, one of which
-        # was the answer. Under the public profile -- the one every agent
-        # install manifest already sets -- the diagnostics move into the
-        # content-addressed store and are replaced by a redeemable handle.
-        # The full profile, which is what the SDK, proxy and library callers
-        # get, is returned untouched.
-        result = apply_response_profile(result, profile=_mcp_profile_name())
+        # Public projection omits known optional diagnostics without a store.
+        # Full diagnostics must be requested on the original invocation.
+        result = apply_response_profile(
+            result, profile="full" if full_diagnostics else _mcp_profile_name(),
+        )
 
         # Pretty-printing costs 17% of the payload in indentation that no agent
         # reads. On a real 395-fragment result that is ~26,000 characters spent
@@ -4777,7 +4776,11 @@ def create_mcp_server(
         text: str,
         max_lines: int = 50,
     ) -> str:
-        """Compress CLI output (git, npm, cargo, pytest, etc.) preserving errors and key info."""
+        """Remove recognized progress boilerplate without retaining output.
+
+        max_lines is a soft target; unknown and diagnostic lines stay intact.
+        Keep the original in the host if exact historical output is needed.
+        """
         from .shell_hook import compress_shell_output
         compressed, orig, comp, handle = compress_shell_output(text, None, max_lines)
         return json.dumps({
@@ -4786,16 +4789,15 @@ def create_mcp_server(
             "compressed_lines": comp,
             "savings_pct": round((1 - comp / max(orig, 1)) * 100, 1),
             "recovery_handle": handle,
+            "recoverable": False,
+            "over_line_target": comp > max_lines,
+            "content_changed": compressed != text,
         })
 
     @mcp.tool()
     async def recover_shell(handle: str) -> str:
-        """Recover full CLI output from a compression handle."""
-        from .shell_hook import recover_shell_output
-        original = recover_shell_output(handle)
-        if original is None:
-            return json.dumps({"error": "Recovery handle not found or expired"})
-        return original
+        """Historical shell recovery is retired; use the host-owned original."""
+        return json.dumps({"error": "Shell recovery storage removed", "recoverable": False})
 
     # ── Image Compression ────────────────────────────────────────────
 
