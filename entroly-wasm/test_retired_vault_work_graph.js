@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { VaultManager } = require('./js/vault');
 const { VaultObserver } = require('./js/vault_observer');
+const { SkillEngine } = require('./js/skills');
 const { WorkGraphStore, WorkGraphStoreError } = require('./js/work_graph_store');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'entroly-retired-'));
 try {
@@ -16,6 +17,11 @@ try {
   assert.throws(() => v.writeBelief({}), /removed/);
   assert.throws(() => v.writeAction('test', 'synthetic'), /removed/);
   assert.equal(new VaultObserver(root).stats().measurement_available, false);
+  const skills = new SkillEngine(v);
+  assert.equal(skills.createSkill('synthetic', ['private fixture']).status, 'removed');
+  assert.deepEqual(skills.listSkills(), []);
+  assert.equal(skills.benchmarkSkill('synthetic').measurement_available, false);
+  assert.equal(skills.promoteOrPrune('synthetic').status, 'removed');
   const g = WorkGraphStore.forRepository(root, {root});
   assert.throws(() => g.load(), WorkGraphStoreError);
   assert.throws(() => g.save({}), WorkGraphStoreError);

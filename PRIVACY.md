@@ -80,6 +80,15 @@ existing proxy aggregates and other storage surfaces are not removed by this cha
 The optimization SQLite ledger and its read/write integration have also been removed.
 Historical ledger files are not opened or deleted automatically.
 
+## Persistent reasoning governor
+
+The standalone [reasoning governor SDK](docs/persistent-reasoning-governor.md)
+accepts only caller-owned bounded token counters and boolean signals. It has
+no collection, retention, network, logging, or telemetry path of its own. It is
+not automatically enabled in the proxy or other integrations. This narrow
+contract does not change the data handling of the other features below or of
+any host/provider using the SDK.
+
 ## Local storage and recovery
 
 State can include code, original prompts, paths, receipts, Context Commits,

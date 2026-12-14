@@ -42,13 +42,14 @@ if _REPO_ROOT not in _imported_from.parents:
 from entroly.server import EntrolyEngine  # noqa: E402
 from entroly.config import EntrolyConfig  # noqa: E402
 from entroly.engine import naive_context_baseline  # noqa: E402
+from entroly.checkpoint import PersistenceRemovedError  # noqa: E402
 
 
 def run_functional_test() -> None:
     with tempfile.TemporaryDirectory(prefix="entroly_functional_") as raw_temp_dir:
         temp_dir = Path(raw_temp_dir)
         logger.info("=== Starting Functional E2E Test ===")
-        logger.info(f"Using temp directory for checkpoints: {temp_dir}")
+        logger.info(f"Checking no checkpoint writes under: {temp_dir}")
 
         config = EntrolyConfig(checkpoint_dir=temp_dir)
         engine = EntrolyEngine(config=config)
@@ -154,7 +155,7 @@ def run_functional_test() -> None:
         engine.record_success(selected_ids)
         logger.info(f"Recorded positive RL feedback for {len(selected_ids)} fragments.")
 
-        logger.info("\n--- Phase 5: Stats & Checkpoints ---")
+        logger.info("\n--- Phase 5: Stats & Retired Checkpoint Boundary ---")
         engine_stats = engine.get_stats()
         assert isinstance(engine_stats, dict)
 
@@ -163,9 +164,19 @@ def run_functional_test() -> None:
         )
         logger.info(f"Global Context Efficiency Metric: {cf_eff}")
 
-        ckpt = engine.checkpoint({"test": "e2e"})
-        assert ckpt is not None
-        logger.info("Saved Checkpoint Successfully: True")
+        try:
+            engine.checkpoint({"test": "e2e"})
+        except PersistenceRemovedError:
+            pass
+        else:
+            raise AssertionError("Retired checkpoint API unexpectedly accepted input")
+        assert engine.persist_index()["status"] == "disabled"
+        assert engine.resume()["status"] == "disabled"
+        assert not list(temp_dir.iterdir()), "Engine wrote state to the checkpoint directory"
+        fresh = EntrolyEngine(config=config)
+        assert fresh._use_rust and fresh._rust.fragment_count() == 0
+        assert not list(temp_dir.iterdir()), "Fresh engine created persistent state"
+        logger.info("Checkpoint rejection and fresh-engine isolation verified")
 
         logger.info("\n=== Functional Test Complete ===")
 

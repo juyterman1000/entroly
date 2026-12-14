@@ -2543,7 +2543,6 @@ class EntrolyEngine:
         already read it.
         """
         import datetime
-        import os
         import platform
 
         stamp: dict[str, Any] = {
