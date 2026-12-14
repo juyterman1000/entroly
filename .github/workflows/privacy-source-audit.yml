@@ -90,8 +90,19 @@ jobs:
           cargo install wasm-pack --locked
           cd entroly-wasm
           npm run build
+      - name: Collect resolved dependency and built artifact evidence
+        run: python -B scripts/audit_privacy_artifacts.py --runtime "${{ matrix.runtime }}" > "$RUNNER_TEMP/privacy-artifacts-${{ matrix.runtime }}.json"
+      - name: Upload dependency and artifact evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: privacy-artifacts-${{ matrix.runtime }}
+          path: ${{ runner.temp }}/privacy-artifacts-${{ matrix.runtime }}.json
+          if-no-files-found: error
       - name: Execute synthetic canary without network access
+        if: always() && !cancelled()
         run: |
+          baseline="$(readlink /proc/self/ns/net)"
           sudo unshare --net -- setpriv --reuid "$(id -u)" --regid "$(id -g)" --clear-groups \
             env -i PATH="$PATH" HOME="$RUNNER_TEMP" LANG=C.UTF-8 \
-            "$(command -v python)" -B scripts/verify_privacy_runtime.py --runtime "${{ matrix.runtime }}"
+            "$(command -v python)" -B scripts/verify_privacy_runtime.py --runtime "${{ matrix.runtime }}" --baseline-netns "$baseline"

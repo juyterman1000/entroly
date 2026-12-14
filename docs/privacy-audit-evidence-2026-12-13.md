@@ -29,3 +29,5 @@ Full semantic review is not complete. The manifest contains five AI-reviewed lea
 ## Runtime canary implementation
 
 Added independent exact-head Python/native and Node/WASM CI jobs. The synthetic probes run in a separate Linux network namespace as the unprivileged runner identity with a minimal environment. strace observes attempted networking, path mutations and extra executable invocations, including denied attempts. Trace contents and child output are not uploaded. Checks include fresh-engine isolation and retired storage interfaces. This covers only the exercised code paths on Linux; it does not prove that all runtime paths or platforms are private. Tests are pending.
+
+Added a live tracer positive control and a build-time evidence collector for tracked binary bytes, archive directory structure, installed native artifact hashes and Linux dynamic imports, WASM import declarations, installed Python package metadata and offline locked Cargo resolution. These outputs are review inputs only; generated dependency and binary evidence has not yet been observed. No dependency or binary review is auto-attested.

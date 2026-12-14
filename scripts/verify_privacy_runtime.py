@@ -123,15 +123,26 @@ def run_probe(name: str, argv: list[str]) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime", choices=("python", "node"), required=True)
+    parser.add_argument("--baseline-netns", required=True)
     args = parser.parse_args()
     if sys.platform != "linux" or not shutil.which("strace"):
         raise SystemExit("Linux strace is required; no silent skip")
-    if os.readlink("/proc/self/ns/net") == os.readlink("/proc/1/ns/net"):
+    if os.readlink("/proc/self/ns/net") == args.baseline_netns:
         raise SystemExit("Runtime probe requires a separate network namespace")
+    # Positive control: verify that the live tracer detects a synthetic file
+    # mutation and a loopback connection attempt even if the kernel denies it.
+    control = run_probe("positive-control", [sys.executable, "-B", "-c",
+        "import socket; from pathlib import Path; "
+        "Path('synthetic-control').write_text('fixture'); "
+        "s = socket.socket(); s.connect_ex(('127.0.0.1', 9)); s.close()"])
+    required = {"filesystem_mutation", "network_attempt", "synthetic_workspace_changed"}
+    if control["exit_code"] != 0 or not required.issubset(control["violations"]):
+        print(json.dumps({"control": control, "passed": False}, sort_keys=True))
+        return 1
     argv = [sys.executable, "-B", "-c", PYTHON] if args.runtime == "python" else [
         "node", "-e", NODE, str(ROOT)]
     result = run_probe(args.runtime, argv)
-    print(json.dumps(result, sort_keys=True))
+    print(json.dumps({"control_detected": True, **result}, sort_keys=True))
     return int(not result["passed"])
 
 
