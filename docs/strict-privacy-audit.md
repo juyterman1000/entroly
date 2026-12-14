@@ -128,3 +128,11 @@ CLI/container proxy startup and daemon worker entry paths cannot start them.
 The live interceptor no longer installs import-time transport patches. The optional
 PyPI update checker and its cache were removed. Independent legacy transport
 adapters and provider integrations remain audit blockers; do not certify zero egress.
+
+Python activation no longer creates cache locks, prompt/session fingerprints,
+turn claims, receipts, lifecycle records or history reads. Fresh selection uses
+an isolated live engine and a per-call file cap, without modifying environment
+variables. Explicit hook-install configuration changes are separate. Auto-index
+no longer launches automatic belief seeding or reads the old vault for attached
+beliefs. Git discovery's temporary output capture and other index/runtime paths
+remain subject to the all-language audit; this is not a no-I/O certification.

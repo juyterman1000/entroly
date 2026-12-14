@@ -1780,32 +1780,17 @@ def auto_index(
     project_dir: str | None = None,
     force: bool = False,
     *,
-    seed_beliefs: bool = True,
+    seed_beliefs: bool = False,
+    max_files: int | None = None,
 ) -> dict:
     """Serialize the full index lifecycle with incremental reconciliation."""
     mutation_lock = getattr(engine, "_index_mutation_lock", None)
     if mutation_lock is None:
-        result = _auto_index(engine, project_dir, force)
+        result = _auto_index(engine, project_dir, force, max_files=max_files)
     else:
         with mutation_lock:
-            result = _auto_index(engine, project_dir, force)
+            result = _auto_index(engine, project_dir, force, max_files=max_files)
 
-    # Seed the belief vault from the tree that was just walked. The dashboard
-    # otherwise shows an empty panel telling the user to run compile_beliefs --
-    # a product that knows the next step and asks someone else to take it.
-    #
-    # Started after the lock is released and on its own thread, so indexing
-    # neither waits for it nor holds the mutation lock while it runs. It skips
-    # an unchanged tree, so repeated indexing in one session compiles once.
-    # Fail-open by construction: start_autoseed never raises, and a vault that
-    # cannot be written costs a panel rather than the session.
-    if seed_beliefs:
-        try:
-            from .belief_autoseed import start_autoseed
-
-            start_autoseed(project_dir)
-        except Exception as exc:  # noqa: BLE001 - indexing must not fail on this
-            logger.debug("belief autoseed not started: %s", exc)
     return result
 
 
@@ -1813,6 +1798,8 @@ def _auto_index(
     engine: EntrolyEngine,
     project_dir: str | None = None,
     force: bool = False,
+    *,
+    max_files: int | None = None,
 ) -> dict:
     """Auto-index a project's codebase using the Lazy Progressive Index (LPI).
 
@@ -1836,6 +1823,7 @@ def _auto_index(
     """
     project_dir = project_dir or os.getcwd()
     project_dir = os.path.abspath(project_dir)
+    file_limit = MAX_FILES if max_files is None else min(MAX_FILES, max(1, int(max_files)))
 
     # Warm-start is lazy by design, but auto-index is itself a mutation path.
     # Load before inspecting or changing fragments so a later first request
@@ -1942,9 +1930,9 @@ def _auto_index(
             state_dir_prefix=state_dir_prefix,
         )
     ]
-    if len(all_indexable) > MAX_FILES:
+    if len(all_indexable) > file_limit:
         logger.warning(
-            f"Codebase has {len(all_indexable)} indexable files, capping at {MAX_FILES}. "
+            f"Codebase has {len(all_indexable)} indexable files, capping at {file_limit}. "
             f"Set ENTROLY_MAX_FILES to increase the limit."
         )
 
@@ -1954,7 +1942,7 @@ def _auto_index(
     # enumeration. That makes SimHash near-duplicate dedup winners reproducible
     # — the corpus-construction (h(C)) half of a re-derivable context receipt.
     all_indexable.sort(key=lambda p: (-_priority_score(p), _canonical_rel_path(p)))
-    indexable = all_indexable[:MAX_FILES]
+    indexable = all_indexable[:file_limit]
 
     t_discovery = time.perf_counter()
 
@@ -2185,26 +2173,8 @@ def _auto_index(
             f"(capped at 500 KiB)."
         )
 
-    # ── Vault Belief Bridge: attach pre-compiled beliefs to fragments ──
-    # After batch ingest, scan vault/beliefs/*.md and match to fragments
-    # by source basename. This enables IOS Belief resolution: ~200-token
-    # summaries that REPLACE ~800-token code (5-10× token savings).
+    # Automatic vault reads and belief attachment are retired.
     beliefs_attached = 0
-    if engine._use_rust:
-        vault_beliefs_dir = os.path.join(
-            os.environ.get("ENTROLY_VAULT", os.path.join(
-                os.environ.get("ENTROLY_DIR", os.path.join(project_dir, ".entroly")),
-                "vault"
-            )),
-            "beliefs",
-        )
-        if os.path.isdir(vault_beliefs_dir):
-            try:
-                beliefs_attached = engine._rust.load_vault_beliefs(vault_beliefs_dir)
-                if beliefs_attached > 0:
-                    logger.info(f"Vault beliefs: attached {beliefs_attached} beliefs to fragments")
-            except Exception as e:
-                logger.debug(f"Vault belief loading failed: {e}")
 
     dependency_refresh: dict[str, object] = {"status": "unchanged"}
     if indexed or force_removal.get("removed_fragments"):
