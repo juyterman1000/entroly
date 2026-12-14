@@ -1,0 +1,35 @@
+name: Standalone mathematical boundary
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  numerical-core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify zero package dependencies and library-only target
+        run: |
+          cargo metadata --offline --locked --format-version 1 --manifest-path entroly-math/Cargo.toml > "$RUNNER_TEMP/math-metadata.json"
+          python - "$RUNNER_TEMP/math-metadata.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as f:
+              m = json.load(f)
+          assert len(m["packages"]) == 1
+          p = m["packages"][0]
+          assert p["name"] == "entroly-math" and not p["dependencies"]
+          assert len(p["targets"]) == 1 and p["targets"][0]["kind"] == ["lib"]
+          assert len(m["resolve"]["nodes"]) == 1
+          PY
+      - name: Synthetic mathematical oracle tests (offline)
+        run: cargo test --offline --locked --manifest-path entroly-math/Cargo.toml
+      - name: Verify standalone WebAssembly target compatibility
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo check --offline --locked --target wasm32-unknown-unknown --manifest-path entroly-math/Cargo.toml
