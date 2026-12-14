@@ -106,6 +106,12 @@ def run_probe(name: str, argv: list[str]) -> dict:
             "ENTROLY_DIR": str(home / "never-created"),
             "XDG_CACHE_HOME": str(home / "cache"), "XDG_CONFIG_HOME": str(home / "config"),
         }
+        # libuv's optional io_uring path is not inspectable by this syscall
+        # tracer. Restrict the Node canary to its documented conventional-I/O
+        # profile; any io_uring syscall still fails the unchanged parser.
+        # This is scoped validation, NOT evidence for the default Node profile.
+        if name == "node":
+            env["UV_USE_IO_URING"] = "0"
         proc = subprocess.run(
             ["strace", "-f", "-qq", "-s", "256", "-o", str(trace),
              "-e", "trace=%file,%network,%process,ftruncate,fchmod,fchown,fsetxattr,fremovexattr,io_uring_setup,io_uring_enter,io_uring_register",
@@ -116,7 +122,8 @@ def run_probe(name: str, argv: list[str]) -> dict:
         findings = violations(trace.read_text(encoding="utf-8", errors="replace").splitlines()) if trace.is_file() else {"missing_trace": 1}
         if any(home.iterdir()):
             findings["synthetic_workspace_changed"] = 1
-        return {"probe": name, "exit_code": proc.returncode, "violations": findings,
+        return {"probe": name, "io_profile": "uv_io_uring_disabled" if name == "node" else "default",
+                "exit_code": proc.returncode, "violations": findings,
                 "passed": proc.returncode == 0 and not findings}
 
 

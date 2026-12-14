@@ -704,6 +704,76 @@ def select_neural_evidence(
     return NeuralSelectionResult(_ordered(selected_indices, spans), receipt)
 
 
+def describe_omitted_spans(
+    *,
+    original_text: str,
+    spans: Sequence[EvidenceSpan],
+    result: NeuralSelectionResult,
+) -> tuple[dict[str, Any], ...]:
+    """Legacy host-side adapter: validate all omissions without retaining them.
+
+    The caller owns the source and the returned descriptors, including hashes.
+    This is not part of the raw-content-free mathematical core. Descriptors
+    attest to source ranges, not source authenticity; a trusted host must
+    bind them to an authenticated source/version. No storage or I/O occurs.
+    """
+    selected_ids = {span.span_id for span in result.selected}
+    by_id = {span.span_id: span for span in spans}
+    if len(by_id) != len(spans) or not selected_ids.issubset(by_id):
+        raise ValueError("duplicate or unknown span")
+    records = result.receipt.get("spans")
+    if not isinstance(records, list) or any(not isinstance(r, dict) for r in records):
+        raise ValueError("invalid selection receipt")
+    receipt_ids = [r.get("span_id") for r in records]
+    if (any(not isinstance(i, str) for i in receipt_ids)
+            or len(set(receipt_ids)) != len(receipt_ids)
+            or set(receipt_ids) != set(by_id)):
+        raise ValueError("receipt must describe every source span")
+    omitted = []
+    for record in records:
+        span = by_id[record["span_id"]]
+        selected = span.span_id in selected_ids
+        if record.get("selected") is not selected:
+            raise ValueError("receipt selection mismatch")
+        if selected:
+            continue
+        if span.end_char is None or span.end_char > len(original_text):
+            raise ValueError("invalid source offsets")
+        if original_text[span.start_char:span.end_char] != span.text:
+            raise ValueError("source offsets do not match")
+        digest = _sha256(span.text)
+        if (record.get("source") != span.source
+                or record.get("start_char") != span.start_char
+                or record.get("end_char") != span.end_char
+                or record.get("content_sha256") != digest):
+            raise ValueError("receipt source binding mismatch")
+        omitted.append({
+            "span_id": span.span_id, "source": span.source,
+            "start_char": span.start_char, "end_char": span.end_char,
+            "content_sha256": digest,
+        })
+    return tuple(omitted)
+
+
+def recover_from_caller_source(
+    original_text: str, descriptor: dict[str, Any], *, source: str,
+) -> str:
+    """Verify a caller-owned source range; no retained historical lookup.
+
+    The descriptor must come from the host's trusted prior selection. A hash
+    alone cannot authenticate an attacker-controlled descriptor or source.
+    """
+    if descriptor.get("source") != source:
+        raise ValueError("source mismatch")
+    start, end = descriptor.get("start_char"), descriptor.get("end_char")
+    if type(start) is not int or type(end) is not int or not 0 <= start <= end <= len(original_text):
+        raise ValueError("invalid source offsets")
+    content = original_text[start:end]
+    if _sha256(content) != descriptor.get("content_sha256"):
+        raise ValueError("content hash mismatch")
+    return content
+
+
 def persist_neural_selection(
     store: CompressionRetrievalStore,
     *,
@@ -712,7 +782,7 @@ def persist_neural_selection(
     result: NeuralSelectionResult,
     metadata: dict[str, object] | None = None,
 ) -> StoredCompression:
-    """Persist every omitted source span with exact offset/hash validation."""
+    """Retired historical persistence adapter; use caller-owned descriptors."""
     selected_ids = {span.span_id for span in result.selected}
     omitted: list[dict[str, Any]] = []
     for span in spans:
@@ -751,4 +821,6 @@ __all__ = [
     "score_lexical_evidence",
     "select_neural_evidence",
     "persist_neural_selection",
+    "describe_omitted_spans",
+    "recover_from_caller_source",
 ]

@@ -224,6 +224,82 @@ pub fn certify_interval_decision(bounds: &[LossInterval]) -> Result<Decision, Er
     Ok(Decision { action, worst_regret: best, common_optima: common })
 }
 
+
+pub const MAX_STREAM_WINDOW: usize = 65_536;
+
+/// A caller-owned numerical ranking summary. It contains no text or stable
+/// identity, only request-local ordinals, scores, and required-evidence flags.
+/// Never reuse across unrelated tasks. The host owns its entire lifetime.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RankedCandidate {
+    pub ordinal: u64,
+    pub score: u32,
+    pub required: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StreamRank {
+    limit: usize,
+    seen: u64,
+    required: u64,
+    used: usize,
+    best: [RankedCandidate; MAX_CANDIDATES],
+}
+
+fn ranks_before(a: RankedCandidate, b: RankedCandidate) -> bool {
+    (a.required, a.score) > (b.required, b.score)
+        || ((a.required, a.score) == (b.required, b.score) && a.ordinal < b.ordinal)
+}
+
+impl StreamRank {
+    /// Start a new, independent rank computation; no process-owned state.
+    pub fn new(limit: usize) -> Result<Self, Error> {
+        if limit > MAX_CANDIDATES { return Err(Error::Range); }
+        Ok(Self { limit, seen: 0, required: 0, used: 0,
+            best: [RankedCandidate::default(); MAX_CANDIDATES] })
+    }
+
+    /// Exact top-k by required flag, score, then ascending ordinal.
+    /// Process consecutive caller-computed windows of at most 65,536 scores.
+    /// This is a cardinality planner, not a token knapsack or semantic parser.
+    /// Time O(window*k), retained caller workspace O(k) with a fixed upper
+    /// bound of 64 entries. No I/O, allocation or callbacks.
+    pub fn advance(&self, scores: &[u32], required: &[bool]) -> Result<Self, Error> {
+        if scores.len() != required.len() || scores.len() > MAX_STREAM_WINDOW {
+            return Err(Error::Shape);
+        }
+        if scores.iter().any(|&v| v > MAX_VALUE) { return Err(Error::Range); }
+        let mut next = *self;
+        next.seen = self.seen.checked_add(scores.len() as u64).ok_or(Error::Range)?;
+        next.required = self.required.checked_add(
+            required.iter().filter(|&&v| v).count() as u64).ok_or(Error::Range)?;
+        for (i, (&score, &needed)) in scores.iter().zip(required).enumerate() {
+            let candidate = RankedCandidate {
+                ordinal: self.seen + i as u64, score, required: needed,
+            };
+            let pos = next.best[..next.used].iter()
+                .position(|&other| ranks_before(candidate, other)).unwrap_or(next.used);
+            if pos >= next.limit { continue; }
+            let new_used = (next.used + 1).min(next.limit);
+            for j in (pos + 1..new_used).rev() {
+                next.best[j] = next.best[j - 1];
+            }
+            next.best[pos] = candidate;
+            next.used = new_used;
+        }
+        Ok(next)
+    }
+
+    pub fn seen(&self) -> u64 { self.seen }
+    pub fn required_count(&self) -> u64 { self.required }
+
+    /// No feasible result if the required evidence exceeds the output limit.
+    /// The host must split, expand the limit or abstain, not silently truncate.
+    pub fn selected(&self) -> Option<&[RankedCandidate]> {
+        if self.required > self.limit as u64 { None } else { Some(&self.best[..self.used]) }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,4 +402,53 @@ mod tests {
         assert_eq!(certify_interval_decision(&[LossInterval { lower: 1, upper: 8 }]),
             Ok(Decision { action: 0, worst_regret: 0, common_optima: 1 }));
     }
+    #[test]
+    fn streaming_ranking_matches_whole_input_and_exhaustive_sort() {
+        for limit in 0..=8 {
+            let scores = [8, 3, 7, 7, 1, 9, 0, 2, 9];
+            let required = [false, true, false, false, false, false, true, false, false];
+            let all = StreamRank::new(limit).unwrap().advance(&scores, &required).unwrap();
+            for split in 0..=scores.len() {
+                let split_rank = StreamRank::new(limit).unwrap()
+                    .advance(&scores[..split], &required[..split]).unwrap()
+                    .advance(&scores[split..], &required[split..]).unwrap();
+                assert_eq!(all, split_rank);
+            }
+            if limit < 2 {
+                assert_eq!(all.selected(), None);
+            } else {
+                let mut reference = [RankedCandidate::default(); 9];
+                for i in 0..9 {
+                    reference[i] = RankedCandidate { ordinal: i as u64,
+                        score: scores[i], required: required[i] };
+                }
+                reference.sort_unstable_by(|a, b| {
+                    b.required.cmp(&a.required).then(b.score.cmp(&a.score))
+                        .then(a.ordinal.cmp(&b.ordinal))
+                });
+                assert_eq!(all.selected(), Some(&reference[..limit]));
+            }
+        }
+    }
+
+    #[test]
+    fn streaming_large_synthetic_input_is_bounded_and_preserves_middle_evidence() {
+        let scores = [1u32; 1024];
+        let none = [false; 1024];
+        let mut needed = none;
+        needed[511] = true;
+        let mut rank = StreamRank::new(4).unwrap();
+        for i in 0..1024 {
+            rank = rank.advance(&scores, if i == 500 { &needed } else { &none }).unwrap();
+        }
+        assert_eq!(rank.seen(), 1_048_576);
+        assert_eq!(rank.required_count(), 1);
+        let selected = rank.selected().unwrap();
+        assert_eq!(selected.len(), 4);
+        assert_eq!(selected[0].ordinal, 500 * 1024 + 511);
+        assert!(selected[0].required);
+        assert_eq!(rank.advance(&[1], &[]), Err(Error::Shape));
+        assert_eq!(rank.advance(&[u32::MAX], &[false]), Err(Error::Range));
+    }
+
 }

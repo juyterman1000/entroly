@@ -1,18 +1,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import json
 from pathlib import Path
 from typing import Sequence
 
 import pytest
 
-from entroly.compression_retrieval_store import CompressionRetrievalStore
+from entroly.compression_retrieval_store import CompressionRetrievalStore, RecoveryStorageRemovedError
 from entroly.neural_evidence_selector import (
     EvidenceSpan,
     LocalTransformerEncoder,
     NeuralSelectionPolicy,
     persist_neural_selection,
+    describe_omitted_spans,
+    recover_from_caller_source,
     select_neural_evidence,
 )
 
@@ -275,266 +276,81 @@ def test_future_utility_is_separate_from_current_query_relevance() -> None:
     assert future_record["selection_utility"] == pytest.approx(1.1, abs=1e-5)
 
 
-def test_omitted_spans_persist_and_rehydrate_by_exact_character_range(
-    tmp_path: Path,
-) -> None:
-    original = "auth timeout answer\nbilling history omitted"
-    spans = [
-        EvidenceSpan(
-            span_id="answer",
-            source="incident.txt",
-            text="auth timeout answer",
-            token_count=3,
-            ordinal=0,
-            start_char=0,
-            end_char=19,
-        ),
-        EvidenceSpan(
-            span_id="history",
-            source="incident.txt",
-            text="billing history omitted",
-            token_count=3,
-            ordinal=1,
-            start_char=20,
-            end_char=len(original),
-        ),
-    ]
-    query = "auth timeout"
-    encoder = FakeEncoder(
-        {
-            query: [1.0, 0.0],
-            spans[0].text: [1.0, 0.0],
-            spans[1].text: [0.0, 1.0],
-        }
-    )
-    result = select_neural_evidence(query, spans, budget_tokens=3, encoder=encoder)
-    path = tmp_path / "neural-recovery.json"
-    store = CompressionRetrievalStore(path)
-
-    stored = persist_neural_selection(
-        store,
-        original_text=original,
-        spans=spans,
-        result=result,
-    )
-
-    assert [span.span_id for span in stored.spans] == ["history"]
-    assert stored.spans[0].content == "billing history omitted"
-    assert stored.spans[0].start_char == 20
-    assert stored.spans[0].content_sha256
-
-    restored = CompressionRetrievalStore(path)
-    recovered = restored.retrieve_span(
-        stored.receipt_id, "history", retrieval_id="query-shift-q2"
-    )
-    assert recovered is not None
-    assert recovered.content == "billing history omitted"
-    assert restored.realized_savings(stored.receipt_id)["retrieved_tokens"] > 0
-
-
-def test_exact_span_persistence_is_atomic_on_offset_mismatch(tmp_path: Path) -> None:
-    original = "auth timeout answer\nbilling history omitted"
-    spans = [
-        EvidenceSpan(
-            span_id="answer",
-            source="incident.txt",
-            text="auth timeout answer",
-            token_count=3,
-            ordinal=0,
-            start_char=0,
-            end_char=19,
-        ),
-        EvidenceSpan(
-            span_id="history",
-            source="incident.txt",
-            text="billing history omitted",
-            token_count=3,
-            ordinal=1,
-            start_char=19,
-            end_char=len(original),
-        ),
-    ]
-    query = "auth timeout"
-    encoder = FakeEncoder(
-        {
-            query: [1.0, 0.0],
-            spans[0].text: [1.0, 0.0],
-            spans[1].text: [0.0, 1.0],
-        }
-    )
-    result = select_neural_evidence(query, spans, budget_tokens=3, encoder=encoder)
-    store = CompressionRetrievalStore(tmp_path / "atomic.json")
-
-    with pytest.raises(ValueError, match="offsets do not match"):
-        persist_neural_selection(
-            store,
-            original_text=original,
-            spans=spans,
-            result=result,
-        )
-
-    assert store.list_receipts() == []
-
-
-def test_exact_span_persistence_rejects_partial_receipt_omissions(
-    tmp_path: Path,
-) -> None:
+def _host_recovery_fixture():
     original = "auth timeout answer\nbilling history omitted\nfuture decision"
-    spans = [
-        EvidenceSpan(
-            span_id="answer",
-            source="incident.txt",
-            text="auth timeout answer",
-            token_count=3,
-            ordinal=0,
-            start_char=0,
-            end_char=19,
-        ),
-        EvidenceSpan(
-            span_id="history",
-            source="incident.txt",
-            text="billing history omitted",
-            token_count=3,
-            ordinal=1,
-            start_char=20,
-            end_char=43,
-        ),
-        EvidenceSpan(
-            span_id="future",
-            source="incident.txt",
-            text="future decision",
-            token_count=2,
-            ordinal=2,
-            start_char=44,
-            end_char=len(original),
-        ),
-    ]
+    texts = original.splitlines()
+    spans = []
+    offset = 0
+    for i, text in enumerate(texts):
+        spans.append(EvidenceSpan(
+            span_id=str(i), source="incident.txt", text=text, token_count=3,
+            ordinal=i, start_char=offset, end_char=offset + len(text),
+        ))
+        offset += len(text) + 1
     query = "auth timeout"
-    encoder = FakeEncoder(
-        {
-            query: [1.0, 0.0],
-            spans[0].text: [1.0, 0.0],
-            spans[1].text: [0.0, 1.0],
-            spans[2].text: [0.0, -1.0],
-        }
-    )
+    encoder = FakeEncoder({
+        query: [1.0, 0.0], texts[0]: [1.0, 0.0],
+        texts[1]: [0.0, 1.0], texts[2]: [0.0, -1.0],
+    })
     result = select_neural_evidence(query, spans, budget_tokens=3, encoder=encoder)
-    store = CompressionRetrievalStore(tmp_path / "partial.json")
-    receipt_omissions = [
-        record for record in result.receipt["spans"] if not record["selected"]
-    ]
-
-    with pytest.raises(ValueError, match="every receipt omission"):
-        store.put_exact_spans(
-            original_text=original,
-            compressed_text=result.text,
-            receipt=result.receipt,
-            spans=[
-                {
-                    "span_id": receipt_omissions[0]["span_id"],
-                    "source": receipt_omissions[0]["source"],
-                    "start_char": receipt_omissions[0]["start_char"],
-                    "end_char": receipt_omissions[0]["end_char"],
-                    "content_sha256": receipt_omissions[0]["content_sha256"],
-                }
-            ],
-        )
-
-    assert store.list_receipts() == []
+    assert [span.span_id for span in result.selected] == ["0"]
+    return original, spans, result
 
 
-def test_exact_span_persistence_rolls_back_failed_disk_write(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    original = "auth timeout answer\nbilling history omitted"
-    spans = [
-        EvidenceSpan(
-            span_id="answer",
-            source="incident.txt",
-            text="auth timeout answer",
-            token_count=3,
-            ordinal=0,
-            start_char=0,
-            end_char=19,
-        ),
-        EvidenceSpan(
-            span_id="history",
-            source="incident.txt",
-            text="billing history omitted",
-            token_count=3,
-            ordinal=1,
-            start_char=20,
-            end_char=len(original),
-        ),
-    ]
-    query = "auth timeout"
-    encoder = FakeEncoder(
-        {
-            query: [1.0, 0.0],
-            spans[0].text: [1.0, 0.0],
-            spans[1].text: [0.0, 1.0],
-        }
-    )
-    result = select_neural_evidence(query, spans, budget_tokens=3, encoder=encoder)
-    store = CompressionRetrievalStore(tmp_path / "disk-failure.json")
-    monkeypatch.setattr(
-        store,
-        "_persist",
-        lambda: (_ for _ in ()).throw(OSError("simulated disk failure")),
-    )
-
-    with pytest.raises(OSError, match="simulated disk failure"):
-        persist_neural_selection(
-            store,
-            original_text=original,
-            spans=spans,
-            result=result,
-        )
-
-    assert store.list_receipts() == []
+def test_omitted_spans_rehydrate_from_caller_owned_original_without_io(monkeypatch):
+    original, spans, result = _host_recovery_fixture()
+    def deny(*args, **kwargs):
+        pytest.fail("unexpected recovery storage I/O")
+    with monkeypatch.context() as mp:
+        for name in ("open", "read_text", "write_text", "mkdir"):
+            mp.setattr(Path, name, deny)
+        descriptors = describe_omitted_spans(
+            original_text=original, spans=spans, result=result)
+        assert [d["span_id"] for d in descriptors] == ["1", "2"]
+        assert [recover_from_caller_source(original, d, source="incident.txt")
+                for d in descriptors] == ["billing history omitted", "future decision"]
 
 
-def test_exact_span_store_detects_corruption_on_restart(tmp_path: Path) -> None:
-    original = "auth timeout answer\nbilling history omitted"
-    spans = [
-        EvidenceSpan(
-            span_id="answer",
-            source="incident.txt",
-            text="auth timeout answer",
-            token_count=3,
-            ordinal=0,
-            start_char=0,
-            end_char=19,
-        ),
-        EvidenceSpan(
-            span_id="history",
-            source="incident.txt",
-            text="billing history omitted",
-            token_count=3,
-            ordinal=1,
-            start_char=20,
-            end_char=len(original),
-        ),
-    ]
-    query = "auth timeout"
-    encoder = FakeEncoder(
-        {
-            query: [1.0, 0.0],
-            spans[0].text: [1.0, 0.0],
-            spans[1].text: [0.0, 1.0],
-        }
-    )
-    result = select_neural_evidence(query, spans, budget_tokens=3, encoder=encoder)
-    path = tmp_path / "corrupt.json"
-    persist_neural_selection(
-        CompressionRetrievalStore(path),
-        original_text=original,
-        spans=spans,
-        result=result,
-    )
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    payload["items"][0]["spans"][0]["content"] = "tampered"
-    path.write_text(json.dumps(payload), encoding="utf-8")
+def test_caller_source_offsets_must_match():
+    from dataclasses import replace
+    original, spans, result = _host_recovery_fixture()
+    spans[1] = replace(spans[1], start_char=spans[1].start_char - 1)
+    with pytest.raises(ValueError, match="offsets do not match"):
+        describe_omitted_spans(original_text=original, spans=spans, result=result)
 
+
+def test_caller_descriptors_reject_partial_receipt():
+    original, spans, result = _host_recovery_fixture()
+    result.receipt["spans"].pop()
+    with pytest.raises(ValueError, match="every source span"):
+        describe_omitted_spans(original_text=original, spans=spans, result=result)
+
+
+def test_retired_persistence_does_not_attempt_disk_write_or_read(tmp_path, monkeypatch):
+    original, spans, result = _host_recovery_fixture()
+    path = tmp_path / "legacy.json"
+    path.write_text("synthetic old history", encoding="utf-8")
+    def deny(*args, **kwargs):
+        pytest.fail("retired recovery touched disk")
+    with monkeypatch.context() as mp:
+        for name in ("open", "read_text", "write_text", "mkdir", "stat"):
+            mp.setattr(Path, name, deny)
+        store = CompressionRetrievalStore(path)
+        with pytest.raises(RecoveryStorageRemovedError):
+            persist_neural_selection(store, original_text=original, spans=spans, result=result)
+        assert store.list_receipts() == []
+        assert store.retrieve_span("old", "old") is None
+    assert path.read_text(encoding="utf-8") == "synthetic old history"
+
+
+def test_caller_recovery_detects_changed_content_wrong_source_and_receipt_binding():
+    original, spans, result = _host_recovery_fixture()
+    descriptors = describe_omitted_spans(original_text=original, spans=spans, result=result)
+    changed = original.replace("billing", "changed")
     with pytest.raises(ValueError, match="content hash mismatch"):
-        CompressionRetrievalStore(path)
+        recover_from_caller_source(changed, descriptors[0], source="incident.txt")
+    with pytest.raises(ValueError, match="source mismatch"):
+        recover_from_caller_source(original, descriptors[0], source="other.txt")
+    result.receipt["spans"][1]["content_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="binding mismatch"):
+        describe_omitted_spans(original_text=original, spans=spans, result=result)
