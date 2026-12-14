@@ -20,7 +20,6 @@ from pathlib import Path
 import re
 from typing import Any
 
-from . import store as _store
 from .models import ContextReceipt, byte_digest, text_fingerprint
 
 RECOVERY_SCHEMA = "context-receipt.recovery.v2"
@@ -141,29 +140,16 @@ def build_recovery_bundle(index: dict[str, Any]) -> dict[str, Any]:
 
 
 def recovery_path(receipt_id: str, store_dir: str | Path | None = None) -> Path:
-    if not isinstance(receipt_id, str) or not re.fullmatch(r"cr_[A-Za-z0-9_-]+", receipt_id):
-        raise ValueError("invalid receipt identity for recovery")
-    base = Path(store_dir) if store_dir is not None else _store.resolve_store()
-    base.mkdir(parents=True, exist_ok=True)
-    candidate = base / f"{receipt_id}{RECOVERY_SUFFIX}"
-    if candidate.is_symlink() or candidate.resolve().parent != base.resolve():
-        raise ValueError("recovery artifact must remain in the declared store")
-    return candidate
+    raise RuntimeError("Persistent recovery storage has been removed")
 
 
-def save_recovery_bundle(
-    receipt_id: str, bundle: dict[str, Any], store_dir: str | Path | None = None
-) -> Path:
-    return _store.write_json(recovery_path(receipt_id, store_dir), bundle)
+def save_recovery_bundle(receipt_id: str, bundle: dict[str, Any],
+                         store_dir: str | Path | None = None) -> Path:
+    raise RuntimeError("Persistent recovery storage has been removed")
 
 
-def load_recovery_bundle(
-    receipt_id: str, store_dir: str | Path | None = None
-) -> dict[str, Any] | None:
-    path = recovery_path(receipt_id, store_dir)
-    if not path.exists():
-        return None
-    return _store.read_json(path)
+def load_recovery_bundle(receipt_id: str, store_dir: str | Path | None = None) -> None:
+    return None
 
 
 # ── recovery ─────────────────────────────────────────────────────────────────
@@ -179,8 +165,7 @@ def _resolve_source(
         return _chunk_entries(_dict_or_empty(bundle).get("chunks", {}))
     if index is not None:
         return _chunk_entries(build_recovery_bundle(index).get("chunks", {}))
-    loaded = load_recovery_bundle(receipt_id, store_dir) if receipt_id else None
-    return _chunk_entries(_dict_or_empty(loaded).get("chunks", {})) if loaded else {}
+    return {}
 
 
 # ── omission addressability ──────────────────────────────────────────────────
@@ -341,8 +326,8 @@ def recover_omitted(
 
     Pass ``chunk_id`` to recover one chunk, or omit it to recover the receipt's
     listed omissions. Full text is sourced (in priority order) from an explicit
-    ``bundle``, an explicit ``index`` (a ContextIndex dict), or the persisted
-    recovery bundle for this receipt.
+    ``bundle`` or an explicit ``index`` (a ContextIndex dict). No persisted
+    recovery bundle is consulted.
 
     A requested ``chunk_id`` is resolved against the bundle, not against the
     20-entry ``omitted_context`` listing, so every chunk the bundle retains is
@@ -409,8 +394,7 @@ def recover_omitted(
         if entry is None:
             results.append(RecoveredChunk(
                 **common, text=None, verified=False, status=STATUS_UNAVAILABLE,
-                note="No recovery data for this chunk. Create the receipt via "
-                     "run_recoverable_pipeline(), or pass index=/bundle=.",
+                note="No explicit recovery data. Pass index=/bundle=; storage was removed.",
             ))
             continue
 

@@ -146,3 +146,5 @@ not accessed or automatically deleted. Other attribution/receipt and native
 accounting surfaces still require review.
 
 Retired Python and JavaScript vault manager storage, Python belief ledger and historical hygiene scan, JavaScript vault observer, and durable Python/JavaScript Work Graph adapters. Their public compatibility operations return an explicit removed status or refuse historical operations. The underlying graph engine and explicit belief formatting and hash helpers are retained. Independent consumers which read files or maintain separate skill/receipt state still require audit. Legacy historical files are not read or deleted by the retired adapters.
+
+Removed the Python historical CCR singleton and all three compression retrieval storage implementations. Retired implicit receipt/index artifact I/O, persisted recovery bundle writes/reads and session tool-event journal writes/reads. Explicit input-to-output receipt computation and exact digest comparison remain available; callers must supply their own evidence again. Old handles cannot promise historical replay. Other native recovery APIs and direct-file consumers remain subject to audit.
