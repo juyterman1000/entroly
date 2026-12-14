@@ -75,5 +75,29 @@ class PrivacyReviewGateTest(unittest.TestCase):
         self.assertTrue(audit_module.inspect_source("bad.py", "def broken(")["python_parse_error"])
 
 
+    def test_dependency_and_binary_attestations_need_structured_evidence(self):
+        self.assertEqual(audit_module.dependency_kind("nested/Cargo.lock"), "resolved_lockfile")
+        self.assertEqual(audit_module.dependency_kind("pyproject.toml"), "dependency_or_build_manifest")
+        self.assertEqual(audit_module.dependency_kind("requirements-dev.txt"), "dependency_or_build_manifest")
+        self.assertIsNone(audit_module.dependency_kind("sample.py"))
+        item = {"sha256": "fixture", "kind": "binary", "candidate_lines": [],
+                "dependency_kind": "dependency_or_build_manifest"}
+        entry = {"sha256": "fixture", "full_file_reviewed": True,
+                 "disposition": "installation_or_build_only", "reviewer": "synthetic fixture",
+                 "data_flow": "Synthetic fixture only.", "candidates": {},
+                 "binary_review_evidence": True, "dependency_review_evidence": "checked"}
+        errors = audit_module._review_errors(item, entry)
+        self.assertIn("missing structured binary/encoding review evidence", errors)
+        self.assertIn("missing structured dependency review evidence", errors)
+        entry["binary_review_evidence"] = {"method": "fixture", "artifact_origin": "fixture",
+            "report_reference": "synthetic", "report_sha256": "a" * 64}
+        entry["dependency_review_evidence"] = {"method": "fixture", "resolved_scope": "fixture",
+            "report_reference": "synthetic", "report_sha256": "b" * 64}
+        self.assertEqual(audit_module._review_errors(item, entry), [])
+        entry["dependency_review_evidence"]["report_sha256"] = "fake"
+        self.assertIn("missing structured dependency review evidence",
+                      audit_module._review_errors(item, entry))
+
+
 if __name__ == "__main__":
     unittest.main()

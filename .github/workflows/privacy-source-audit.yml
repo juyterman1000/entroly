@@ -42,3 +42,17 @@ jobs:
         run: python -m unittest discover -s tests -p test_privacy_review_gate.py
       - name: Reject incomplete or stale semantic reviews
         run: python scripts/audit_privacy_sources.py --summary --require-reviewed
+
+  retired-node-storage-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: Verify retired storage adapters with synthetic fixtures
+        working-directory: entroly-wasm
+        run: |
+          node test_retired_value_tracker.js
+          node test_retired_vault_work_graph.js

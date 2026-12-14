@@ -99,6 +99,39 @@ DISPOSITIONS = {
 }
 
 
+def dependency_kind(path: str) -> str | None:
+    """Classify dependency and build inputs, including non-lockfile inputs."""
+    name = Path(path).name.lower()
+    if name in {"cargo.lock", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml",
+                "yarn.lock", "uv.lock", "poetry.lock", "pipfile.lock", "gradle.lockfile",
+                "gemfile.lock", "go.sum", "composer.lock"}:
+        return "resolved_lockfile"
+    if name in {"cargo.toml", "pyproject.toml", "package.json", "pipfile",
+                "gemfile", "go.mod", "composer.json", "setup.py", "setup.cfg",
+                "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
+                "gradle-wrapper.properties", "gradle.properties"} or re.fullmatch(
+                    r"(requirements|constraints)[^/]*\\.txt", name):
+        return "dependency_or_build_manifest"
+    if name.startswith("dockerfile") or path.startswith(".github/workflows/") or name in {
+        "action.yml", "action.yaml", "docker-compose.yml", "compose.yaml",
+        "compose.yml", "docker-compose.yaml", ".npmrc", "pip.conf",
+    }:
+        return "build_or_distribution_configuration"
+    return None
+
+
+def _review_evidence_valid(evidence: object, required: tuple[str, ...]) -> bool:
+    """Validate the evidence envelope, not the truth of the reviewer assertion."""
+    if not isinstance(evidence, dict):
+        return False
+    for key in required:
+        value = evidence.get(key)
+        if not isinstance(value, str) or not value.strip():
+            return False
+    digest = evidence.get("report_sha256")
+    return isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) is not None
+
+
 def tracked_sources(root: Path) -> list[str]:
     names = subprocess.check_output(
         ["git", "-C", str(root), "ls-files", "-z"]
@@ -156,8 +189,14 @@ def _review_errors(item: dict, entry: object) -> list[str]:
         errors.append("missing file data-flow rationale")
     if not isinstance(entry.get("reviewer"), str) or not entry["reviewer"].strip():
         errors.append("missing accountable reviewer")
-    if item["kind"] != "text" and not entry.get("binary_review_evidence"):
-        errors.append("missing binary/encoding review evidence")
+    if item["kind"] != "text" and not _review_evidence_valid(
+        entry.get("binary_review_evidence"), ("method", "artifact_origin", "report_reference")
+    ):
+        errors.append("missing structured binary/encoding review evidence")
+    if item.get("dependency_kind") and not _review_evidence_valid(
+        entry.get("dependency_review_evidence"), ("method", "resolved_scope", "report_reference")
+    ):
+        errors.append("missing structured dependency review evidence")
     checks = entry.get("candidates")
     if not isinstance(checks, dict):
         return errors + ["missing candidate review map"]
@@ -202,6 +241,7 @@ def audit(root: Path = ROOT) -> dict:
                     "python_parse_error": False, "candidate_lines": []}
         item["sha256"] = hashlib.sha256(raw).hexdigest()
         item["bytes"] = len(raw)
+        item["dependency_kind"] = dependency_kind(name)
         if name == MANIFEST:
             item["review_status"] = "review_manifest_schema_validated"
         else:
@@ -236,8 +276,23 @@ def audit(root: Path = ROOT) -> dict:
         bucket["candidate_lines"] += len(item["candidate_lines"])
     parse_errors = [item["path"] for item in files if item["python_parse_error"]]
     stale_reviews = sorted(set(reviews) - {item["path"] for item in files if item["path"] != MANIFEST})
+    dependency_files = [
+        {key: item[key] for key in ("path", "sha256", "bytes", "dependency_kind", "review_status")}
+        for item in files if item["dependency_kind"]
+    ]
+    binary_files = [
+        {key: item[key] for key in ("path", "sha256", "bytes", "kind", "review_status")}
+        for item in files if item["kind"] != "text"
+    ]
     return {
         "schema": "entroly.privacy-source-inventory.v2",
+        "dependency_inventory": dependency_files,
+        "binary_inventory": binary_files,
+        "dependency_inputs_unreviewed": sum(item["review_status"] != "attested" for item in dependency_files),
+        "binary_inputs_unreviewed": sum(item["review_status"] != "attested" for item in binary_files),
+        "resolved_dependency_closure_certified": False,
+        "built_release_binary_privacy_certified": False,
+        "runtime_privacy_certified": False,
         "method": "all tracked files; every UTF-8 text line; explicit binary inventory",
         "certified_zero_retention": False,
         "counts": counts,
