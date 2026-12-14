@@ -110,7 +110,7 @@ def dependency_kind(path: str) -> str | None:
                 "gemfile", "go.mod", "composer.json", "setup.py", "setup.cfg",
                 "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
                 "gradle-wrapper.properties", "gradle.properties"} or re.fullmatch(
-                    r"(requirements|constraints)[^/]*\\.txt", name):
+                    r"(requirements|constraints)[^/]*\.txt", name):
         return "dependency_or_build_manifest"
     if name.startswith("dockerfile") or path.startswith(".github/workflows/") or name in {
         "action.yml", "action.yaml", "docker-compose.yml", "compose.yaml",
