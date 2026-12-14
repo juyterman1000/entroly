@@ -910,133 +910,42 @@ if __name__ == "__main__":
 # This is equivalent to online stochastic gradient approximation (SPSA)
 # but with zero function evaluations — observations come from real usage.
 
+def component_metric_trend(samples: list[float], alpha: float = 0.15) -> dict[str, Any]:
+    """Compute the EMA from explicitly supplied numbers without keeping history."""
+    if not samples:
+        return {"ema": 0.0, "baseline": 0.0, "improving": False, "delta": 0.0, "count": 0}
+    ema = baseline = float(samples[0])
+    for count, value in enumerate(samples[1:], 2):
+        ema = alpha * float(value) + (1 - alpha) * ema
+        if count % 20 == 0:
+            baseline = ema
+    delta = ema - baseline
+    return {"ema": round(ema, 6), "baseline": round(baseline, 6),
+            "improving": delta > 0, "delta": round(delta, 6), "count": len(samples)}
+
+
 class ComponentFeedbackBus:
-    """Universal feedback bus for all Entroly components.
-
-    Allows any component to log metrics and self-tune parameters
-    based on observed outcomes without provider calls. All work is local.
-    """
-
-    # EMA smooth factor: higher = more responsive to recent data
+    """Retired compatibility interface; no observations are collected."""
+    __slots__ = ()
     EMA_ALPHA = 0.15
 
     def __init__(self, data_dir: str):
-        self._data_dir = Path(data_dir)
-        self._data_dir.mkdir(parents=True, exist_ok=True)
-        self._path = self._data_dir / "component_feedback.jsonl"
-        self._emas: dict[str, dict[str, float]] = {}
-        self._counts: dict[str, int] = {}
+        pass
 
-    def log(
-        self,
-        component: str,
-        metric: str,
-        value: float,
-        params: dict[str, float] | None = None,
-    ) -> None:
-        """Log a metric observation for a component.
-
-        Args:
-            component: Component name (e.g., 'epistemic_router', 'prefetch')
-            metric: Metric name (e.g., 'hit_rate', 'success_rate')
-            value: Observed value (float)
-            params: Current parameter snapshot (for correlation analysis)
-        """
-        entry = {
-            "t": time.time(),
-            "c": component,
-            "m": metric,
-            "v": value,
-        }
-        if params:
-            entry["p"] = params
-
-        try:
-            with open(self._path, "a") as f:
-                f.write(json.dumps(entry) + "\n")
-        except Exception:
-            pass
-
-        # Update in-memory EMA
-        key = f"{component}:{metric}"
-        if key not in self._emas:
-            self._emas[key] = {"ema": value, "baseline": value}
-            self._counts[key] = 1
-        else:
-            self._counts[key] += 1
-            ema = self._emas[key]
-            ema["ema"] = self.EMA_ALPHA * value + (1 - self.EMA_ALPHA) * ema["ema"]
-            # Update baseline every 20 episodes (slow-moving reference)
-            if self._counts[key] % 20 == 0:
-                ema["baseline"] = ema["ema"]
+    def log(self, component: str, metric: str, value: float,
+            params: dict[str, float] | None = None) -> None:
+        return None
 
     def get_trend(self, component: str, metric: str) -> dict[str, Any]:
-        """Get the current trend for a component's metric.
+        return {**component_metric_trend([]), "measurement_available": False}
 
-        Returns:
-            {ema, baseline, improving, delta, count}
-        """
-        key = f"{component}:{metric}"
-        if key not in self._emas:
-            return {"ema": 0.0, "baseline": 0.0, "improving": False, "delta": 0.0, "count": 0}
-
-        ema = self._emas[key]
-        delta = ema["ema"] - ema["baseline"]
-        return {
-            "ema": round(ema["ema"], 6),
-            "baseline": round(ema["baseline"], 6),
-            "improving": delta > 0,
-            "delta": round(delta, 6),
-            "count": self._counts[key],
-        }
-
-    def suggest_adjustment(
-        self,
-        component: str,
-        metric: str,
-        current_value: float,
-        bounds: tuple[float, float],
-        step_size: float = 0.01,
-        maximize: bool = True,
-    ) -> float:
-        """Suggest a parameter adjustment based on observed metric trend.
-
-        Uses SPSA-inspired gradient-free optimization:
-        If metric is improving → keep direction
-        If metric is degrading → reverse direction
-
-        Args:
-            component: Component name
-            metric: Metric to optimize
-            current_value: Current parameter value
-            bounds: (min, max) bounds for the parameter
-            step_size: How much to adjust per step
-            maximize: True if higher metric is better
-
-        Returns:
-            Suggested new value for the parameter
-        """
-        trend = self.get_trend(component, metric)
-        if trend["count"] < 5:
-            return current_value  # Not enough data
-
-        delta = trend["delta"]
-        direction = 1.0 if (delta > 0) == maximize else -1.0
-        new_value = current_value + direction * step_size * (bounds[1] - bounds[0])
-        return max(bounds[0], min(bounds[1], new_value))
+    def suggest_adjustment(self, component: str, metric: str, current_value: float,
+                           bounds: tuple[float, float], step_size: float = 0.01,
+                           maximize: bool = True) -> float:
+        return current_value
 
     def stats(self) -> dict[str, Any]:
-        """Return all component feedbacks at a glance."""
-        result = {}
-        for key, ema in self._emas.items():
-            delta = ema["ema"] - ema["baseline"]
-            result[key] = {
-                "ema": round(ema["ema"], 4),
-                "baseline": round(ema["baseline"], 4),
-                "improving": delta > 0,
-                "episodes": self._counts.get(key, 0),
-            }
-        return result
+        return {}
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1116,134 +1025,31 @@ def start_domain_autotune_daemon(
 
 
 class FeedbackJournal:
-    """Persistent cross-session feedback journal (.jsonl)."""
+    """Retired journal interface. No data is recorded, loaded, or retained."""
+    __slots__ = ()
 
     def __init__(self, journal_dir: str):
-        self.journal_dir = Path(journal_dir)
-        self.journal_dir.mkdir(parents=True, exist_ok=True)
-        self.journal_path = self.journal_dir / "feedback_journal.jsonl"
-        self._cache: list | None = None
-        self._lock = threading.RLock()
-        self._improvement_history_directories: set[Path] = set()
+        pass
 
     def log(self, *, weights: dict[str, float], reward: float,
             selected_count: int = 0, query: str = "",
             selected_sources: list[str] | None = None,
             token_budget: int = 0, turn: int = 0) -> bool:
-        """Log a feedback episode."""
-        entry = {
-            "t": time.time(),
-            "w": weights,
-            "n": selected_count,
-            "src": (selected_sources or [])[:15],
-            "q": query[:120],
-            "r": max(-1.0, min(1.0, reward)),
-            "turn": turn,
-            "bgt": token_budget,
-        }
-        with self._lock:
-            try:
-                with open(self.journal_path, "a") as f:
-                    f.write(json.dumps(entry) + "\n")
-                self._cache = None
-                return True
-            except Exception:
-                return False
+        return False
 
     def load(self, max_age: float = JOURNAL_MAX_AGE_S) -> list[dict]:
-        """Load episodes filtered by max age."""
-        with self._lock:
-            if self._cache is not None:
-                return self._cache
-            cutoff = time.time() - max_age
-            episodes = []
-            try:
-                with open(self.journal_path) as f:
-                    for line in f:
-                        line = line.strip()
-                        if not line:
-                            continue
-                        try:
-                            ep = json.loads(line)
-                            if ep and ep.get("t", 0) >= cutoff and ep.get("w"):
-                                episodes.append(ep)
-                        except Exception:
-                            pass
-            except FileNotFoundError:
-                pass
-            self._cache = episodes
-            return episodes
+        return []
 
     def prune(self, max_age: float = JOURNAL_MAX_AGE_S) -> bool:
-        """Atomically remove episodes older than max_age."""
-        # History uses the runtime config's directory, which need not be the
-        # feedback directory. Keep the existing bool contract on any failure.
-        try:
-            from .improvement_history import ImprovementHistory
-
-            directories = self._improvement_history_directories | {runtime_config_path().parent}
-            for directory in directories:
-                try:
-                    ImprovementHistory(directory).prune()
-                except Exception as exc:
-                    logger.warning("improvement history prune failed: %s", type(exc).__name__)
-        except Exception as exc:
-            logger.warning("improvement history prune unavailable: %s", type(exc).__name__)
-        with self._lock:
-            self._cache = None
-            kept = self.load(max_age)
-            self._cache = None
-            temp_path: Path | None = None
-            try:
-                with tempfile.NamedTemporaryFile(
-                    "w",
-                    dir=self.journal_dir,
-                    prefix=f".{self.journal_path.name}.",
-                    suffix=".tmp",
-                    delete=False,
-                ) as f:
-                    temp_path = Path(f.name)
-                    for ep in kept:
-                        f.write(json.dumps(ep) + "\n")
-                temp_path.replace(self.journal_path)
-                return True
-            except Exception:
-                if temp_path is not None:
-                    try:
-                        temp_path.unlink(missing_ok=True)
-                    except OSError:
-                        pass
-                return False
+        return False
 
     def count(self) -> int:
-        return len(self.load())
+        return 0
 
     def stats(self) -> dict[str, Any]:
-        eps = self.load()
-        if not eps:
-            return {
-                "episodes": 0,
-                "successes": 0,
-                "failures": 0,
-                "avg_reward": 0,
-                "last_episode_at": None,
-                "last_reward": None,
-            }
-        successes = sum(1 for e in eps if e["r"] > 0)
-        failures = sum(1 for e in eps if e["r"] < 0)
-        avg_reward = sum(e["r"] for e in eps) / len(eps)
-        # The journal is append-only and `load()` preserves file order, so
-        # "last" means the most recently appended valid episode. Using max(t)
-        # is unstable when several writes occur inside the same clock tick.
-        last_ep = eps[-1]
-        return {
-            "episodes": len(eps),
-            "successes": successes,
-            "failures": failures,
-            "avg_reward": round(avg_reward, 3),
-            "last_episode_at": last_ep.get("t"),
-            "last_reward": round(float(last_ep.get("r", 0) or 0), 3),
-        }
+        return {"episodes": 0, "successes": 0, "failures": 0,
+                "avg_reward": None, "last_episode_at": None, "last_reward": None,
+                "measurement_available": False, "status": "retired"}
 
 
 def _normalize_weights(w: dict[str, float]) -> dict[str, float]:
@@ -1582,8 +1388,6 @@ class DreamingLoop:
     ):
         self._journal = journal
         self._config_path = config_path or runtime_config_path()
-        if isinstance(journal, FeedbackJournal):
-            journal._improvement_history_directories.add(Path(self._config_path).parent)
         self._history: _BenchmarkHistory | None = None
         self._max_iterations = max_iterations
         self._cooldown_s = cooldown_s

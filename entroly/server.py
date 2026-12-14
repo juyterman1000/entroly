@@ -989,11 +989,7 @@ def create_mcp_server(
             raise RuntimeError("bounded stats resource exceeded 16 KiB")
         return encoded
 
-    # P2.2: Wire implicit-reward → FeedbackJournal so TaskProfileOptimizer
-    # and DreamingLoop get signal from every optimize_context() call,
-    # not just rare explicit record_outcome MCP calls.
-    if getattr(engine, "_journal_callback", None) is None:
-        engine.set_journal_callback(_feedback_journal.log)
+    # Automatic feedback journal wiring was retired.
 
     # ── RAVS v1: append-only event log + helpers ─────────────────────
     # Path lives under the same checkpoint dir so a project's RAVS data
@@ -1855,19 +1851,7 @@ def create_mcp_server(
             else:
                 engine.record_failure(ids)
 
-        # Log to cross-session feedback journal for autotune
-        if _last_opt_ctx:
-            _feedback_journal.log(
-                weights=_last_opt_ctx.get("weights", {}),
-                reward=1.0 if success else -1.0,
-                selected_count=_last_opt_ctx.get("selected_count", 0),
-                query=_last_opt_ctx.get("query", ""),
-                token_budget=_last_opt_ctx.get("token_budget", 0),
-                turn=_last_opt_ctx.get("turn", 0),
-            )
-            # Re-optimize task profiles periodically
-            if _feedback_journal.count() % 5 == 0:
-                _task_profiles.optimize_all()
+        # No cross-session feedback journal is maintained.
 
         # ── RAVS legacy bridge ────────────────────────────────────
         # Always record, but as WEAK strength with the agent_self_report

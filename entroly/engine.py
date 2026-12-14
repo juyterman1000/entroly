@@ -2153,14 +2153,8 @@ class EntrolyEngine:
         }
 
     def set_journal_callback(self, fn: Any) -> None:
-        """Register a callback for implicit-reward FeedbackJournal logging.
-
-        Signature: ``fn(*, weights, reward, selected_count, query, token_budget)``
-
-        Wired by ``create_mcp_server`` to ``_feedback_journal.log()``.
-        This decouples the engine from journal IO concerns.
-        """
-        self._journal_callback = fn
+        """Retired callback registration; no callable or observations are retained."""
+        return None
 
     def _compute_memory_nudges(
         self,
@@ -2258,37 +2252,9 @@ class EntrolyEngine:
         else:
             return self._recall_python(query, top_k)
 
-    def _log_outcome_to_journal(
-        self,
-        fragment_ids: list[str],
-        reward: float,
-    ) -> None:
-        """Feed FeedbackJournal from genuine outcome signals only.
-
-        Called by record_success (+1.0) and record_failure (-1.0) —
-        both come from real user validation (explicit record_outcome
-        MCP calls or proxy rephrase/topic-change detection). Never
-        from budget-shape implicit rewards.
-        """
-        if not self._journal_callback:
-            return
-        try:
-            # Reconstruct current weights for the journal entry
-            weights = {
-                "w_r": self.config.weight_recency,
-                "w_f": self.config.weight_frequency,
-                "w_s": self.config.weight_semantic_sim,
-                "w_e": self.config.weight_entropy,
-            }
-            self._journal_callback(
-                weights=weights,
-                reward=reward,
-                selected_count=len(fragment_ids),
-                query="",  # Not available at record time
-                token_budget=0,
-            )
-        except Exception:
-            pass  # Never fail outcome recording for journal IO
+    def _log_outcome_to_journal(self, fragment_ids: list[str], reward: float) -> None:
+        """Retired journal hook; intentionally performs no collection."""
+        return None
 
     def _resolve_native_feedback_ids(self, fragment_ids: list[str]) -> list[str]:
         """Map synthetic QCCR IDs back to the native fragments they represent."""
