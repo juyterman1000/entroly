@@ -10,7 +10,7 @@ Production goals:
 - safety checks before storing sensitive memory,
 - deterministic budget-aware recall,
 - explicit selected/omitted receipts,
-- atomic save/load for durable local memory.
+- caller-owned in-memory snapshots, without file persistence.
 
 It does not require an embeddings API, vector database, network call, or native
 extension. When native bindings for the Rust MemoryManager/SCHIPC/ComplianceGate
@@ -23,12 +23,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import re
-import tempfile
 import time
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
 from threading import RLock
 from typing import Iterable, Literal
 
@@ -308,36 +305,6 @@ def _compute_origin_digest(
     return "sha256:" + hashlib.sha256(payload).hexdigest()
 
 
-def _atomic_write_json(path: Path, payload: dict[str, object]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = -1
-    tmp_name = ""
-    try:
-        fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            fd = -1
-            json.dump(payload, f, ensure_ascii=False, indent=2, sort_keys=True)
-            f.write("\n")
-            f.flush()
-            os.fsync(f.fileno())
-        try:
-            os.chmod(tmp_name, 0o600)
-        except OSError:
-            pass
-        os.replace(tmp_name, path)
-    finally:
-        if fd != -1:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-        if tmp_name and os.path.exists(tmp_name):
-            try:
-                os.unlink(tmp_name)
-            except OSError:
-                pass
-
-
 @dataclass(slots=True)
 class MemorySafetyFinding:
     """Sensitive or unsafe content detected before memory storage."""
@@ -504,7 +471,7 @@ class MemoryOS:
 
     The facade is intentionally conservative: local-only, bounded, safe by
     default, and deterministic. It stores entries in process memory; use
-    ``save(path)`` and ``load(path)`` for durable local memory.
+    Caller-owned instances can be converted to and from in-memory snapshots.
     """
 
     def __init__(
@@ -1068,20 +1035,6 @@ class MemoryOS:
                 },
                 "entries": [asdict(entry) for entry in self._entries.values()],
             }
-
-    def save(self, path: str | os.PathLike[str]) -> Path:
-        """Atomically save memory state to a local JSON file with owner-only permissions."""
-        out = Path(path).expanduser()
-        _atomic_write_json(out, self.snapshot())
-        return out
-
-    @classmethod
-    def load(cls, path: str | os.PathLike[str]) -> "MemoryOS":
-        """Load MemoryOS from a local JSON snapshot."""
-        data = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            raise ValueError("memory snapshot must be a JSON object")
-        return cls.from_snapshot(data)
 
     @classmethod
     def from_snapshot(cls, snapshot: dict[str, object]) -> "MemoryOS":

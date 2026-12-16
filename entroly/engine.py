@@ -20,16 +20,13 @@ differently from an MCP one.
 
 from __future__ import annotations
 import copy
-import gzip
 import hashlib
 import inspect
-import json
 import logging
 import os
 import re
 import sys
 import threading
-import uuid
 from functools import lru_cache, wraps
 from pathlib import Path
 from typing import Any, Callable
@@ -43,6 +40,7 @@ from .change_listener import WorkspaceChangeListener
 from .change_pipeline import ChangePipeline
 from .checkpoint import (
     CheckpointManager,
+    PersistenceRemovedError,
     ContextFragment,
     _dict_to_fragment,
     _fragment_to_dict,
@@ -1252,22 +1250,8 @@ class EntrolyEngine:
         self._fragment_cache: dict[str, dict[str, Any]] = {}
         self._fragment_cache_dirty: bool = True
 
-        # ── Long-term memory (Hippocampus integration) ────────────
-        # Initialized here (not in create_mcp_server) so that anyone
-        # constructing an EntrolyEngine directly — proxy users, SDK
-        # users, tests — gets a working engine. Falls back to None
-        # when hippocampus-sharp-memory isn't installed; consumers
-        # must guard with ``getattr(engine, '_ltm', None) is not None``
-        # to handle both "absent" and "present-but-disabled" cases.
-        try:
-            from .long_term_memory import LongTermMemory, is_available
-            if is_available():
-                self._ltm = LongTermMemory()
-            else:
-                self._ltm = None
-        except Exception as _ltm_err:
-            logger.debug("LongTermMemory init skipped: %s", _ltm_err)
-            self._ltm = None
+        # Never initialize a persistent memory integration implicitly.
+        self._ltm = None
 
         # ── Per-fragment selection counter ─────────────────────────
         # Drives the "consider pinning" memory nudge (P1.D1). A fragment
@@ -1281,191 +1265,16 @@ class EntrolyEngine:
         # implicit rewards. Wired by create_mcp_server.
         self._journal_callback: Any = None
 
-        # Fix #5: Validate that the checkpoint directory is writable at startup.
-        # Fail fast with a clear error rather than a cryptic gzip/PermissionError
-        # during the first auto-checkpoint (which could happen mid-session).
-        self._validate_checkpoint_dir()
-
-        # ── Persistent Repo-Level Indexing ──
-        # On startup, try to load a previous session's index for instant warm retrieval.
-        # Index is stored at <checkpoint_dir>/index.json.gz (gzip-compressed JSON).
-        # Gated by config.use_persistent_index, which controls BOTH the load
-        # path here and the save path in auto_checkpoint(), so test/probe
-        # engines that opt out are fully ephemeral (no read, no write).
-        self._index_path = str(Path(self.config.checkpoint_dir) / "index.json.gz")
-        # ── Warm-start: load the persistent index LAZILY, on first use ──
-        # Previously the index loaded synchronously here, blocking engine
-        # construction (and, critically, an MCP server's startup handshake) for
-        # seconds on a large warm-start cache — which reads as "broken" to
-        # Claude Desktop / Cursor on first launch. Instead, defer the load to
-        # the first optimize/recall call (_ensure_index_loaded). Construction —
-        # and the MCP handshake — return instantly; the one-time load happens on
-        # the FIRST request, on the request thread (no background thread, so no
-        # concurrent Rust &mut borrow / "Already borrowed" race). A lock makes
-        # the one-time load idempotent under concurrent first calls.
-        self._index_load_lock = threading.Lock()
-        # Reconciliation spans remove -> ingest -> dependency rebuild ->
-        # persistence. Serialize that transaction across manual calls and the
-        # background watcher; an RLock permits auto_index's warm-cache path to
-        # invoke reconciliation without deadlocking itself.
+        # All index mutations remain process-local. No warm-start or disk probe.
         self._index_mutation_lock = threading.RLock()
-        self._index_loaded = not self.config.use_persistent_index
-        if not self.config.use_persistent_index:
-            logger.debug("Persistent index disabled by config (isolated/ephemeral engine)")
+        self._index_loaded = True
 
         # Host GC policy is process-wide. Entroly deliberately leaves it
         # untouched: a library must not freeze, disable, enable, or collect
         # objects owned by the embedding application or its other threads.
 
-    @property
-    def _index_owner_path(self) -> str:
-        """Sidecar recording which root the persisted index was built from."""
-        return str(Path(self.config.checkpoint_dir) / "index_owner.json")
-
-    def _recorded_index_root(self) -> tuple[str | None, str]:
-        """The root the persisted index belongs to, and how we know.
-
-        Returns ``(root, basis)`` where basis is ``"stamp"``, ``"freshness"``,
-        ``"absent"`` or ``"unreadable"``. ``None`` means provenance could not be
-        established -- which is deliberately distinct from "it does not match",
-        because the two call for different actions.
-
-        The index file itself is written by the native ``persist_index``, whose
-        format is shared with other distributions; a sidecar keeps provenance
-        under Python's control without a cross-version schema change.
-        """
-        try:
-            owner = Path(self._index_owner_path)
-            if owner.is_file():
-                recorded = json.loads(owner.read_text(encoding="utf-8"))
-                root = recorded.get("source_root")
-                if isinstance(root, str) and root:
-                    return root, "stamp"
-            # Written on every index pass by the freshness ledger, so an index
-            # from a current build is identifiable even without a stamp.
-            ledger = Path(self.config.checkpoint_dir) / "index_freshness.json"
-            if ledger.is_file():
-                recorded = json.loads(ledger.read_text(encoding="utf-8"))
-                root = recorded.get("project_dir")
-                if isinstance(root, str) and root:
-                    return root, "freshness"
-        except (OSError, ValueError, TypeError):
-            return None, "unreadable"
-        return None, "absent"
-
-    def _stamp_index_owner(self, source_root: str) -> None:
-        """Record the root this index was built from. Best effort by design."""
-        try:
-            path = Path(self._index_owner_path)
-            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            temporary = path.with_suffix(f".{os.getpid()}.tmp")
-            temporary.write_text(
-                json.dumps({"schema_version": 1, "source_root": source_root},
-                           sort_keys=True),
-                encoding="utf-8",
-            )
-            os.replace(temporary, path)
-        except OSError as exc:
-            logger.debug("index owner stamp not written: %s", exc)
-
-    def _warm_start_is_permitted(self) -> bool:
-        """Whether the persisted index belongs to the root we intend to serve.
-
-        A persisted index carries no corpus identity of its own, so warm-start
-        used to restore whatever the state directory last held. Two projects
-        sharing an ``ENTROLY_DIR`` -- the normal result of setting it globally
-        or pinning it in a host config -- meant one project's engine could
-        answer from the other's source with no warning at all.
-
-        Refuses on a known mismatch. Unknown provenance is allowed through once,
-        loudly, and stamped so the next session can decide properly: every index
-        written before this check existed is unstamped, and refusing them all
-        would turn a confidentiality fix into a cache wipe for every upgrade.
-        """
-        from .server_source_root import resolved_source_root
-
-        intended = resolved_source_root()
-        recorded, basis = self._recorded_index_root()
-        if recorded is None:
-            if basis != "absent":
-                logger.warning(
-                    "Warm-start index provenance could not be read (%s); "
-                    "restoring it anyway and recording this root", basis,
-                )
-            self._stamp_index_owner(intended)
-            return True
-        try:
-            same = Path(recorded).resolve() == Path(intended).resolve()
-        except (OSError, ValueError):
-            same = str(recorded) == str(intended)
-        if not same:
-            logger.warning(
-                "Refusing the warm-start index: it was built from %s but this "
-                "server serves %s. Sharing one ENTROLY_DIR across projects "
-                "would otherwise answer from the wrong repository. Indexing "
-                "fresh; set a separate ENTROLY_DIR per project to keep both.",
-                recorded, intended,
-            )
-            return False
-        return True
-
     def _ensure_index_loaded(self) -> None:
-        """Lazily load the persistent warm-start index on first use.
-
-        Called at the top of the request-path entry points (optimize/recall).
-        Runs on the calling thread — no background thread — so there is never a
-        concurrent Rust ``&mut`` borrow. Idempotent and lock-guarded so two
-        concurrent first calls don't both load. Cheap no-op after the first.
-        """
-        if self._index_loaded:
-            return
-        with self._index_load_lock:
-            if self._index_loaded:
-                return
-            # Checked inside the lock and before any read: a refusal must mark
-            # the engine loaded-and-empty, or every later call retries it.
-            if not self._warm_start_is_permitted():
-                self._index_loaded = True
-                return
-            try:
-                if not self._use_rust:
-                    loaded = self._load_index_compat(self._index_path)
-                    if loaded:
-                        logger.info(
-                            "Warm-start: restored %d Python index fragments from %s",
-                            loaded,
-                            self._index_path,
-                        )
-                    else:
-                        logger.info("No persistent index found, starting fresh session")
-                    return
-                try:
-                    loaded = self._rust.load_index(self._index_path)
-                    if loaded:
-                        n = self._rust.fragment_count()
-                        logger.info(f"Warm-start: restored {n} index fragments from {self._index_path}")
-                        self._ensure_gzip_index(self._index_path)
-                    else:
-                        logger.info("No persistent index found, starting fresh session")
-                except AttributeError:
-                    loaded = self._load_index_compat(self._index_path)
-                    if loaded:
-                        logger.info(f"Warm-start: restored {loaded} index fragments from {self._index_path}")
-                    else:
-                        logger.debug("Rust engine does not support load_index -- skipping persistent index")
-                except OSError:
-                    logger.info("No persistent index found, starting fresh session")
-                except Exception as e:
-                    try:
-                        loaded = self._load_index_compat(self._index_path)
-                        if loaded:
-                            logger.info(f"Warm-start: restored {loaded} index fragments from {self._index_path}")
-                        else:
-                            logger.warning(f"Failed to load persistent index: {e}")
-                    except Exception:
-                        logger.warning(f"Failed to load persistent index: {e}")
-            finally:
-                self._index_loaded = True
+        """No durable index exists to load."""
 
     def wait_until_warm(self, timeout: float | None = None) -> bool:
         """Trigger the lazy warm-start load now and return True once loaded.
@@ -1526,8 +1335,6 @@ class EntrolyEngine:
             result = self._rust.ingest(content, source, token_count, is_pinned)
             if source:
                 self._prefetch.record_access(source, self._rust.get_turn())
-            if self._checkpoint_mgr.should_auto_checkpoint():
-                self._auto_checkpoint()
             return dict(result)
         return self._ingest_python(content, source, token_count, is_pinned)
 
@@ -2346,14 +2153,8 @@ class EntrolyEngine:
         }
 
     def set_journal_callback(self, fn: Any) -> None:
-        """Register a callback for implicit-reward FeedbackJournal logging.
-
-        Signature: ``fn(*, weights, reward, selected_count, query, token_budget)``
-
-        Wired by ``create_mcp_server`` to ``_feedback_journal.log()``.
-        This decouples the engine from journal IO concerns.
-        """
-        self._journal_callback = fn
+        """Retired callback registration; no callable or observations are retained."""
+        return None
 
     def _compute_memory_nudges(
         self,
@@ -2451,37 +2252,9 @@ class EntrolyEngine:
         else:
             return self._recall_python(query, top_k)
 
-    def _log_outcome_to_journal(
-        self,
-        fragment_ids: list[str],
-        reward: float,
-    ) -> None:
-        """Feed FeedbackJournal from genuine outcome signals only.
-
-        Called by record_success (+1.0) and record_failure (-1.0) —
-        both come from real user validation (explicit record_outcome
-        MCP calls or proxy rephrase/topic-change detection). Never
-        from budget-shape implicit rewards.
-        """
-        if not self._journal_callback:
-            return
-        try:
-            # Reconstruct current weights for the journal entry
-            weights = {
-                "w_r": self.config.weight_recency,
-                "w_f": self.config.weight_frequency,
-                "w_s": self.config.weight_semantic_sim,
-                "w_e": self.config.weight_entropy,
-            }
-            self._journal_callback(
-                weights=weights,
-                reward=reward,
-                selected_count=len(fragment_ids),
-                query="",  # Not available at record time
-                token_budget=0,
-            )
-        except Exception:
-            pass  # Never fail outcome recording for journal IO
+    def _log_outcome_to_journal(self, fragment_ids: list[str], reward: float) -> None:
+        """Retired journal hook; intentionally performs no collection."""
+        return None
 
     def _resolve_native_feedback_ids(self, fragment_ids: list[str]) -> list[str]:
         """Map synthetic QCCR IDs back to the native fragments they represent."""
@@ -2691,126 +2464,13 @@ class EntrolyEngine:
         ]
 
     def checkpoint(self, metadata: dict[str, Any] | None = None) -> str:
-        """Manually create a checkpoint."""
-        checkpoint_path = self._auto_checkpoint(metadata)
-        if self._use_rust and self.config.use_persistent_index:
-            self._ensure_gzip_index(self._index_path)
-        return checkpoint_path
+        raise PersistenceRemovedError("Persistent checkpoint storage has been removed")
 
     def persist_index(self) -> dict[str, Any]:
-        """Durably persist the live repository index without creating a checkpoint.
-
-        Incremental workspace reconciliation can happen long before graceful
-        shutdown. Persisting once per successful reconciliation prevents a crash
-        from resurrecting deleted or superseded source content on the next run.
-        """
-        self._ensure_index_loaded()
-        if not self.config.use_persistent_index:
-            return {"status": "disabled", "reason": "persistent_index_disabled"}
-        state = (
-            self._rust.export_state()
-            if self._use_rust
-            else self._python_index_state()
-        )
-        self._write_gzip_index(self._index_path, state)
-        # Stamp the root alongside the bytes, so the next session can tell
-        # whose index this is instead of assuming it is its own.
-        from .server_source_root import resolved_source_root
-
-        self._stamp_index_owner(
-            str(getattr(self, "_indexed_source_root", "") or resolved_source_root())
-        )
-        return {
-            "status": "persisted",
-            "path": self._index_path,
-            "fragment_count": (
-                int(self._rust.fragment_count())
-                if self._use_rust
-                else len(self._fragments)
-            ),
-        }
+        return {"status": "disabled", "reason": "persistent_index_removed"}
 
     def resume(self, query: str = "", project: str = "") -> dict[str, Any]:
-        """Resume the latest checkpoint or a query-relevant checkpoint."""
-        match = None
-        if query.strip():
-            match = self._checkpoint_mgr.find_relevant(query, project=project)
-            if match is None:
-                return {
-                    "status": "no_relevant_checkpoint_found",
-                    "query": query,
-                    "project": project,
-                }
-            ckpt = match.checkpoint
-        else:
-            ckpt = self._checkpoint_mgr.load_latest()
-            if ckpt is None:
-                return {"status": "no_checkpoint_found"}
-
-        if self._use_rust:
-            # Try to restore from full engine state (preferred)
-            engine_state = ckpt.metadata.get("engine_state") if ckpt.metadata else None
-            if engine_state:
-                self._rust.import_state(engine_state)
-            else:
-                # Fallback: re-create engine and re-ingest fragments
-                self._rust = _build_rust_engine(self.config)
-                for frag_data in ckpt.fragments:
-                    self._rust.ingest(
-                        frag_data["content"],
-                        frag_data.get("source", ""),
-                        frag_data.get("token_count", 0),
-                        frag_data.get("is_pinned", False),
-                    )
-        else:
-            self._fragments.clear()
-            for frag in self._checkpoint_mgr.restore_fragments(ckpt):
-                self._fragments[frag.fragment_id] = frag
-            self._dedup = _PyDedupIndex(
-                hamming_threshold=getattr(self.config, "dedup_hamming_threshold", 3)
-            )
-            for fid, fp in ckpt.dedup_fingerprints.items():
-                self._dedup._fingerprints[fid] = fp
-            self._current_turn = ckpt.current_turn
-
-        # Restore co-access patterns
-        from collections import Counter
-        for src, targets in ckpt.co_access_data.items():
-            self._prefetch._co_access[src] = Counter(targets)
-
-        decisions = ckpt.metadata.get("decisions")
-        modified_files = ckpt.metadata.get("modified_files")
-        public_metadata = {
-            "instance_id": str(ckpt.metadata.get("instance_id", "")),
-            "has_task": bool(ckpt.metadata.get("task")),
-            "has_step": bool(ckpt.metadata.get("step")),
-            "decision_count": len(decisions) if isinstance(decisions, list) else 0,
-            "modified_file_count": (
-                len(modified_files) if isinstance(modified_files, list) else 0
-            ),
-        }
-        result: dict[str, Any] = {
-            "status": "resumed",
-            "checkpoint_id": ckpt.checkpoint_id,
-            "restored_fragments": len(ckpt.fragments),
-            "restored_turn": ckpt.current_turn,
-            "metadata": public_metadata,
-            "continuity_context": (
-                self._checkpoint_mgr.render_recovery_context(match)
-                if match is not None
-                else self._checkpoint_mgr.render_checkpoint_context(ckpt)
-            ),
-        }
-        if match is not None:
-            result["relevance"] = {
-                "score": match.score,
-                "matched_terms": list(match.matched_terms),
-                "lexical_score": match.lexical_score,
-                "source_score": match.source_score,
-                "project_score": match.project_score,
-                "recency_score": match.recency_score,
-            }
-        return result
+        return {"status": "disabled", "reason": "persistent_checkpoint_removed"}
 
     @staticmethod
     def _honest_savings_block(savings: Any) -> dict[str, Any]:
@@ -2883,7 +2543,6 @@ class EntrolyEngine:
         already read it.
         """
         import datetime
-        import os
         import platform
 
         stamp: dict[str, Any] = {
@@ -2932,278 +2591,6 @@ class EntrolyEngine:
             return dict(result)
         else:
             return {"error": "Explainability requires Rust engine"}
-
-    def _auto_checkpoint(
-        self,
-        metadata: dict[str, Any] | None = None,
-    ) -> str:
-        """Create an auto-checkpoint."""
-        if self._use_rust:
-            co_access = {
-                k: dict(v)
-                for k, v in self._prefetch._co_access.items()
-            }
-            # Export full engine state (not empty fragments)
-            engine_state = self._rust.export_state()
-            # Auto-persist repo-level index alongside checkpoint, but only if
-            # this engine is wired to the shared index. Ephemeral engines
-            # (config.use_persistent_index=False) MUST NOT write — otherwise
-            # they'd overwrite another caller's index with their tiny state.
-            if self.config.use_persistent_index:
-                try:
-                    self._write_gzip_index(self._index_path, engine_state)
-                except Exception as e:
-                    logger.debug(f"Failed to persist index: {e}")
-            checkpoint_path = self._checkpoint_mgr.save(
-                fragments=[],
-                dedup_fingerprints={},
-                co_access_data=co_access,
-                current_turn=self._rust.get_turn(),
-                metadata={**(metadata or {}), "engine_state": engine_state},
-                stats=self.get_stats(),
-            )
-            if self.config.use_persistent_index:
-                self._ensure_gzip_index(self._index_path)
-            return checkpoint_path
-        else:
-            co_access = {
-                k: dict(v)
-                for k, v in self._prefetch._co_access.items()
-            }
-            checkpoint_path = self._checkpoint_mgr.save(
-                fragments=list(self._fragments.values()),
-                dedup_fingerprints=dict(self._dedup._fingerprints),
-                co_access_data=co_access,
-                current_turn=self._current_turn,
-                metadata=metadata,
-                stats=self.get_stats(),
-            )
-            if self.config.use_persistent_index:
-                try:
-                    self._write_gzip_index(
-                        self._index_path,
-                        self._python_index_state(),
-                    )
-                except Exception as exc:
-                    logger.debug("Failed to persist Python index: %s", exc)
-            return checkpoint_path
-
-    def _validate_checkpoint_dir(self) -> None:
-        """Fix #5: Validate checkpoint directory is writable at startup."""
-        ckpt_dir = self.config.checkpoint_dir
-        try:
-            os.makedirs(ckpt_dir, exist_ok=True)
-            # Use one probe per startup. A shared filename lets concurrent
-            # engines both open it, then the first unlink makes the second
-            # falsely report a writable directory as unwritable.
-            probe = os.path.join(
-                str(ckpt_dir), f".entroly_write_probe-{uuid.uuid4().hex}"
-            )
-            try:
-                with open(probe, "w") as f:
-                    f.write("ok")
-            finally:
-                try:
-                    os.unlink(probe)
-                except FileNotFoundError:
-                    # A concurrent cleanup may remove an otherwise successful
-                    # probe; that is not evidence that the directory is bad.
-                    pass
-        except OSError as e:
-            raise RuntimeError(
-                f"Entroly checkpoint directory '{ckpt_dir}' is not writable: {e}.\n"
-                f"Set the ENTROLY_DIR env var or pass checkpoint_dir= to EntrolyConfig "
-                f"to point to a writable location."
-            ) from e
-
-    @staticmethod
-    def _ensure_gzip_index(path: str) -> None:
-        """Normalize legacy native index writes to gzip.
-
-        Some older ``entroly-core`` wheels wrote plain JSON to
-        ``index.json.gz``. The Rust source now writes gzip, but Python users can
-        still have an older native wheel installed. Normalizing here keeps the
-        public Python contract true: files ending in ``.json.gz`` are readable
-        by gzip tools and by the isolation tests.
-        """
-        p = Path(path)
-        try:
-            raw = p.read_bytes()
-        except OSError:
-            return
-        if not raw or (len(raw) >= 2 and raw[0] == 0x1F and raw[1] == 0x8B):
-            return
-        tmp = EntrolyEngine._staging_path(p)
-        try:
-            with gzip.open(tmp, "wb") as f:
-                f.write(raw)
-            try:
-                os.chmod(tmp, 0o600)
-            except OSError:
-                pass
-            os.replace(tmp, p)
-        finally:
-            tmp.unlink(missing_ok=True)
-
-    @staticmethod
-    def _staging_path(target: Path) -> Path:
-        """A staging file no other writer of ``target`` can be using.
-
-        The proxy, the MCP server and CLI commands in one project write the
-        same index. A shared ``index.json.gz.tmp`` let a second writer
-        truncate the first one's staging file mid-write: renames failed with
-        FileNotFoundError and a corrupt index was published, so the next
-        start logged "Failed to load persistent index" and re-indexed.
-        """
-        return target.with_name(
-            f"{target.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp"
-        )
-
-    @staticmethod
-    def _write_gzip_index(path: str, state: str | dict[str, Any]) -> None:
-        """Persist an exported engine state as real gzip JSON.
-
-        The Python API documents ``index.json.gz`` as gzip-compressed JSON.
-        Some published native wheels still write plain JSON from
-        ``persist_index``; writing the exported state here makes the disk
-        contract independent of the installed native wheel version.
-        """
-        p = Path(path)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        if isinstance(state, str):
-            data = state
-        else:
-            data = json.dumps(state, separators=(",", ":"))
-        tmp = EntrolyEngine._staging_path(p)
-        try:
-            with gzip.open(tmp, "wt", encoding="utf-8") as f:
-                f.write(data)
-            try:
-                os.chmod(tmp, 0o600)
-            except OSError:
-                pass
-            os.replace(tmp, p)
-        finally:
-            tmp.unlink(missing_ok=True)
-
-    # ── Python fallback implementations ──────────────────────────────
-
-    def _python_index_state(self) -> dict[str, Any]:
-        """Return a portable warm-start snapshot for the Python engine."""
-        return {
-            "schema_version": "entroly.python-index.v1",
-            "current_turn": self._current_turn,
-            "fragments": [
-                _fragment_to_dict(fragment)
-                for fragment in self._fragments.values()
-            ],
-            "co_access_data": {
-                source: dict(targets)
-                for source, targets in self._prefetch._co_access.items()
-            },
-            "feedback": {
-                "success": dict(self._wilson._success),
-                "failure": dict(self._wilson._failure),
-            },
-            "counters": {
-                "fragments_ingested": self._total_fragments_ingested,
-                "duplicates_caught": self._total_duplicates_caught,
-                "optimizations": self._total_optimizations,
-                "tokens_saved": self._total_tokens_saved,
-            },
-        }
-
-    def _load_python_index(self, path: str) -> int:
-        """Restore a Python-engine warm-start snapshot, failing closed."""
-        p = Path(path)
-        if not p.exists():
-            return 0
-        try:
-            raw = p.read_bytes()
-            if len(raw) >= 2 and raw[:2] == b"\x1f\x8b":
-                raw = gzip.decompress(raw)
-            state = json.loads(raw.decode("utf-8"))
-            if (
-                not isinstance(state, dict)
-                or state.get("schema_version") != "entroly.python-index.v1"
-                or not isinstance(state.get("fragments"), list)
-            ):
-                return 0
-            fragments = [_dict_to_fragment(item) for item in state["fragments"]]
-            co_access = state.get("co_access_data", {})
-            if not isinstance(co_access, dict):
-                co_access = {}
-            feedback = state.get("feedback", {})
-            if not isinstance(feedback, dict):
-                feedback = {}
-            counters = state.get("counters", {})
-            if not isinstance(counters, dict):
-                counters = {}
-        except (EOFError, gzip.BadGzipFile, json.JSONDecodeError, OSError, TypeError, ValueError, KeyError):
-            return 0
-
-        self._fragments = {fragment.fragment_id: fragment for fragment in fragments}
-        self._dedup = _PyDedupIndex(
-            hamming_threshold=getattr(self.config, "dedup_hamming_threshold", 3)
-        )
-        from collections import Counter, defaultdict
-
-        self._global_token_counts = Counter()
-        self._total_token_count = 0
-        for fragment in fragments:
-            self._dedup.insert(fragment.fragment_id, fragment.content)
-            tokens = fragment.content.lower().split()
-            self._global_token_counts.update(tokens)
-            self._total_token_count += len(tokens)
-        def _nonnegative_int(value: object, default: int = 0) -> int:
-            try:
-                return max(0, int(value))
-            except (TypeError, ValueError, OverflowError):
-                return default
-
-        self._total_fragments_ingested = _nonnegative_int(
-            counters.get("fragments_ingested"), len(fragments)
-        )
-        self._total_duplicates_caught = _nonnegative_int(
-            counters.get("duplicates_caught")
-        )
-        self._total_optimizations = _nonnegative_int(counters.get("optimizations"))
-        self._total_tokens_saved = _nonnegative_int(counters.get("tokens_saved"))
-        self._current_turn = _nonnegative_int(state.get("current_turn"))
-        for field, target in (
-            ("success", self._wilson._success),
-            ("failure", self._wilson._failure),
-        ):
-            raw_counts = feedback.get(field, {})
-            if isinstance(raw_counts, dict):
-                target.update({
-                    str(fragment_id): _nonnegative_int(count)
-                    for fragment_id, count in raw_counts.items()
-                })
-        restored_co_access: defaultdict[str, Counter] = defaultdict(Counter)
-        for source, targets in co_access.items():
-            if isinstance(targets, dict):
-                restored_co_access[str(source)] = Counter(targets)
-        self._prefetch._co_access = restored_co_access
-        return len(fragments)
-
-    def _load_index_compat(self, path: str) -> int:
-        """Load a persisted index without relying on native gzip support."""
-        if not self._use_rust:
-            return self._load_python_index(path)
-        p = Path(path)
-        if not p.exists():
-            return 0
-        raw = p.read_bytes()
-        if not raw:
-            return 0
-        if len(raw) >= 2 and raw[0] == 0x1F and raw[1] == 0x8B:
-            state = gzip.decompress(raw).decode("utf-8")
-        else:
-            state = raw.decode("utf-8")
-        self._rust.import_state(state)
-        self._write_gzip_index(path, state)
-        return int(self._rust.fragment_count())
 
     def _ingest_python(self, content, source, token_count, is_pinned):
         """Python fallback for ingest (when Rust not available)."""
@@ -3283,8 +2670,6 @@ class EntrolyEngine:
         if source:
             self._prefetch.record_access(source, self._current_turn)
 
-        if self._checkpoint_mgr.should_auto_checkpoint():
-            self._auto_checkpoint()
 
         # Fix #3: extract skeleton for code files (Python fallback)
         has_skeleton = False

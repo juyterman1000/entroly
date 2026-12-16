@@ -260,11 +260,6 @@ check(
     lambda: f"{len(result.get('selected_fragments', []))} frags",
 )
 check(
-    "Federation",
-    lambda: __import__("entroly.federation", fromlist=["FederationClient"]).FederationClient
-    and "OK",
-)
-check(
     "CCR reversible",
     lambda: __import__("entroly.ccr", fromlist=["get_ccr_store"]).get_ccr_store
     and "OK",

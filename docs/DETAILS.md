@@ -199,11 +199,11 @@ Install `entroly-core` explicitly, call `entroly.repair()`, or opt in to startup
 repair with `ENTROLY_ENABLE_SELF_HEAL=1`. `ENTROLY_NO_SELF_HEAL=1` and
 `ENTROLY_AIR_GAP=1` override consent. See [Install](../README.md#install).
 
-**Single binary, no Python** — a standalone Rust proxy that auto-detects Anthropic/OpenAI/Gemini and stays cache-aligned:
+**Single binary, no Python** — local context compression without an HTTP forwarding server:
 
 ```bash
-cd entroly/entroly-core && cargo build --release --bin entroly-rs --features proxy
-./target/release/entroly-rs proxy --upstream https://api.anthropic.com
+cd entroly/entroly-core && cargo build --release --bin entroly-rs
+./target/release/entroly-rs compress --budget 2000 < input.txt
 ```
 
 ## Command reference

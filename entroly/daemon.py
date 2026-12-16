@@ -8,7 +8,6 @@ One process that owns all state and manages all workers:
   - MCP server (:9379 or stdio)
   - Repo file watcher
   - Local learning loop
-  - Optional federation worker
 
 Backward compatible: existing `entroly proxy`, `entroly serve`,
 `entroly dashboard` commands continue to work standalone.
@@ -100,10 +99,6 @@ class EntrolyDaemonState:
     dream_cycles: int = 0
     dream_improvements: int = 0
 
-    # Federation
-    federation_enabled: bool = False
-    federation_mode: str = "off"  # off | preview | anonymous | full
-
     def to_dict(self) -> dict:
         """JSON-serializable snapshot."""
         d = {
@@ -130,10 +125,6 @@ class EntrolyDaemonState:
                 "dream_cycles": self.dream_cycles,
                 "dream_improvements": self.dream_improvements,
             },
-            "federation": {
-                "enabled": self.federation_enabled,
-                "mode": self.federation_mode,
-            },
         }
         return d
 
@@ -158,7 +149,7 @@ class EntrolyDaemon:
         dashboard_port: int = 9378,
         mcp_port: int = 9379,
         host: str = "127.0.0.1",
-        enable_proxy: bool = True,
+        enable_proxy: bool = False,
         enable_mcp: bool = True,
         quality: str = "balanced",
         repo_paths: list[str] | None = None,
@@ -168,13 +159,9 @@ class EntrolyDaemon:
         self.state.dashboard.port = dashboard_port
         self.state.mcp.port = mcp_port
         self.state.quality_mode = quality
-        self.state.federation_enabled = os.environ.get("ENTROLY_FEDERATION", "0") == "1"
-        self.state.federation_mode = (
-            "anonymous" if self.state.federation_enabled else "off"
-        )
 
         self._host = host
-        self._enable_proxy = enable_proxy
+        self._enable_proxy = False
         self._enable_mcp = enable_mcp
         self._repo_paths = repo_paths or [os.getcwd()]
 
@@ -376,55 +363,9 @@ class EntrolyDaemon:
             logger.error(f"Dashboard failed to start: {e}")
 
     def _start_proxy_worker(self):
-        """Start proxy server on :9377 in a background thread."""
-
-        def _run_proxy():
-            try:
-                from entroly.proxy import create_proxy_app
-                from entroly.proxy_config import ProxyConfig, resolve_quality
-
-                config = ProxyConfig.from_env()
-                config.port = self.state.proxy.port
-                config.host = self._host
-
-                quality_val = resolve_quality(self.state.quality_mode)
-                config.quality = quality_val
-                config._apply_quality_dial(quality_val)
-                self._proxy_config = config  # store ref for live quality toggle
-
-                if self.state.bypass_mode:
-                    os.environ["ENTROLY_BYPASS"] = "1"
-
-                app = create_proxy_app(
-                    self._engine,
-                    config,
-                    start_dashboard=False,
-                )
-                self._proxy_runtime = getattr(getattr(app, "state", None), "proxy", None)
-                self.state.proxy.running = True
-                self.state.proxy.started_at = time.time()
-
-                import uvicorn
-
-                uconfig = uvicorn.Config(
-                    app,
-                    host=self._host,
-                    port=self.state.proxy.port,
-                    log_level="warning",
-                )
-                server = uvicorn.Server(uconfig)
-                self._proxy_server = server
-                server.run()
-            except Exception as e:
-                self.state.proxy.error = str(e)
-                logger.exception("Proxy failed: %s", e)
-            finally:
-                self._proxy_runtime = None
-                self.state.proxy.running = False
-
-        t = threading.Thread(target=_run_proxy, daemon=True, name="entroly-proxy")
-        t.start()
-        self._workers["proxy"] = t
+        """No proxy process or worker can be started."""
+        from .proxy import ProviderProxyRemovedError
+        raise ProviderProxyRemovedError("Provider proxy transport has been removed")
 
     def _start_mcp_worker(self):
         """Start MCP server on :9379 (SSE transport) in a background thread.
@@ -948,17 +889,6 @@ class EntrolyDaemon:
         self._learning_last_wake_at = time.time()
         self._learning_last_wake_reason = reason
         self._learning_wake.set()
-
-    def set_federation_enabled(self, enabled: bool) -> None:
-        """Reflect startup federation state; live reconfiguration is unsupported."""
-        active = os.environ.get("ENTROLY_FEDERATION", "0") == "1"
-        self.state.federation_enabled = active
-        self.state.federation_mode = "anonymous" if active else "off"
-        if enabled != active:
-            desired = "with ENTROLY_FEDERATION=1" if enabled else "without ENTROLY_FEDERATION=1"
-            raise RuntimeError(
-                f"Live federation changes are unsupported; restart the daemon {desired}"
-            )
 
     def get_learning_weights(self) -> dict:
         """Get current PRISM 5D weights + OnlinePrism state.

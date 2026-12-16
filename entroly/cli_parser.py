@@ -52,10 +52,6 @@ def build_cli_parser(
     *,
     version: str,
     wrap_agent_names: Callable[[], str],
-    reason_options: tuple[tuple[str, str], ...],
-    benefit_options: tuple[tuple[str, str], ...],
-    surface_options: tuple[tuple[str, str], ...],
-    duration_options: tuple[tuple[str, str], ...],
 ) -> argparse.ArgumentParser:
     """Create the same command tree used by the CLI dispatcher."""
     parser = argparse.ArgumentParser(
@@ -73,10 +69,6 @@ def build_cli_parser(
     _add_core_commands(subparsers)
     _add_lifecycle_and_measurement_commands(
         subparsers,
-        reason_options=reason_options,
-        benefit_options=benefit_options,
-        surface_options=surface_options,
-        duration_options=duration_options,
     )
     _add_agent_and_governance_commands(subparsers, wrap_agent_names)
     _add_tools_and_runtime_commands(subparsers)

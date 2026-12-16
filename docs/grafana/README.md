@@ -47,6 +47,4 @@ proxy**. Provider invoices remain the billing source of truth — see
 
 The compression and tool-schema component counters partition
 `entroly_proxy_tokens_saved_total`; do not add either component on top of the
-canonical total. Equivalent OTEL instruments are
-`entroly.proxy.tokens.saved`, `entroly.proxy.tokens.compression_saved`, and
-`entroly.proxy.tokens.tool_schema_saved`.
+canonical total.

@@ -66,13 +66,6 @@ crates, a release-mode wheel build, and an isolated wheel import and engine
 smoke test. Published artifacts remain on their prior dependencies until a
 new release is built and distributed; a source fix alone does not update them.
 
-### Non-shipping surfaces
-
-Alerts against `deploy/cloudflare-community-savings/package-lock.json`
-(`undici`, `sharp`) affect a deployment example that is not part of the
-published Python, Rust, WASM, npm or Docker artifacts. They are patched through
-the normal dependency-update flow and do not reach installed users.
-
 ## Security boundaries
 
 - Entroly is local-first, but configured proxy/provider paths necessarily send

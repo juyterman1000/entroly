@@ -43,7 +43,9 @@ def main() -> int:
     help_result = run(binary, "--help")
     require(help_result.returncode == 0, f"--help failed: {help_result.stderr}")
     require("entroly-rs compress" in help_result.stdout, "help omits compress command")
-    require("entroly-rs proxy" in help_result.stdout, "help omits proxy command")
+    require("entroly-rs proxy" not in help_result.stdout, "help advertises removed proxy")
+    removed_proxy = run(binary, "proxy")
+    require(removed_proxy.returncode == 64, "removed proxy command must be rejected")
 
     sample = "\n".join(
         f"Section {index}: Entroly compresses repeated context while preserving useful details."

@@ -77,12 +77,10 @@ try {
 }
 const { EntrolyConfig } = require('./js/config');
 const { autoIndex, startIncrementalWatcher, estimateTokens } = require('./js/auto_index');
-const { CheckpointManager, persistIndex, loadIndex } = require('./js/checkpoint');
 const { EntrolyMCPServer } = require('./js/server');
-const { runAutotune, startAutotuneDaemon, TaskProfileOptimizer, FeedbackJournal } = require('./js/autotune');
+const { optimize: optimizeFeedbackSamples, profileForQuery } = require('./js/autotune');
 const { ValueTracker, EVOLUTION_TAX_RATE, estimateCost } = require('./js/value_tracker');
 const { exportPromoted: exportAgentSkills } = require('./js/agentskills_export');
-const { TelegramGateway, DiscordGateway, SlackGateway } = require('./js/gateways');
 const { VaultObserver } = require('./js/vault_observer');
 const { TrustEngine } = require('./js/trust_engine');
 const {
@@ -212,19 +210,12 @@ module.exports = {
   startIncrementalWatcher,
   estimateTokens,
 
-  // State persistence
-  CheckpointManager,
-  persistIndex,
-  loadIndex,
-
   // MCP Server
   EntrolyMCPServer,
 
-  // Autotune + Task-Conditioned Profiles
-  runAutotune,
-  startAutotuneDaemon,
-  TaskProfileOptimizer,
-  FeedbackJournal,
+  // Stateless optimization over caller-supplied numeric samples
+  optimizeFeedbackSamples,
+  profileForQuery,
 
   // Provider-classified evolution budget (C_spent ≤ τ·S_provider(t))
   ValueTracker,
@@ -234,10 +225,6 @@ module.exports = {
   // agentskills.io portable export
   exportAgentSkills,
 
-  // Chat gateways (live self-evolution event stream)
-  TelegramGateway,
-  DiscordGateway,
-  SlackGateway,
 
   // Observe the shared vault — works with skills promoted by the
   // Python daemon OR any node-side orchestrator. No daemon required.

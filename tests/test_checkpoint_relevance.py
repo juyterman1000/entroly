@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from types import SimpleNamespace
 
 from entroly.checkpoint_relevance import (
@@ -89,64 +88,14 @@ def test_explicit_project_scope_excludes_other_project() -> None:
     assert match.checkpoint.checkpoint_id == "right"
 
 
-def test_checkpoint_manager_preserves_decisions_and_selects_relevant_task(tmp_path) -> None:
+def test_explicit_checkpoint_relevance_does_not_need_a_store(tmp_path) -> None:
     from entroly.checkpoint import CheckpointManager
 
-    manager = CheckpointManager(tmp_path, auto_interval=5, max_checkpoints=5)
-    manager.save([], {}, {}, 1, metadata={
-        "task": "fix authentication timeout",
-        "decisions": ["Keep the provider cache warm"],
-    })
-    manager.save([], {}, {}, 2, metadata={
-        "step": "verify provider usage",
-        "decisions": ["Use canonical provider adapters"],
-    })
-    latest = manager.load_latest()
-    assert latest is not None
-    assert latest.metadata["decisions"] == [
-        "Keep the provider cache warm",
-        "Use canonical provider adapters",
-    ]
-    manager.save([], {}, {}, 3, metadata={
-        "task": "update installation docs",
-        "decisions": ["Use short examples"],
-    })
-    latest = manager.load_latest()
-    assert latest is not None
-    assert latest.metadata["decisions"] == ["Use short examples"]
-
-    match = manager.find_relevant(
-        "authentication timeout",
-        policy=CheckpointRelevancePolicy(minimum_score=0.2),
-    )
+    manager = CheckpointManager(tmp_path)
+    assert manager.find_relevant("synthetic task") is None
+    assert list(tmp_path.iterdir()) == []
+    supplied = _checkpoint("synthetic", 900.0, "authentication refresh", "auth.py")
+    match = select_relevant_checkpoint([supplied], "authentication refresh", now=901.0)
     assert match is not None
-    assert match.checkpoint.metadata["decisions"] == [
-        "Keep the provider cache warm",
-        "Use canonical provider adapters",
-    ]
-
-
-def test_load_latest_breaks_coarse_mtime_ties_with_checkpoint_sequence(
-    tmp_path, monkeypatch
-) -> None:
-    from entroly.checkpoint import CheckpointManager
-
-    # Freeze wall-clock seconds so every checkpoint ID shares the same timestamp.
-    monkeypatch.setattr("entroly.checkpoint.time.time", lambda: 1_700_000_000.0)
-    manager = CheckpointManager(
-        tmp_path, auto_interval=5, max_checkpoints=5, instance_id="test_instance"
-    )
-    manager.save([], {}, {}, 1, metadata={"task": "one"})
-    manager.save([], {}, {}, 2, metadata={"task": "two"})
-    manager.save([], {}, {}, 3, metadata={"task": "three"})
-
-    # Simulate a filesystem with one-second mtime granularity. Without the
-    # sequence tie-breaker, glob order can return any of the three files.
-    same_tick = 1_700_000_000_000_000_000
-    for checkpoint in tmp_path.glob("ckpt_*.json.gz"):
-        os.utime(checkpoint, ns=(same_tick, same_tick))
-
-    latest = manager.load_latest()
-    assert latest is not None
-    assert latest.current_turn == 3
-    assert latest.metadata["task"] == "three"
+    assert match.checkpoint.checkpoint_id == "synthetic"
+    assert list(tmp_path.iterdir()) == []

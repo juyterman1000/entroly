@@ -52,9 +52,6 @@ CONTACTED: dict[str, str] = {
     "api.githubcopilot.com": "Cloud LLM proxy",
     "githubcopilot.com": "Cloud LLM proxy",
     "ghe.com": "Cloud LLM proxy",
-    "api.github.com": "Federation",
-    "api.telegram.org": "Notifications",
-    "pypi.org": "Update check",
     "ghcr.io": "Container image",
 }
 

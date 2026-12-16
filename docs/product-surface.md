@@ -17,7 +17,7 @@ observability, governance, and decision layer for AI context.
 10. **Memory/session/value layer** — retain useful working memory, session continuity, checkpoint relevance, and evidence-classified value.
 11. **Multimodal intake layer** — convert diagrams, images, voice, diffs, and structured artifacts into budgetable context.
 12. **CogOps/vault layer** — compile beliefs, route epistemically, verify knowledge, and sync workspace changes.
-13. **Integration/event layer** — connect framework helpers and team event gateways into the same local feedback loop.
+13. **Integration/event layer** — connect framework helpers to local computation.
 
 ## Installable packages
 
@@ -219,7 +219,6 @@ Entroly also ships integration points for teams and agent ecosystems.
 | ASGI middleware | `integrations/asgi.py` | Bounded, fail-open JSON request compression for Python gateways |
 | AgentSkills | `integrations/agentskills.py`, `entroly-wasm/js/agentskills_export.js` | Export reusable skills produced or curated by the runtime |
 | Hermes/events | `integrations/hermes.py` | Event bridge for operational workflows |
-| Team gateways | `integrations/slack_gateway.py`, `discord_gateway.py`, `telegram_gateway.py` | Optional feedback/status channels for teams |
 | Dashboard/daemon | `dashboard.py`, `compression_dashboard.py`, `controls_html.py`, `daemon.py`, `control_plane.py` | Local observability, control-plane UX, and supervised runtime processes |
 
 These surfaces should be framed as optional integrations. A first-time user should not need them to see value from `verify-claims`, `simulate`, MCP, SDK, or proxy mode.

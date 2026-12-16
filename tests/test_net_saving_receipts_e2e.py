@@ -27,7 +27,6 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setenv("ENTROLY_VAULT_COUPLING", "0")
     monkeypatch.delenv("ENTROLY_PRICING_CATALOG", raising=False)
     monkeypatch.delenv("ENTROLY_BUNDLED_PRICING", raising=False)
-    monkeypatch.delenv("ENTROLY_USAGE_LEDGER", raising=False)
     net_savings._reset_catalog_cache_for_tests()
     net_savings.SEEN.clear()
     net_savings.GOVERNOR.clear()

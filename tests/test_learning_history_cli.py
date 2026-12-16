@@ -25,7 +25,7 @@ def runtime(tmp_path, monkeypatch):
     state = tmp_path / "private-state"
     monkeypatch.setenv("ENTROLY_DIR", str(state))
     monkeypatch.setattr(sys, "argv", ["entroly", "learning-history"])
-    from entroly import autotune, cli, product_telemetry
+    from entroly import autotune, cli
     from entroly.docker_launcher_safe import launch
 
     def forbidden(*args, **kwargs):
@@ -35,8 +35,6 @@ def runtime(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "_FIRST_RUN_MARKER", state / ".welcome_shown")
     monkeypatch.setattr(cli, "_check_first_run", forbidden)
     monkeypatch.setattr(cli, "_check_for_update", forbidden)
-    monkeypatch.setattr(product_telemetry, "capture_cli_result", forbidden)
-    monkeypatch.setattr(product_telemetry, "flush", forbidden)
     for name in ("load_cases", "load_config", "evaluate", "run_autotune"):
         monkeypatch.setattr(autotune, name, forbidden)
     import socket

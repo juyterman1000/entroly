@@ -16,9 +16,7 @@
 const { WasmEntrolyEngine } = require('../pkg/entroly_wasm');
 const { EntrolyConfig } = require('./config');
 const { autoIndex } = require('./auto_index');
-const { persistIndex, loadIndex } = require('./checkpoint');
 const { EntrolyMCPServer } = require('./server');
-const { runAutotune } = require('./autotune');
 const { getTracker } = require('./value_tracker');
 const {
   activationStatus,
@@ -64,21 +62,13 @@ function cmdServe() {
 }
 
 function cmdOptimize(args) {
-  const config = new EntrolyConfig();
   const engine = new WasmEntrolyEngine();
-  const indexPath = path.join(config.checkpointDir, 'index.json.gz');
-
-  // Load persistent index
-  if (loadIndex(engine, indexPath)) {
-    console.error(`${C.GREEN}✓${C.RESET} Loaded persistent index (${engine.fragment_count()} fragments)`);
-  }
 
   // Auto-index if no fragments
   if (engine.fragment_count() === 0) {
     console.error(`${C.CYAN}⏳${C.RESET} Auto-indexing codebase...`);
     const result = autoIndex(engine);
     console.error(`${C.GREEN}✓${C.RESET} Indexed ${result.files_indexed} files (${result.total_tokens.toLocaleString()} tokens) in ${result.duration_s}s`);
-    persistIndex(engine, indexPath);
   }
 
   const budget = parseInt(args[0] || '128000', 10);
@@ -97,22 +87,14 @@ function cmdOptimize(args) {
   engine.advance_turn();
   const result = engine.optimize(budget, query);
 
-  // Persist after optimization
-  persistIndex(engine, indexPath);
-
   console.log(JSON.stringify(result, null, 2));
 }
 
 function cmdHealth() {
-  const config = new EntrolyConfig();
   const engine = new WasmEntrolyEngine();
-  const indexPath = path.join(config.checkpointDir, 'index.json.gz');
-
-  loadIndex(engine, indexPath);
   if (engine.fragment_count() === 0) {
     console.error(`${C.CYAN}⏳${C.RESET} Auto-indexing codebase...`);
     autoIndex(engine);
-    persistIndex(engine, indexPath);
   }
 
   // Don't declare a grade on an empty scan — guards against false 'A' on blank dirs.
@@ -126,9 +108,7 @@ function cmdHealth() {
 }
 
 function cmdStats() {
-  const config = new EntrolyConfig();
   const engine = new WasmEntrolyEngine();
-  loadIndex(engine, path.join(config.checkpointDir, 'index.json.gz'));
 
   const stats = engine.stats();
   console.log(typeof stats === 'string' ? stats : JSON.stringify(stats, null, 2));
@@ -136,25 +116,7 @@ function cmdStats() {
 
 function cmdValue(args) {
   const receipt = getTracker().getValueReceipt();
-  if (args.includes('--json')) {
-    console.log(JSON.stringify(receipt, null, 2));
-    return;
-  }
-  const provider = receipt.provider_path;
-  const local = receipt.local_operations;
-  const legacy = receipt.legacy_unclassified;
-  console.log(banner());
-  console.log(`\n  ${C.BOLD}Context Value Receipt${C.RESET}`);
-  console.log(`  Provider-bound: ${provider.requests_observed} requests · ${provider.input_tokens_reduced.toLocaleString()} input tokens reduced`);
-  console.log(`  Modeled API input cost avoided: $${provider.modeled_input_cost_avoided_usd.toFixed(4)} (not an invoice)`);
-  if (provider.unpriced_requests) {
-    console.log(`  Unpriced provider traffic: ${provider.unpriced_requests} requests · ${provider.unpriced_input_tokens.toLocaleString()} reduced tokens`);
-  }
-  console.log(`  Local-only: ${local.operations} operations · ${local.tokens_reduced.toLocaleString()} tokens reduced · $0 claimed`);
-  if (legacy.operations || legacy.tokens_reduced) {
-    console.log(`  Legacy unclassified: ${legacy.operations} operations · ${legacy.tokens_reduced.toLocaleString()} tokens · $0 claimed`);
-  }
-  console.log(`  Pricing: ${receipt.pricing.source}, as of ${receipt.pricing.as_of}`);
+  console.log(args.includes('--json') ? JSON.stringify(receipt, null, 2) : receipt.reason);
 }
 
 function cmdInit() {
@@ -275,16 +237,6 @@ function cmdGo() {
   cmdServe();
 }
 
-function cmdGateways() {
-  console.log(banner());
-  console.log();
-  console.log(`  ${C.BOLD}Chat Gateways${C.RESET} — stream evolution events to Telegram/Discord/Slack\n`);
-
-  // Delegate to the standalone entrypoint in gateways.js
-  const gwPath = path.join(__dirname, 'gateways.js');
-  require(gwPath);
-}
-
 function cmdClean() {
   const config = new EntrolyConfig();
   const dir = config.checkpointDir;
@@ -298,8 +250,6 @@ function cmdClean() {
 
 function cmdStatus() {
   const config = new EntrolyConfig();
-  const indexPath = path.join(config.checkpointDir, 'index.json.gz');
-  const hasIndex = fs.existsSync(indexPath);
   const runtime = (process.versions && process.versions.bun)
     ? `Bun v${process.versions.bun}`
     : `Node.js ${process.version}`;
@@ -307,19 +257,8 @@ function cmdStatus() {
   console.log(`  Version:    ${VERSION}`);
   console.log(`  Runtime:    ${runtime}`);
   console.log(`  Engine:     Wasm (standalone)`);
-  console.log(`  Index:      ${hasIndex ? C.GREEN + '✓ persistent index found' + C.RESET : C.YELLOW + '⚠ no index (run optimize first)' + C.RESET}`);
+  console.log('  Index:      transient (no checkpoint restore)');
   console.log(`  Checkpoint: ${config.checkpointDir}`);
-}
-
-function cmdAutotune(args) {
-  const iterations = parseInt(args[0] || '100', 10);
-  const benchOnly = args.includes('--bench-only');
-  console.log(banner());
-  console.log();
-  console.log(`  ${C.BOLD}Autotune${C.RESET} — autonomous self-tuning loop`);
-  console.log(`  Iterations: ${iterations}${benchOnly ? ' (bench-only)' : ''}`);
-  console.log();
-  runAutotune(iterations, 5000, benchOnly);
 }
 
 function optionValue(args, name, fallback) {
@@ -381,12 +320,10 @@ function cmdHelp() {
   console.log(`    ${C.CYAN}optimize${C.RESET}   Generate optimized context (args: [budget] [query...])`);
   console.log(`    ${C.CYAN}health${C.RESET}     Analyze codebase health (grade A-F)`);
   console.log(`    ${C.CYAN}demo${C.RESET}       Before/after demo showing token savings`);
-  console.log(`    ${C.CYAN}gateways${C.RESET}   Stream evolution events to Telegram/Discord/Slack`);
   console.log(`    ${C.CYAN}init${C.RESET}       Auto-detect IDE and generate MCP config`);
   console.log(`    ${C.CYAN}stats${C.RESET}      Show session statistics`);
   console.log(`    ${C.CYAN}value${C.RESET}      Show evidence-classified context value`);
   console.log(`    ${C.CYAN}status${C.RESET}     Check environment status`);
-  console.log(`    ${C.CYAN}autotune${C.RESET}   Run autonomous self-tuning (args: [iterations] [--bench-only])`);
   console.log(`    ${C.CYAN}activation${C.RESET} Run or inspect deterministic host-hook activation`);
   console.log(`    ${C.CYAN}clean${C.RESET}      Clear cached state`);
   console.log();
@@ -394,7 +331,6 @@ function cmdHelp() {
   console.log(`    ${C.GRAY}${runnerPrefix} entroly-wasm${C.RESET}                              ${C.GRAY}# auto-detect + start${C.RESET}`);
   console.log(`    ${C.GRAY}${runnerPrefix} entroly-wasm optimize 8000 "fix the auth bug"${C.RESET}`);
   console.log(`    ${C.GRAY}${runnerPrefix} entroly-wasm health${C.RESET}`);
-  console.log(`    ${C.GRAY}${runnerPrefix} entroly-wasm gateways${C.RESET}`);
 }
 
 // ── Main ──
@@ -409,10 +345,8 @@ switch (cmd) {
   case 'value': cmdValue(args); break;
   case 'init': cmdInit(); break;
   case 'demo': cmdDemo(); break;
-  case 'gateways': case 'gateway': cmdGateways(); break;
   case 'clean': cmdClean(); break;
   case 'status': cmdStatus(); break;
-  case 'autotune': case 'tune': cmdAutotune(args); break;
   case 'activation': cmdActivation(args); break;
   case '--version': case '-v': console.log(VERSION); break;
   case '--help': case '-h': cmdHelp(); break;

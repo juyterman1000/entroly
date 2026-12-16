@@ -3,11 +3,10 @@
 MemoryOS is the stable local runtime. The Fabric wraps it with capability
 introspection and safe extension points for the deeper memory ecosystem:
 
-- built-in MemoryOS for local safety, budget-aware recall, receipts, save/load,
+- built-in MemoryOS for local safety, budget-aware recall, decay and receipts,
 - production Python fallback kernels for IPC, compliance, and pollination,
 - optional hippocampus-sharp-memory bridge for cross-session long-term memory,
 - optional native Rust kernels when the installed entroly_core wheel exports them,
-- future Federation hooks for privacy-preserving shared learning.
 
 The key product contract is that applications can depend on this class today
 without caring which optional memory engines are installed. Capabilities are
@@ -17,9 +16,7 @@ reported explicitly instead of being hidden behind import side effects.
 from __future__ import annotations
 
 import hashlib
-import os
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
 from typing import Any, Iterable, Literal
 
 from .memory import MemoryContext, MemoryOS, MemoryTier, SafetyPolicy, TemporalClass, _extract_entities
@@ -143,15 +140,6 @@ class MemoryFabric:
         if enable_builtin_kernels:
             self._init_builtin_kernels()
 
-    @classmethod
-    def load(cls, path: str | os.PathLike[str], **kwargs: object) -> "MemoryFabric":
-        fabric = cls(**kwargs)
-        fabric.memory_os = MemoryOS.load(path)
-        return fabric
-
-    def save(self, path: str | os.PathLike[str]) -> Path:
-        return self.memory_os.save(path)
-
     def remember(
         self,
         content: str,
@@ -206,7 +194,7 @@ class MemoryFabric:
     ) -> dict[str, object]:
         """Mirror one already-approved memory into optional Hippocampus LTM.
 
-        This does not replace MemoryOS persistence and should only be used when
+        This is a separate memory layer and should only be used when
         the caller has already enforced its own privacy scope.  The current
         Hippocampus adapter is global rather than agent-partitioned.
         """
@@ -459,7 +447,7 @@ class MemoryFabric:
                 "memory_os",
                 "active",
                 "public runtime memory",
-                "Local safety, budget-aware recall, decay, persistence, and receipts.",
+                "Local safety, budget-aware recall, decay and receipts; no file save/load.",
             ),
             MemoryLayer(
                 "memory_graph",
@@ -541,12 +529,6 @@ class MemoryFabric:
         )
         layers.extend(
             [
-                MemoryLayer(
-                    "federation",
-                    "optional",
-                    "privacy-preserving shared learning",
-                    "FederationClient shares noised archetype weights when enabled.",
-                ),
                 MemoryLayer(
                     "receipts_witness",
                     "active",

@@ -25,13 +25,14 @@ def _read_project_scripts(path: str) -> dict[str, str]:
     return scripts
 
 
-def test_root_pyproject_exposes_memory_entrypoints() -> None:
+def test_root_pyproject_omits_persistent_memory_entrypoint() -> None:
     scripts = _read_project_scripts("pyproject.toml")
 
     # The public command must enter through the trust-hardened launcher. Guard
     # against accidentally restoring the legacy Docker-first entrypoint.
     assert scripts["entroly"] == "entroly.docker_launcher_safe:launch"
-    assert scripts["entroly-memory"] == "entroly.memory_cli:main"
+    assert "entroly-memory" not in scripts
+    assert "entroly.memory_cli:main" not in scripts.values()
     assert scripts["entroly-compression-mcp"] == "entroly.compression_mcp:main"
     assert (
         scripts["entroly-repository-mcp"]
@@ -39,10 +40,11 @@ def test_root_pyproject_exposes_memory_entrypoints() -> None:
     )
 
 
-def test_nested_pyproject_exposes_memory_entrypoint() -> None:
+def test_nested_pyproject_omits_persistent_memory_entrypoint() -> None:
     scripts = _read_project_scripts("entroly/pyproject.toml")
 
-    assert scripts["entroly-memory"] == "entroly.memory_cli:main"
+    assert "entroly-memory" not in scripts
+    assert "entroly.memory_cli:main" not in scripts.values()
     assert scripts["entroly-compression-mcp"] == "entroly.compression_mcp:main"
     assert (
         scripts["entroly-repository-mcp"]

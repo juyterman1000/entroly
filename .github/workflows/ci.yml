@@ -297,7 +297,7 @@ jobs:
           echo "No duplicated engine modules."
 
   proxy-binary:
-    name: Single-Binary Proxy (--features proxy)
+    name: Single-Binary Local Compression
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -327,19 +327,17 @@ jobs:
       # The proxy server is behind the `proxy` feature, so the default
       # rust-tests job never compiles it. Build + lint + e2e it here so the
       # feature-gated code path cannot rot silently.
-      - name: Clippy (proxy feature)
+      - name: Clippy (local binary)
         working-directory: entroly-core
-        run: cargo clippy --bin entroly-rs --features proxy -- -D warnings
+        run: cargo clippy --bin entroly-rs -- -D warnings
 
-      - name: Build proxy binary
+      - name: Build local binary
         working-directory: entroly-core
-        run: cargo build --release --bin entroly-rs --features proxy
+        run: cargo build --release --bin entroly-rs
 
       - name: CLI smoke test
         run: python scripts/binary_cli_smoke.py entroly-core/target/release/entroly-rs
 
-      - name: Proxy end-to-end (compress + headers + SSE + concurrency)
-        run: python scripts/proxy_e2e.py entroly-core/target/release/entroly-rs
 
   integration:
     name: Build Wheel + Functional Test (Python ${{ matrix.python-version }})

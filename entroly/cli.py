@@ -24,8 +24,7 @@ Commands:
     entroly status      Check if server/proxy is running
     entroly config      Show current configuration
     entroly clean       Clear cached state (checkpoints, index, pull cache)
-    entroly telemetry   Manage the local telemetry preference
-    entroly uninstall   Guided uninstall with optional structured exit feedback
+    entroly uninstall   Guided local uninstall
     entroly demo        Before/after demo showing token savings
     entroly doctor      Diagnose common issues
     entroly digest      Weekly summary of value delivered
@@ -258,18 +257,6 @@ def cmd_activation(args):
                 Path(args.project),
                 uninstall=args.activation_action == "uninstall",
             )
-        if report["status"] in {"installed", "already_installed", "disabled"}:
-            # `activation status` must stop calling a removed hook active.
-            from .agent_activation import record_lifecycle_event
-
-            try:
-                record_lifecycle_event(
-                    Path(args.project),
-                    args.host,
-                    "uninstalled" if report["status"] == "disabled" else "installed",
-                )
-            except OSError:
-                pass
         print(json.dumps(report, indent=2, sort_keys=True))
         return 2 if report["status"] == "conflict" else 0
 
@@ -322,72 +309,7 @@ def _version_is_newer(candidate: str, current: str) -> bool:
 
 
 def _check_for_update() -> None:
-    """Check PyPI for a newer version when the user explicitly opts in.
-
-    Prints a one-line notice if a newer version exists. Fails silently
-    on network errors — never blocks CLI startup.
-    """
-    if (
-        os.environ.get("ENTROLY_ENABLE_UPDATE_CHECK", "0") != "1"
-        or os.environ.get("ENTROLY_DISABLE_UPDATE_CHECK", "0") == "1"
-    ):
-        return
-
-    cache_file = _ENTROLY_DIR / ".update_check"
-    now = __import__("time").time()
-
-    # Only check once per 24 hours
-    try:
-        if cache_file.exists():
-            data = json.loads(cache_file.read_text())
-            if now - data.get("ts", 0) < 86400:
-                cached = data.get("newer")
-                # Re-compare against the version running NOW. The cache records
-                # that a newer release existed, but it outlives the upgrade that
-                # resolves it -- so replaying it blindly told a user who had just
-                # updated "Update available: 1.0.72 -> 1.0.72", on every command,
-                # for up to 24 hours.
-                if cached and _version_is_newer(cached, __version__):
-                    print(
-                        f"  {C.YELLOW}Update available:{C.RESET} "
-                        f"{__version__} -> {cached}  "
-                        f"{C.GRAY}(pip install --upgrade entroly){C.RESET}",
-                        file=sys.stderr,
-                    )
-                return
-    except (OSError, json.JSONDecodeError, KeyError):
-        pass
-
-    # Non-blocking check in a background thread
-    import threading
-
-    def _do_check():
-        try:
-            import urllib.request
-            resp = urllib.request.urlopen(
-                "https://pypi.org/pypi/entroly/json", timeout=3
-            )
-            pypi = json.loads(resp.read())
-            latest = pypi.get("info", {}).get("version", __version__)
-
-            # Simple version comparison (works for semver)
-            newer = latest if _version_is_newer(latest, __version__) else None
-
-            _ENTROLY_DIR.mkdir(parents=True, exist_ok=True)
-            cache_file.write_text(json.dumps({"ts": now, "newer": newer}))
-
-            if newer:
-                print(
-                    f"  {C.YELLOW}Update available:{C.RESET} "
-                    f"{__version__} -> {newer}  "
-                    f"{C.GRAY}(pip install --upgrade entroly){C.RESET}",
-                    file=sys.stderr,
-                )
-        except Exception:
-            pass  # Never block or error on update checks
-
-    t = threading.Thread(target=_do_check, daemon=True)
-    t.start()
+    """Automatic update checks and their disk cache have been removed."""
 
 
 def _detect_project_type() -> dict:
@@ -1094,169 +1016,10 @@ def cmd_autotune(args):
         return 1
 
 
-def _should_check_upstream() -> bool:
-    """Return whether startup may contact provider hosts for diagnostics."""
-    return os.environ.get("ENTROLY_CHECK_UPSTREAM", "0") == "1"
-
-
-def _check_upstream(config) -> None:
-    """Quick connectivity test against upstream LLM APIs.
-
-    Sends a HEAD request with a 3s timeout to catch DNS/firewall/VPN issues
-    before the first real request hangs for 120s. Warns but doesn't block.
-    """
-    import urllib.request
-    endpoints = [
-        ("OpenAI", config.openai_base_url),
-        ("Anthropic", config.anthropic_base_url),
-    ]
-    for name, base_url in endpoints:
-        try:
-            req = urllib.request.Request(base_url, method="HEAD")
-            urllib.request.urlopen(req, timeout=3)
-            print(f"  {C.GREEN}[OK]{C.RESET} {name} API reachable")
-        except Exception:
-            print(
-                f"  {C.YELLOW}[!!]{C.RESET} {name} API unreachable ({base_url})\n"
-                f"       {C.GRAY}Requests will still be forwarded — "
-                f"the circuit breaker will handle failures.{C.RESET}"
-            )
-
-
 def cmd_proxy(args):
-    """entroly proxy — start the invisible prompt compiler proxy."""
-    if getattr(args, "debug", False):
-        logging.basicConfig(
-            level=logging.DEBUG,
-            format="%(asctime)s [entroly:%(name)s] %(levelname)s %(message)s",
-            stream=sys.stderr,
-            force=True,
-        )
-
-    # Gap #28: --bypass flag sets env var consumed by proxy
-    if getattr(args, "bypass", False):
-        os.environ["ENTROLY_BYPASS"] = "1"
-
-    rc = _auto_repair_for_service("proxy")
-    if rc is not None:
-        sys.exit(rc)
-
-    try:
-        from entroly.auto_index import auto_index, start_incremental_watcher
-        from entroly.proxy import create_proxy_app
-        from entroly.proxy_config import ProxyConfig, resolve_quality
-        from entroly.server import EntrolyEngine
-    except ImportError as exc:
-        missing = getattr(exc, "name", None) or str(exc)
-        if missing not in {"httpx", "starlette"}:
-            raise
-        print(
-            f"  {C.RED}Proxy dependency missing:{C.RESET} {missing}\n"
-            f"  {C.GRAY}Install proxy support with: python -m pip install 'entroly[proxy]'{C.RESET}",
-            file=sys.stderr,
-        )
-        return 1
-
-    print(f"""
-{C.CYAN}{C.BOLD}  Entroly Prompt Compiler Proxy{C.RESET}
-{C.GRAY}  Invisible intelligence layer for any AI coding tool{C.RESET}
-""")
-
-    # Load config from environment
-    config = ProxyConfig.from_env()
-    if args.port:
-        config.port = args.port
-    if args.host:
-        config.host = args.host
-    if args.quality is not None:
-        quality_val = resolve_quality(args.quality)
-        config.quality = quality_val
-        config._apply_quality_dial(quality_val)
-    if getattr(args, "witness", None) is not None:
-        config.witness_mode = args.witness
-    if getattr(args, "witness_nli", False):
-        config.witness_use_nli = True
-    if getattr(args, "witness_embed", False):
-        config.witness_embed = True
-    if getattr(args, "witness_profile", None):
-        config.witness_profile = args.witness_profile
-
-    # Initialize engine + auto-index codebase (non-blocking for large repos)
-    engine = EntrolyEngine()
-
-    import threading
-
-    _index_ready = threading.Event()
-    _index_result = {}
-
-    def _bg_index():
-        nonlocal _index_result
-        _index_result = auto_index(engine, force=args.force)
-        _index_ready.set()
-
-    idx_thread = threading.Thread(target=_bg_index, daemon=True, name="entroly-autoindex")
-    idx_thread.start()
-
-    # Wait up to 5s for auto-index. If it takes longer, proceed — the proxy
-    # is usable immediately (it just won't have context yet).
-    if _index_ready.wait(timeout=5.0):
-        result = _index_result
-        if result["status"] == "indexed":
-            print(f"  {C.GREEN}Indexed {result['files_indexed']} files ({result['total_tokens']:,} tokens) in {result['duration_s']}s{C.RESET}")
-        elif result["status"] == "skipped":
-            print(f"  {C.GRAY}Using persistent index ({result['existing_fragments']} fragments){C.RESET}")
-    else:
-        print(f"  {C.YELLOW}Auto-indexing in progress...{C.RESET} Proxy starting now (context available shortly)")
-
-    # Start incremental file watcher so new/modified files are picked up
-    start_incremental_watcher(engine)
-
-    # Run a warm-up optimize to populate all engine subsystems
-    engine.optimize_context(token_budget=128000, query="project overview")
-
-    # Refuse to interfere with existing services on the proxy or dashboard ports.
-    if not _free_port(config.port):
-        print(f"  {C.RED}Port {config.port} is already in use.{C.RESET}")
-        print(f"  {C.GRAY}Try: entroly proxy --port <other-port>{C.RESET}")
-        return
-    dashboard_port = _resolve_dashboard_port(args)
-    if not _free_port(dashboard_port):
-        _report_busy_dashboard_port(dashboard_port, "proxy")
-        return
-
-    # Opt-in connectivity probe — useful for diagnosing DNS/firewall/VPN
-    # failures without contacting provider hosts during a default startup.
-    if _should_check_upstream():
-        _check_upstream(config)
-
-    # Create the ASGI app (this also starts the dashboard)
-    app = create_proxy_app(
-        engine,
-        config,
-        start_autotune=getattr(args, "autotune_daemon", False),
-    )
-
-    print(f"""
-  {C.GREEN}{C.BOLD}Proxy live at http://{config.host}:{config.port}{C.RESET}
-  {C.GREEN}{C.BOLD}Dashboard at http://localhost:{dashboard_port}{C.RESET}
-
-  {C.BOLD}To use:{C.RESET} Set your AI tool's API base URL to:
-    {C.CYAN}http://localhost:{config.port}/v1{C.RESET}
-
-  {C.GRAY}Every LLM request is intercepted -> optimized -> forwarded.{C.RESET}
-  {C.GRAY}Live pipeline latency: http://localhost:{dashboard_port} — or `entroly status`.{C.RESET}
-  {C.GRAY}File watcher active — new/modified files auto-indexed every 120s.{C.RESET}
-  {C.GRAY}Press Ctrl+C to stop.{C.RESET}
-""")
-
-    try:
-        import uvicorn
-        uvicorn.run(app, host=config.host, port=config.port, log_level="warning")
-    except ImportError:
-        print(f"  {C.RED}uvicorn not installed. Install with: pip install uvicorn{C.RESET}")
-        print(f"  {C.GRAY}Or run directly: uvicorn entroly.proxy:app --port {config.port}{C.RESET}")
-    except KeyboardInterrupt:
-        print(f"\n  {C.GRAY}Proxy stopped.{C.RESET}")
+    """The provider proxy command is retired."""
+    print("Provider proxy transport has been removed.", file=sys.stderr)
+    return 2
 
 
 def cmd_daemon(args):
@@ -1294,7 +1057,7 @@ def cmd_daemon(args):
         dashboard_port=_port("dashboard_port", "ENTROLY_DASHBOARD_PORT", 9378),
         mcp_port=getattr(args, "mcp_port", 9379),
         host=getattr(args, "host", "127.0.0.1"),
-        enable_proxy=not getattr(args, "no_proxy", False),
+        enable_proxy=False,
         enable_mcp=not getattr(args, "no_mcp", False),
         quality=getattr(args, "quality", "balanced") or "balanced",
     )
@@ -1494,94 +1257,6 @@ def cmd_config(args):
         print()
 
 
-def cmd_telemetry(args):
-    """Manage explicit-consent, content-blind product health telemetry."""
-    from entroly.product_telemetry import (
-        disable_and_purge,
-        enable,
-        flush,
-        preview,
-        status,
-    )
-
-    action = getattr(args, "action", "status")
-    json_output = bool(getattr(args, "json_output", False))
-    if action == "on":
-        report = enable(
-            endpoint=getattr(args, "endpoint", None),
-            error_events=not bool(getattr(args, "no_error_events", False)),
-        )
-        if json_output:
-            print(json.dumps({"status": report, "schema": preview()}, sort_keys=True))
-            return 0
-        print(f"  {C.GREEN}Pseudonymous product-health telemetry enabled by explicit consent.{C.RESET}")
-        print(
-            f"  {C.GRAY}Collected: coarse surface/command outcomes, duration and token-"
-            f"reduction buckets, release, OS family, and Python major.minor.{C.RESET}"
-        )
-        print(
-            f"  {C.GRAY}Never collected: prompts, code, paths, filenames, model data, "
-            f"exact token/cost amounts, error messages, tracebacks, hostnames, usernames, "
-            f"credentials, or IPs.{C.RESET}"
-        )
-        if report["upload_configured"]:
-            print(f"  {C.GRAY}Collector: {report['endpoint_origin']}{C.RESET}")
-        else:
-            print(
-                f"  {C.YELLOW}No collector endpoint is configured; events remain in the "
-                f"bounded local queue and nothing is uploaded.{C.RESET}"
-            )
-        print(f"  {C.GRAY}Withdraw consent and delete local telemetry: entroly telemetry off{C.RESET}")
-        return 0
-    if action == "off":
-        report = disable_and_purge()
-        if json_output:
-            print(json.dumps(report, sort_keys=True))
-            return 0
-        print(f"  {C.GREEN}Telemetry disabled; local queue and pseudonymous identity purged.{C.RESET}")
-        if report["remote_deletion"] == "deleted":
-            print(f"  {C.GREEN}Previously uploaded events for recent monthly pseudonyms were deleted.{C.RESET}")
-        elif report["remote_deletion"] in {"error", "blocked"}:
-            print(
-                f"  {C.YELLOW}Remote deletion could not be confirmed; collector retention "
-                f"will expire uploaded aggregates automatically.{C.RESET}"
-            )
-        return 0
-    if action == "preview":
-        print(json.dumps(preview(), indent=2, sort_keys=True))
-        return 0
-    if action == "flush":
-        report = flush(force=True)
-        if json_output:
-            print(json.dumps(report, sort_keys=True))
-        else:
-            print(f"  Telemetry flush: {report['status']} ({report.get('sent', 0)} sent)")
-        return 0 if report["status"] not in {"error", "batch_too_large"} else 1
-
-    report = status()
-    if json_output:
-        print(json.dumps(report, indent=2, sort_keys=True))
-        return 0
-    label = f"{C.GREEN}enabled{C.RESET}" if report["enabled"] else f"{C.GRAY}disabled (default){C.RESET}"
-    print(f"  Pseudonymous product-health telemetry: {label}")
-    print(f"  Upload configured: {report['upload_configured']}")
-    print(f"  Queued events: {report['queued_events']}")
-    print(f"  Local retention: {report['local_retention_days']} days")
-    if report.get("endpoint_origin"):
-        print(f"  Collector: {report['endpoint_origin']}")
-    print(f"  {C.GRAY}Inspect the complete schema: entroly telemetry preview{C.RESET}")
-    return 0
-
-
-def is_telemetry_enabled() -> bool:
-    """Check if opt-in telemetry is enabled. Always False by default."""
-    try:
-        from entroly.product_telemetry import is_enabled
-
-        return is_enabled()
-    except Exception:
-        return False
-
 
 def cmd_clean(args):
     """entroly clean — clear cached state (checkpoints, index, pull cache)."""
@@ -1671,8 +1346,6 @@ def cmd_export(args):
         export_data["tuning_config"] = tuning_config
         print(f"  {C.GREEN}[+]{C.RESET} {tuning_path.name}")
 
-    # Telemetry consent and its pseudonym seed are deliberately machine-local.
-    # Team exports must never transfer one person's consent or identity material.
 
     # Write export file. Positional `output_path` takes precedence over -o/--output.
     chosen = getattr(args, "output_path", None) or args.output
@@ -2378,88 +2051,8 @@ def _split_wrap_agent_args(
 
 
 def _start_proxy_if_needed(port: int) -> bool:
-    """Start the proxy daemon if it isn't already listening on `port`."""
-    if _is_entroly_proxy_running(port):
-        print(f"  {C.GREEN}Proxy already running at http://localhost:{port}{C.RESET}")
-        return True
-    if not _free_port(port):
-        print(f"  {C.RED}Port {port} is occupied by a non-Entroly service.{C.RESET}")
-        print(f"  {C.GRAY}Choose another port with: entroly wrap <agent> --port <other-port>{C.RESET}\n")
-        return False
-
-    print(f"  {C.GRAY}Starting proxy on port {port}...{C.RESET}")
-    proxy_cmd = [sys.executable, "-m", "entroly.cli", "proxy", "--port", str(port)]
-    log_path: Path | None = _ENTROLY_DIR / f"wrap-proxy-{port}.log"
-    try:
-        _ENTROLY_DIR.mkdir(parents=True, exist_ok=True)
-        log_fh = log_path.open("wb")
-    except OSError:
-        log_fh = subprocess.DEVNULL
-        log_path = None
-
-    try:
-        if hasattr(log_fh, "write"):
-            log_fh.write(f"\n--- entroly wrap proxy start port={port} ---\n".encode("utf-8"))
-            log_fh.flush()
-        try:
-            proc = subprocess.Popen(proxy_cmd, stdout=log_fh, stderr=subprocess.STDOUT)
-        except OSError as e:
-            print(f"  {C.RED}Could not start proxy process:{C.RESET} {e}")
-            if log_path is not None:
-                print(f"  {C.GRAY}Proxy log: {log_path}{C.RESET}")
-            print(f"  {C.GRAY}Try: entroly proxy --port {port} in another terminal to reproduce interactively.{C.RESET}\n")
-            return False
-    finally:
-        if hasattr(log_fh, "close"):
-            log_fh.close()
-    import time as _time
-    # Poll for up to 30s (150 × 0.2s). The proxy loads a persistent index before
-    # uvicorn binds the port — on machines with large indexes this can take 10–15s.
-    for _ in range(150):
-        _time.sleep(0.2)
-        if _is_entroly_proxy_running(port):
-            print(f"  {C.GREEN}Proxy running at http://localhost:{port}{C.RESET}")
-            return True
-        if proc.poll() is not None:
-            print(f"  {C.RED}Proxy exited before becoming healthy (exit {proc.returncode}).{C.RESET}")
-            if log_path is not None:
-                print(f"  {C.GRAY}Proxy log: {log_path}{C.RESET}")
-                tail = _tail_text_file(log_path)
-                if tail:
-                    print(f"\n{tail}\n")
-            print(f"  {C.GRAY}Try: entroly proxy --port {port} in another terminal to reproduce interactively.{C.RESET}\n")
-            return False
-    print(f"  {C.RED}Proxy failed to start on port {port} within 30s.{C.RESET}")
-    if log_path is not None:
-        print(f"  {C.GRAY}Proxy log: {log_path}{C.RESET}")
-        tail = _tail_text_file(log_path)
-        if tail:
-            print(f"\n{tail}\n")
-    _stop_process_best_effort(proc)
-    print(f"  {C.GRAY}Try: entroly proxy --port {port} in another terminal to see the error.{C.RESET}\n")
+    """Never probe, spawn or connect to a provider proxy."""
     return False
-
-
-# ── Preflight + watchdog for CLI wraps (gh#44) ───────────────────────
-#
-# Some CLIs silently ignore the OPENAI_BASE_URL override we set, so the
-# proxy never sees their traffic and the dashboard stays empty — the
-# user just sees "nothing is tracked" with no explanation.
-#
-# Defense in depth, fail-open:
-#   • Preflight  — predictive. Inspects the tool's own auth/config and
-#                  prints likely causes + exact fixes BEFORE launch.
-#                  Never blocks: a wrong heuristic must not break a
-#                  working `wrap`. Read-only; never raises.
-#   • Watchdog   — empirical ground truth. Snapshots the proxy's request
-#                  counter around the session; if the agent exits having
-#                  sent the proxy zero requests, prints the remediation.
-#                  Catches every cause, including ones not enumerated.
-#
-# Codex schema verified against openai/codex source (auth.rs AuthDotJson,
-# config-reference): auth.json keys are `auth_mode` (canonical),
-# `OPENAI_API_KEY`, `tokens`; the config key is `forced_login_method`
-# (values chatgpt|api), and `model_provider` defaults to "openai".
 
 
 def _read_codex_config(codex_home: Path) -> dict:
@@ -2660,6 +2253,9 @@ def cmd_wrap(args):
 
     spec = _WRAP_AGENTS[agent]
     kind = spec.get("kind", "cli")
+    if kind != "mcp":
+        print("Provider proxy wrapping has been removed.", file=sys.stderr)
+        return 2
 
     # MCP-mode integrations don't need a project codebase nor the proxy —
     # they only patch a config file. Skip the codebase check for them.
@@ -3121,109 +2717,9 @@ def _proxy_base_url_guide(port: int) -> str:
 
 
 def cmd_go(args):
-    """Start local MCP setup, proxy, and dashboard."""
-    print(f"""
-{C.CYAN}{C.BOLD}  ⚡ Entroly Go{C.RESET} — local MCP, proxy, and dashboard setup
-""")
-
-    # Step 0: Codebase check
-    if not _check_codebase():
-        if not getattr(args, 'force', False):
-            return
-
-    # Step 1: Detect project
-    project = _detect_project_type()
-    langs = ', '.join(project['languages'])
-    fw = project.get('frameworks', [])
-    fw_str = f" + {', '.join(fw)}" if fw else ""
-    print(f"  {C.GRAY}Project:{C.RESET}  {C.BOLD}{project['name']}{C.RESET} ({langs}{fw_str})")
-
-    # Step 2: Auto-detect AI tools and write configs
-    tools = _detect_ai_tool()
-    if tools["tools"]:
-        project_dir = os.getcwd()
-        for tool in tools["tools"]:
-            try:
-                path = _write_config(tool, project_dir=project_dir)
-                print(f"  {C.GREEN}Registered MCP{C.RESET} for {tool['name']} ({path})")
-            except Exception as e:
-                print(f"  {C.YELLOW}Skipped{C.RESET} {tool['name']}: {e}")
-    else:
-        print(f"  {C.GRAY}No MCP client detected -- route API traffic to the proxy manually{C.RESET}")
-
-    # Step 3: Initialize engine + auto-index
-    from entroly.auto_index import auto_index, start_incremental_watcher
-    from entroly.proxy import create_proxy_app
-    from entroly.proxy_config import ProxyConfig, resolve_quality
-    from entroly.server import EntrolyEngine
-
-    engine = EntrolyEngine()
-    result = auto_index(engine, force=getattr(args, "force", False))
-
-    file_count = 0
-    if result["status"] == "indexed":
-        file_count = result["files_indexed"]
-        print(f"  {C.GREEN}Indexed {file_count} files ({result['total_tokens']:,} tokens) in {result['duration_s']}s{C.RESET}")
-    elif result["status"] == "skipped":
-        file_count = result.get("existing_fragments", 0)
-        print(f"  {C.GRAY}Using persistent index ({file_count} fragments){C.RESET}")
-
-    # Step 4: Smart quality recommendation
-    config = ProxyConfig.from_env()
-    recommended = _recommend_quality(project, file_count)
-    quality_val = resolve_quality(getattr(args, "quality", None) or recommended)
-    config.quality = quality_val
-    config._apply_quality_dial(quality_val)
-    if args.port:
-        config.port = args.port
-
-    print(f"  {C.CYAN}Quality:{C.RESET}  {recommended} (auto-detected for {file_count} files)")
-
-    # Start file watcher
-    start_incremental_watcher(engine)
-
-    # Warm up engine
-    engine.optimize_context(token_budget=128000, query="project overview")
-
-    # Refuse to interfere with existing services on the proxy or dashboard ports.
-    if not _free_port(config.port):
-        print(f"  {C.RED}Port {config.port} is already in use.{C.RESET}")
-        print(f"  {C.GRAY}Try: entroly go --port <other-port>{C.RESET}")
-        return
-    dashboard_port = _resolve_dashboard_port(args)
-    if not _free_port(dashboard_port):
-        _report_busy_dashboard_port(dashboard_port, "go")
-        return
-
-    # Start proxy + dashboard
-    app = create_proxy_app(engine, config)
-
-    print(f"""
-  {C.GREEN}{C.BOLD}Local services ready!{C.RESET}
-
-  {C.GREEN}Proxy:{C.RESET}      http://localhost:{config.port}
-  {C.GREEN}Dashboard:{C.RESET}  http://localhost:{dashboard_port}
-
-{_proxy_base_url_guide(config.port)}
-  {C.GRAY}Only traffic sent to this URL can be optimized; MCP registration alone does not route requests.{C.RESET}
-  {C.GRAY}After a real request, run `entroly value --json` and check provider_path.requests_observed.{C.RESET}
-  {C.GRAY}Press Ctrl+C to stop.{C.RESET}
-""")
-
-    # Auto-open dashboard
-    try:
-        import webbrowser
-        webbrowser.open(f"http://localhost:{dashboard_port}")
-    except Exception:
-        pass
-
-    try:
-        import uvicorn
-        uvicorn.run(app, host=config.host, port=config.port, log_level="warning")
-    except ImportError:
-        print(f"  {C.RED}uvicorn not installed. Install with: pip install uvicorn{C.RESET}")
-    except KeyboardInterrupt:
-        print(f"\n  {C.GRAY}Entroly stopped.{C.RESET}")
+    """The former combined proxy setup command is retired."""
+    print("Provider proxy setup has been removed.", file=sys.stderr)
+    return 2
 
 
 def cmd_demo(args):
@@ -3995,138 +3491,6 @@ def cmd_value(args):
 
 
 
-def _parse_duration(spec: str) -> float:
-    """Parse a human duration like '1h', '24h', '7d' into a timestamp."""
-    import re as _re
-    spec = spec.strip()
-    m = _re.fullmatch(r"(\d+(?:\.\d+)?)\s*(s|m|h|d|w)", spec)
-    if m:
-        value, unit = float(m.group(1)), m.group(2)
-        multipliers = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
-        return time.time() - value * multipliers[unit]
-    from datetime import datetime, timezone
-    for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
-        try:
-            dt = datetime.strptime(spec, fmt).replace(tzinfo=timezone.utc)
-            return dt.timestamp()
-        except ValueError:
-            continue
-    raise ValueError(f"cannot parse time spec: {spec!r} (use e.g. 24h, 7d, or ISO date)")
-
-
-def cmd_usage(args):
-    """entroly usage — query provider usage and spend."""
-    from .usage_ledger import UsageLedger
-
-    db_path = args.db
-    if not db_path:
-        db_path = os.environ.get("ENTROLY_USAGE_LEDGER", "").strip()
-    if not db_path:
-        db_path = str(_ENTROLY_DIR / "usage-ledger.sqlite3")
-
-    if not Path(db_path).is_file():
-        if getattr(args, "json_output", False):
-            print(json.dumps({"error": "no usage ledger found", "path": db_path}))
-        else:
-            print(f"\n  {C.YELLOW}No usage ledger found at {db_path}{C.RESET}")
-            print(
-                "  Set ENTROLY_USAGE_LEDGER or run the proxy with "
-                "ENTROLY_USAGE_LEDGER=<path> to start recording."
-            )
-        return 1
-
-    ledger = UsageLedger(db_path)
-    try:
-        filters: dict[str, str] = {}
-        if args.model:
-            filters["model"] = args.model
-        if args.provider:
-            filters["provider"] = args.provider
-
-        since = _parse_duration(args.since) if args.since else None
-        until = _parse_duration(args.until) if args.until else None
-
-        if getattr(args, "csv_output", False):
-            print(ledger.export_csv(since=since, until=until, **filters), end="")
-            return
-
-        summary = ledger.summary(since=since, until=until, **filters)
-        if getattr(args, "json_output", False):
-            events = ledger.query(
-                since=since, until=until, limit=args.limit, **filters
-            )
-            from dataclasses import asdict
-            output = {
-                "summary": summary,
-                "events": [
-                    {
-                        "request_id": e.request_id,
-                        "occurred_at": e.occurred_at,
-                        "provider": e.provider,
-                        "model": e.model,
-                        "cost_micro_usd": e.cost_micro_usd,
-                        "cache_savings_micro_usd": e.cache_savings_micro_usd,
-                        "cache_delta_micro_usd": e.cache_delta_micro_usd,
-                        "tokens": asdict(e.usage),
-                    }
-                    for e in events
-                ],
-                "total_events": ledger.count(since=since, until=until, **filters),
-            }
-            print(json.dumps(output, indent=2, sort_keys=True))
-            return
-
-        total = ledger.count(since=since, until=until, **filters)
-        events = ledger.query(
-            since=since, until=until, limit=args.limit, **filters
-        )
-
-        print(f"\n{C.CYAN}{C.BOLD}  Provider Usage Ledger{C.RESET}\n")
-        print(f"  {C.BOLD}Summary{C.RESET}")
-        cost_usd = summary["cost_micro_usd"] / 1_000_000
-        delta = summary["cache_delta_micro_usd"]
-        print(f"    Requests: {summary['requests']:,}")
-        print(f"    Catalog-priced cost: {C.GREEN}${cost_usd:.4f}{C.RESET}")
-        net = "Unavailable" if delta is None else f"{delta / 1_000_000:+.6f} USD"
-        print(
-            f"    Net cache benefit vs uncached catalog rates: {net} "
-            f"({summary['cache_delta_priced_requests']:,} of "
-            f"{summary['requests']:,} requests covered)"
-        )
-        if summary["cache_delta_legacy_priced_requests"]:
-            print(
-                "    Earlier priced records without signed cache accounting: "
-                f"{summary['cache_delta_legacy_priced_requests']:,}"
-            )
-        print(
-            f"    Cache hit ratio: "
-            f"{summary['cache_hit_token_ratio']:.1%}"
-        )
-        if summary["unpriced_requests"]:
-            print(
-                f"    {C.YELLOW}Unpriced: {summary['unpriced_requests']:,} "
-                f"requests{C.RESET}"
-            )
-
-        if events:
-            print(f"\n  {C.BOLD}Recent events{C.RESET} ({total:,} total)\n")
-            from datetime import datetime, timezone
-            for e in events:
-                ts = datetime.fromtimestamp(e.occurred_at, tz=timezone.utc)
-                ts_str = ts.strftime("%Y-%m-%d %H:%M")
-                cost = e.cost_micro_usd / 1_000_000
-                total_tok = e.usage.total_tokens
-                print(
-                    f"    {C.GRAY}{ts_str}{C.RESET}  "
-                    f"{e.provider}/{e.model}  "
-                    f"{total_tok:,} tok  "
-                    f"${cost:.4f}"
-                )
-        print()
-    finally:
-        ledger.close()
-
-
 def cmd_share(args):
     """entroly share — generate a shareable Context Report Card."""
     print(f"\n{C.CYAN}{C.BOLD}  Entroly Share{C.RESET} -- generate your Context Report Card\n")
@@ -4454,16 +3818,6 @@ body{{background:#09090b;color:#fafafa;font-family:'Inter',system-ui,sans-serif;
 </div>
 </body>
 </html>"""
-
-
-def cmd_memory(args):
-    """entroly memory — delegate to the Memory OS CLI (it owns its parser)."""
-    from entroly.memory_cli import main as memory_main
-
-    try:
-        return int(memory_main(list(getattr(args, "memory_args", []) or [])) or 0)
-    except SystemExit as exc:  # argparse --help / usage errors
-        return exc.code if isinstance(exc.code, int) else 0
 
 
 def cmd_capabilities(args):
@@ -4816,10 +4170,9 @@ def cmd_doctor(args):
         print(f"\n{C.CYAN}{C.BOLD}  Privacy Audit{C.RESET}\n")
         print(f"  {C.GRAY}Scanning Entroly source for external network calls...{C.RESET}\n")
         print("  Limited source/configuration checks, not a network audit or privacy certification.")
-        from . import product_telemetry, self_heal
+        from . import self_heal
 
-        telemetry_status = product_telemetry.status()
-        print(f"  Product telemetry uploads configured: {telemetry_status['upload_configured']}")
+        print("  Product analytics and OpenTelemetry exporters removed from this source.")
         print(f"  Automatic native package repair enabled: {self_heal.automatic_allowed()}")
         print("  Optional providers and integrations can transmit data; see PRIVACY.md.")
 
@@ -4861,7 +4214,7 @@ def cmd_doctor(args):
             except OSError:
                 pass
         if not found_sdks:
-            print(f"  {C.GREEN}+{C.RESET} No recognized third-party analytics SDK imports found (built-in telemetry checked separately)")
+            print(f"  {C.GREEN}+{C.RESET} No recognized third-party analytics SDK imports found")
             privacy_passed += 1
         else:
             print(f"  {C.RED}x{C.RESET} Found analytics SDKs: {found_sdks}")
@@ -4890,15 +4243,7 @@ def cmd_doctor(args):
         else:
             print(f"  {C.RED}x{C.RESET} Hallucination modules with external calls: {halu_external}")
 
-        # 4. Check federation is OFF by default
-        privacy_total += 1
-        fed_default = os.environ.get("ENTROLY_FEDERATION", "0")
-        if fed_default != "1":
-            print(f"  {C.GREEN}+{C.RESET} Federation is OFF by default (ENTROLY_FEDERATION={fed_default})")
-            privacy_passed += 1
-        else:
-            print(f"  {C.YELLOW}!{C.RESET} Federation is ON (ENTROLY_FEDERATION=1) — DP-noised weights may be shared")
-
+        # Federated learning is removed; there is no enable switch.
         # 4b. Check RAVS model routing is opt-in
         privacy_total += 1
         ravs_router = os.environ.get("ENTROLY_RAVS_ROUTER", "0")
@@ -5205,7 +4550,7 @@ def cmd_completions(args):
     commands = [
         "init", "go", "serve", "proxy", "dashboard", "value", "health",
         "autotune", "benchmark", "simulate", "perf", "status", "config", "clean",
-        "telemetry", "export", "import", "drift", "profile",
+        "export", "import", "drift", "profile",
         "batch", "wrap", "unwrap", "trial", "shrink", "browser", "response",
         "capabilities", "learn", "hook", "share", "demo",
         "doctor", "digest", "migrate", "role", "completions",
@@ -6400,169 +5745,9 @@ def cmd_feedback(args):
     print(f"  {C.GRAY}Entroly will adjust future context selections based on this signal.{C.RESET}\n")
 
 
-_EXIT_REASON_OPTIONS = (
-    ("no_observed_benefit", "I did not observe enough benefit"),
-    ("install_problem", "Installation or upgrade problem"),
-    ("runtime_error", "Runtime errors or crashes"),
-    ("performance_problem", "Too slow or resource intensive"),
-    ("quality_problem", "Output quality or missing context"),
-    ("hard_to_use", "Setup or workflow was too difficult"),
-    ("integration_missing", "My tool or integration was missing"),
-    ("privacy_concern", "Privacy or security concern"),
-    ("cost_concern", "Cost concern"),
-    ("switched_tool", "Switched to another approach"),
-    ("temporary_trial", "Trial complete or temporary removal"),
-    ("other", "Another structured reason"),
-    ("prefer_not_to_say", "Prefer not to say"),
-)
-_EXIT_BENEFIT_OPTIONS = (
-    ("yes", "Yes, I observed useful token reduction"),
-    ("no", "No, I did not observe useful token reduction"),
-    ("unsure", "Unsure"),
-    ("not_measured", "I did not measure it"),
-)
-_EXIT_SURFACE_OPTIONS = (
-    ("cli", "CLI"),
-    ("mcp", "MCP server"),
-    ("compression_mcp", "Compression MCP"),
-    ("repository_mcp", "Repository intelligence MCP"),
-    ("proxy", "Provider proxy"),
-    ("sdk_compress", "Python SDK compression"),
-    ("sdk_messages", "Python SDK message compression"),
-    ("other", "Other or not started"),
-)
-_EXIT_DURATION_OPTIONS = (
-    ("not_started", "I could not get started"),
-    ("lt_1d", "Less than one day"),
-    ("1_7d", "1 to 7 days"),
-    ("8_30d", "8 to 30 days"),
-    ("31_90d", "31 to 90 days"),
-    ("gt_90d", "More than 90 days"),
-    ("unknown", "Unsure"),
-)
-
-
-def _prompt_exit_option(
-    title: str,
-    options: tuple[tuple[str, str], ...],
-    *,
-    default: str,
-) -> str:
-    print(f"\n  {C.BOLD}{title}{C.RESET}")
-    for index, (_value, label) in enumerate(options, 1):
-        print(f"    {index:>2}. {label}")
-    while True:
-        try:
-            raw = input(f"  Select 1-{len(options)} (Enter to skip): ").strip()
-        except (EOFError, KeyboardInterrupt):
-            print()
-            return default
-        if not raw:
-            return default
-        try:
-            selected = int(raw)
-        except ValueError:
-            selected = 0
-        if 1 <= selected <= len(options):
-            return options[selected - 1][0]
-        print(f"  {C.YELLOW}Please enter a number from 1 to {len(options)}.{C.RESET}")
-
-
-def _confirm_exit_feedback(destination: str) -> bool:
-    try:
-        answer = input(
-            f"\n  Send this one-time structured response to {destination}? [y/N]: "
-        ).strip().casefold()
-    except (EOFError, KeyboardInterrupt):
-        print()
-        return False
-    return answer in {"y", "yes"}
-
-
 def cmd_uninstall(args):
-    """Guided Python uninstall with an optional content-blind exit survey."""
-    from urllib.parse import urlsplit
-
-    from entroly.product_telemetry import (
-        disable_and_purge,
-        resolve_exit_feedback_endpoint,
-        submit_exit_feedback,
-        validate_endpoint,
-    )
-
-    explicit_endpoint = getattr(args, "endpoint", None)
-    if explicit_endpoint:
-        try:
-            explicit_endpoint = validate_endpoint(explicit_endpoint)
-        except ValueError as error:
-            print(f"  {C.RED}Invalid feedback endpoint:{C.RESET} {error}", file=sys.stderr)
-            return 2
-
+    """Uninstall locally without a survey or feedback collection."""
     dry_run = bool(getattr(args, "dry_run", False))
-    feedback_only = bool(getattr(args, "feedback_only", False))
-    skip_feedback = bool(getattr(args, "skip_feedback", False))
-    interactive = bool(getattr(sys.stdin, "isatty", lambda: False)())
-    reason = getattr(args, "reason", None)
-    benefit = getattr(args, "benefit", None)
-    surface = getattr(args, "surface", None)
-    duration = getattr(args, "duration", None)
-
-    if not skip_feedback:
-        print(f"\n{C.CYAN}{C.BOLD}  Entroly exit survey (optional){C.RESET}")
-        print(
-            f"  {C.GRAY}No free text is requested. The response contains only four "
-            f"choices plus release, OS family, Python major.minor, UTC day, and a "
-            f"rotating or one-event pseudonym.{C.RESET}"
-        )
-        if interactive:
-            reason = reason or _prompt_exit_option(
-                "Why are you uninstalling?",
-                _EXIT_REASON_OPTIONS,
-                default="prefer_not_to_say",
-            )
-            benefit = benefit or _prompt_exit_option(
-                "Did Entroly provide useful token reduction?",
-                _EXIT_BENEFIT_OPTIONS,
-                default="not_measured",
-            )
-            surface = surface or _prompt_exit_option(
-                "What was your primary Entroly surface?",
-                _EXIT_SURFACE_OPTIONS,
-                default="other",
-            )
-            duration = duration or _prompt_exit_option(
-                "How long did you use Entroly?",
-                _EXIT_DURATION_OPTIONS,
-                default="unknown",
-            )
-        elif not all((reason, benefit, surface, duration)):
-            print(
-                f"  {C.GRAY}Non-interactive session: no survey response collected. "
-                f"Supply all structured flags or use --skip-feedback.{C.RESET}"
-            )
-
-    complete_feedback = bool(
-        not skip_feedback and all((reason, benefit, surface, duration))
-    )
-    endpoint = resolve_exit_feedback_endpoint(explicit_endpoint)
-    send_feedback = bool(getattr(args, "send_feedback", False))
-    destination = "no collector configured"
-    if endpoint:
-        parsed = urlsplit(endpoint)
-        destination = f"{parsed.scheme}://{parsed.netloc}"
-
-    if complete_feedback:
-        fields = {
-            "reason": reason,
-            "benefit_outcome": benefit,
-            "primary_surface": surface,
-            "use_duration_bucket": duration,
-        }
-        print(f"\n  Structured response: {json.dumps(fields, sort_keys=True)}")
-        print(f"  Destination: {destination}")
-        if interactive and not send_feedback and endpoint and not dry_run:
-            send_feedback = _confirm_exit_feedback(destination)
-
     uninstall_command = [sys.executable, "-m", "pip", "uninstall", "entroly"]
     if bool(getattr(args, "yes", False)):
         uninstall_command.append("-y")
@@ -6571,58 +5756,17 @@ def cmd_uninstall(args):
     # left behind fail on every later tool call with a hook error.
     from entroly.ravs.hooks import capture_registration_path
 
-    hook_settings = None if feedback_only else capture_registration_path()
-    if feedback_only:
-        print("\n  Feedback-only mode: the package will not be uninstalled.")
-    else:
-        print(f"\n  Uninstall command: {subprocess.list2cmdline(uninstall_command)}")
+    hook_settings = capture_registration_path()
+    print(f"\n  Uninstall command: {subprocess.list2cmdline(uninstall_command)}")
     if dry_run:
         if hook_settings is not None:
             print(
                 f"  Would also remove the RAVS capture hooks from {hook_settings}: "
                 "they run the entroly executable pip is about to delete."
             )
-        print(f"  {C.GRAY}Dry run: feedback was not sent and nothing was uninstalled.{C.RESET}")
+        print(f"  {C.GRAY}Dry run: nothing was uninstalled.{C.RESET}")
         return 0
 
-    delete_remote = bool(getattr(args, "delete_remote_telemetry", False))
-    if delete_remote:
-        deletion = disable_and_purge(delete_remote=True)
-        if deletion.get("remote_deletion") not in {"deleted", "not_configured"}:
-            print(
-                f"  {C.YELLOW}Previously uploaded telemetry deletion could not be "
-                f"confirmed; collector retention still applies.{C.RESET}"
-            )
-
-    if send_feedback and complete_feedback:
-        report = submit_exit_feedback(
-            reason=str(reason),
-            benefit_outcome=str(benefit),
-            primary_surface=str(surface),
-            use_duration_bucket=str(duration),
-            endpoint=endpoint,
-        )
-        if report["status"] == "sent":
-            print(f"  {C.GREEN}One structured exit response sent.{C.RESET}")
-        elif report["status"] == "not_configured":
-            print(f"  {C.YELLOW}Feedback not sent: no collector is configured.{C.RESET}")
-        else:
-            print(
-                f"  {C.YELLOW}Feedback not sent ({report['status']}); uninstall will "
-                f"continue and no response was queued locally.{C.RESET}"
-            )
-    elif send_feedback and not complete_feedback:
-        print(f"  {C.YELLOW}Feedback not sent: all structured fields are required.{C.RESET}")
-    else:
-        print(f"  {C.GRAY}No exit feedback was sent.{C.RESET}")
-
-    if not delete_remote:
-        # Reinstallation must require fresh consent. Historical aggregates age
-        # out under collector retention unless the user requested deletion.
-        disable_and_purge(delete_remote=False)
-
-    if feedback_only:
-        return 0
 
     if hook_settings is not None:
         from entroly.ravs.hooks import uninstall_claude_code
@@ -7371,12 +6515,10 @@ def main():
     parser = build_cli_parser(
         version=__version__,
         wrap_agent_names=_wrap_agent_names,
-        reason_options=_EXIT_REASON_OPTIONS,
-        benefit_options=_EXIT_BENEFIT_OPTIONS,
-        surface_options=_EXIT_SURFACE_OPTIONS,
-        duration_options=_EXIT_DURATION_OPTIONS,
     )
     args = parser.parse_args()
+    if args.command in {"proxy", "go"}:
+        raise SystemExit("Provider proxy transport has been removed")
 
     # First-run output would corrupt the stdio JSON-RPC stream used by an
     # attached MCP server, so the internal serve action stays protocol-clean.
@@ -7450,7 +6592,6 @@ def main():
         "status": cmd_status,
         "config": cmd_config,
         "clean": cmd_clean,
-        "telemetry": cmd_telemetry,
         "export": cmd_export,
         "import": cmd_import,
         "drift": cmd_drift,
@@ -7486,14 +6627,9 @@ def main():
         "ravs": cmd_ravs,
         "cache": cmd_cache,
         "daemon": cmd_daemon,
-        "usage": cmd_usage,
-        "memory": cmd_memory,
     }
 
     handler = _dispatch.get(args.command)
-    telemetry_started = __import__("time").monotonic()
-    telemetry_error: BaseException | None = None
-    telemetry_result = "success"
     rc = 0
     if handler:
         try:
@@ -7507,31 +6643,12 @@ def main():
         except KeyboardInterrupt:
             print(f"\n  {C.GRAY}Interrupted.{C.RESET}")
             rc = 130
-            telemetry_result = "interrupted"
         except Exception as e:
             print(f"\n  {C.RED}Error:{C.RESET} {e}", file=sys.stderr)
             rc = 1
-            telemetry_result = "error"
-            telemetry_error = e
     else:
         parser.print_help()
 
-    if rc not in {0, 130}:
-        telemetry_result = "error"
-    if handler and args.command != "learning-history":
-        try:
-            from entroly.product_telemetry import capture_cli_result, flush
-
-            capture_cli_result(
-                args.command,
-                result=telemetry_result,
-                elapsed_seconds=__import__("time").monotonic() - telemetry_started,
-                error=telemetry_error,
-            )
-            flush()
-        except Exception:
-            # Product-health telemetry can never change a command result.
-            pass
 
     # Flush and terminate immediately.
     #

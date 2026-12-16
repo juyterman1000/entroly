@@ -4,14 +4,12 @@ MCP tools and skills are advisory: a model may never call them. Host lifecycle
 hooks use this module before the model starts planning, so context selection is
 performed by the integration rather than left to model discretion.
 
-Activation receipts store a prompt digest instead of prompt text. Token counts
-describe context selected by the hook; they are not provider billing or a
-savings claim because there is no matched no-Entroly baseline.
+Activation processes the current input transiently. It never stores a prompt,
+session digest, receipt, turn claim, or lifecycle history.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -22,7 +20,6 @@ import sys
 import tempfile
 import time
 import uuid
-from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -37,10 +34,7 @@ MAX_FILES_PER_HOOK = 1_000
 MAX_HOOK_INPUT_BYTES = 1_048_576
 MAX_PROMPT_CHARS = 16_000
 MAX_CONTEXT_CHARS = 32_000
-LOCK_WAIT_SECONDS = 2.0
-LOCK_STALE_SECONDS = 60.0
 ACTIVE_FRESHNESS_SECONDS = 7 * 24 * 60 * 60
-STATUS_RECEIPT_LIMIT = 500
 KIRO_HOOK_NAME = "Entroly pre-turn activation"
 KIRO_HOOK_RELATIVE_PATH = Path(".kiro/hooks/entroly-activation.json")
 CURSOR_HOOK_RELATIVE_PATH = Path(".claude/settings.local.json")
@@ -62,24 +56,6 @@ class ActivationSelection:
 
 
 Selector = Callable[[str, Path, int, int], ActivationSelection]
-
-
-def _project_fingerprint(project_dir: Path) -> str:
-    resolved = str(project_dir.resolve())
-    if os.name == "nt":
-        identity = resolved.replace("\\", "/").casefold()
-    else:
-        # Legacy keys can contain state from distinct POSIX paths that folded
-        # to the same value. Use a new namespace even for lowercase paths.
-        identity = f"posix-v2\0{resolved}"
-    return hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
-
-
-def _default_state_dir() -> Path:
-    explicit = os.environ.get("ENTROLY_DIR")
-    if explicit:
-        return Path(explicit).expanduser() / "activation"
-    return Path.home() / ".entroly" / "activation"
 
 
 def _relative_source(source: object, project_dir: Path) -> str:
@@ -110,41 +86,6 @@ def _engine_fragment_count(engine: Any) -> int:
     if bool(getattr(engine, "_use_rust", False)):
         return int(engine._rust.fragment_count())
     return len(getattr(engine, "_fragments", {}))
-
-
-@contextmanager
-def _activation_lock(checkpoint_dir: Path):
-    """Bound concurrent cache refreshes without blocking prompt submission."""
-
-    checkpoint_dir.mkdir(parents=True, exist_ok=True)
-    lock_path = checkpoint_dir / ".activation.lock"
-    deadline = time.monotonic() + LOCK_WAIT_SECONDS
-    acquired = False
-    while True:
-        try:
-            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                json.dump({"pid": os.getpid(), "created_at_unix": time.time()}, stream)
-            acquired = True
-            break
-        except FileExistsError:
-            try:
-                if time.time() - lock_path.stat().st_mtime > LOCK_STALE_SECONDS:
-                    lock_path.unlink()
-                    continue
-            except OSError:
-                pass
-            if time.monotonic() >= deadline:
-                break
-            time.sleep(0.025)
-    try:
-        yield acquired
-    finally:
-        if acquired:
-            try:
-                lock_path.unlink(missing_ok=True)
-            except OSError:
-                pass
 
 
 def _format_selected_fragments(
@@ -221,85 +162,30 @@ def _select_with_engine(
 ) -> ActivationSelection:
     """Index a bounded project surface and select task-conditioned context."""
 
-    # auto_index resolves its file cap at import time. Hook processes are
-    # short-lived, so setting the default before the lazy import gives every
-    # host a bounded first turn without mutating persistent user config.
-    # The hook is a bounded pre-turn path. Clamp any inherited setting rather
-    # than allowing a broad user/global value to turn prompt submission into a
-    # whole-repository scan.
-    inherited_max_files = os.environ.get("ENTROLY_MAX_FILES")
-    try:
-        effective_max_files = min(max_files, max(1, int(inherited_max_files or max_files)))
-    except ValueError:
-        effective_max_files = max_files
-    os.environ["ENTROLY_MAX_FILES"] = str(effective_max_files)
-    os.environ.setdefault("ENTROLY_NO_DOCKER", "1")
-
     from .auto_index import auto_index
     from .config import EntrolyConfig
     from .engine import EntrolyEngine
 
-    project_key = _project_fingerprint(project_dir)
-    checkpoint_dir = _default_state_dir().parent / "hook-checkpoints" / project_key
-    with _activation_lock(checkpoint_dir) as acquired:
-        if not acquired:
-            return ActivationSelection(
-                status="busy",
-                sources=(),
-                context="",
-                selected_tokens=0,
-                native_engine=True,
-                detail=(
-                    "another activation is refreshing this project; no context "
-                    "was injected"
-                ),
-            )
-
-        engine = EntrolyEngine(EntrolyConfig(checkpoint_dir=checkpoint_dir))
-
-        if not bool(getattr(engine, "_use_rust", False)):
-            # Name *why* the engine is unusable. "unavailable" alone is true for
-            # an absent, a stale and an incomplete core alike, so a reader of
-            # this line cannot tell which one they have, and the three have
-            # different fixes: install, rebuild, reinstall. This is the most
-            # frequently read native-fallback line in the product -- it prints
-            # ahead of every prompt -- and it was the only one offering no cause
-            # at all, which turned a one-line diagnosis into a manual hunt.
-            #
-            # Derived, never asserted: `fallback_reason` reads the same
-            # `native_status` that `usable_core` gated on, so this cannot claim
-            # an absence it has not checked. See
-            # tests/test_native_cause_claims_are_derived.py for why that
-            # distinction is enforced rather than trusted.
-            from .native_status import CORE_SYMBOLS, fallback_reason, native_status
-
-            return ActivationSelection(
-                status="degraded",
-                sources=(),
-                context="",
-                selected_tokens=0,
-                native_engine=False,
-                detail=(
-                    "native query-conditioned selection is unavailable "
+    engine = EntrolyEngine(EntrolyConfig(checkpoint_dir=project_dir / ".entroly",
+                                        use_persistent_index=False))
+    if not bool(getattr(engine, "_use_rust", False)):
+        from .native_status import CORE_SYMBOLS, fallback_reason, native_status
+        return ActivationSelection(
+            status="degraded", sources=(), context="", selected_tokens=0,
+            native_engine=False,
+            detail=("native query-conditioned selection is unavailable "
                     f"({fallback_reason(native_status(CORE_SYMBOLS))}); "
-                    "no context was injected"
-                ),
-            )
-
-        # The hook owns a dedicated project cache, separate from the MCP server's
-        # index. Reconcile on each task so injected code cannot silently lag edits.
-        index_result = auto_index(engine, str(project_dir), seed_beliefs=False)
-        if _engine_fragment_count(engine) == 0:
-            return ActivationSelection(
-                status="not_applicable",
-                sources=(),
-                context="",
-                selected_tokens=0,
-                native_engine=True,
-                detail=str(index_result.get("status", "no indexable files")),
-            )
-
-        result = engine.optimize_context(token_budget=token_budget, query=query)
+                    "no context was injected"),
+        )
+    index_result = auto_index(engine, str(project_dir), seed_beliefs=False,
+                              max_files=max_files)
+    if _engine_fragment_count(engine) == 0:
+        return ActivationSelection(
+            status="not_applicable", sources=(), context="", selected_tokens=0,
+            native_engine=True,
+            detail=str(index_result.get("status", "no indexable files")),
+        )
+    result = engine.optimize_context(token_budget=token_budget, query=query)
     selected = result.get("selected_fragments") or result.get("selected") or []
     selected = [item for item in selected if isinstance(item, Mapping)]
     if not selected:
@@ -342,25 +228,6 @@ def _select_with_engine(
     )
 
 
-def _infer_host(payload: Mapping[str, Any], requested: str) -> str:
-    if requested and requested != "auto":
-        return requested
-    event = str(payload.get("hook_event_name") or "")
-    if event == "BeforeAgent":
-        return "gemini"
-    if os.environ.get("CURSOR_PROJECT_DIR"):
-        return "cursor"
-    if os.environ.get("CODEX_HOME"):
-        return "codex"
-    if os.environ.get("USER_PROMPT"):
-        return "kiro"
-    if os.environ.get("VSCODE_PID") or os.environ.get("TERM_PROGRAM") == "vscode":
-        return "vscode-copilot"
-    if event == "UserPromptSubmit":
-        return "claude-code-or-compatible"
-    return "unknown"
-
-
 def _hook_event(payload: Mapping[str, Any]) -> str:
     return str(payload.get("hook_event_name") or "UserPromptSubmit")
 
@@ -384,28 +251,6 @@ def _project_dir(payload: Mapping[str, Any]) -> Path:
     except (OSError, RuntimeError):
         resolved = Path.cwd().resolve()
     return resolved if resolved.is_dir() else Path.cwd().resolve()
-
-
-def _write_receipt(receipt: Mapping[str, Any], state_dir: Path) -> Path:
-    project = str(receipt["project_fingerprint"])
-    destination = state_dir / project / "events" / f"{receipt['activation_id']}.json"
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_name = tempfile.mkstemp(
-        prefix=".activation-", suffix=".json", dir=str(destination.parent)
-    )
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
-            json.dump(receipt, stream, indent=2, sort_keys=True)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temp_name, destination)
-    finally:
-        try:
-            Path(temp_name).unlink(missing_ok=True)
-        except OSError:
-            pass
-    return destination
 
 
 def _kiro_hook_document() -> dict[str, Any]:
@@ -1101,12 +946,10 @@ SESSION_END_EVENTS = frozenset({"SessionEnd", "sessionEnd", "session_end"})
 def _additional_context(
     receipt: Mapping[str, Any],
     selection: ActivationSelection,
-    state_root: Path | None = None,
 ) -> str:
     header = (
         "Entroly ran automatically before agent planning. This activation was "
         "performed by the host hook, not chosen or self-reported by the model.\n"
-        f"activation_id: {receipt['activation_id']}\n"
         f"status: {receipt['status']}\n"
         f"source_root: {receipt['source_root']}\n"
     )
@@ -1134,52 +977,6 @@ def _additional_context(
     )
 
 
-TURN_CLAIM_SECONDS = 30.0
-
-
-def _claim_turn(
-    payload: Mapping[str, Any], event: str, query: str, project_dir: Path, root: Path
-) -> bool:
-    """False when another registration of this hook already claimed this turn.
-
-    A host runs every matching registration of a prompt hook, in parallel, with
-    the same payload. The turn is identified by session, event, prompt and the
-    transcript's size and mtime: identical for parallel registrations, changed
-    once the previous turn is written, so a repeated prompt still runs. Without
-    a session id or a readable transcript a turn cannot be told apart from a
-    repeated prompt, so the hook always runs; any failure to coordinate runs it
-    too.
-    """
-    session = payload.get("session_id")
-    transcript = payload.get("transcript_path")
-    if not (isinstance(session, str) and session and isinstance(transcript, str) and transcript):
-        return True
-    try:
-        info = os.stat(transcript)
-    except OSError:
-        return True
-    marker = f"{info.st_size}:{info.st_mtime_ns}"
-    key = hashlib.sha256(
-        "\0".join((session, event, query, marker)).encode("utf-8")
-    ).hexdigest()[:32]
-    turns = root / _project_fingerprint(project_dir) / "turns"
-    try:
-        turns.mkdir(parents=True, exist_ok=True)
-        now = time.time()
-        for old in turns.glob("*.claim"):
-            try:
-                if now - old.stat().st_mtime > TURN_CLAIM_SECONDS:
-                    old.unlink()
-            except OSError:
-                pass
-        os.close(os.open(turns / f"{key}.claim", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-        return True
-    except FileExistsError:
-        return False
-    except OSError:
-        return True
-
-
 def run_hook(
     payload: Mapping[str, Any],
     *,
@@ -1192,7 +989,6 @@ def run_hook(
     """Run one deterministic host activation and return host hook JSON."""
 
     event = _hook_event(payload)
-
     if event in SESSION_END_EVENTS | SESSION_START_EVENTS | COMPACTION_EVENTS:
         if event in COMPACTION_EVENTS:
             notice = ("Context compaction boundary: earlier turns are being summarised; "
@@ -1209,20 +1005,6 @@ def run_hook(
         }
     query = _prompt(payload)
     project_dir = _project_dir(payload)
-    resolved_host = _infer_host(payload, host)
-    root = state_dir or _default_state_dir()
-
-    if query and not _claim_turn(payload, event, query, project_dir, root):
-        # Another registration of this hook (for example the Cursor project
-        # hook beside the Claude Code plugin hook, both loaded by Claude Code)
-        # already handles this prompt; a second run would inject it twice.
-        return {
-            "hookSpecificOutput": {"hookEventName": event, "additionalContext": ""},
-            "suppressOutput": True,
-        }
-    activation_id = uuid.uuid4().hex
-    started = time.perf_counter()
-
     if query:
         try:
             selection = (selector or _select_with_engine)(
@@ -1250,45 +1032,12 @@ def run_hook(
             detail="hook event contained no user prompt",
         )
 
-    receipt: dict[str, Any] = {
-        "schema_version": SCHEMA_VERSION,
-        "activation_id": activation_id,
-        "recorded_at_unix": round(time.time(), 6),
-        "host": resolved_host,
-        "event": event,
-        "enforcement": "host_hook",
-        "status": selection.status,
-        "session_fingerprint": hashlib.sha256(
-            str(payload.get("session_id") or "").encode("utf-8")
-        ).hexdigest()[:16],
-        "project_fingerprint": _project_fingerprint(project_dir),
-        "source_root": str(project_dir),
-        "prompt_sha256": hashlib.sha256(query.encode("utf-8")).hexdigest(),
-        "prompt_persisted": False,
-        "native_engine": selection.native_engine,
-        "selected_sources": list(selection.sources),
-        "selected_context_tokens_estimate": selection.selected_tokens,
-        "elapsed_ms": round((time.perf_counter() - started) * 1_000, 3),
-        # What executed the hook, so status can tell when it no longer exists
-        # (moved or deleted venv, uninstalled package).
-        "runtime": {
-            "python": sys.executable,
-            "package": str(Path(__file__).resolve().parent),
-        },
-        "claim_boundary": (
-            "The hook selected local context. Without a matched baseline this "
-            "receipt does not prove provider token or cost savings."
-        ),
-    }
-    if selection.detail:
-        receipt["detail"] = selection.detail
-    receipt_path = _write_receipt(receipt, root)
-    receipt["receipt_path"] = str(receipt_path)
+    receipt = {"status": selection.status, "source_root": str(project_dir)}
 
     return {
         "hookSpecificOutput": {
             "hookEventName": event,
-            "additionalContext": _additional_context(receipt, selection, root),
+            "additionalContext": _additional_context(receipt, selection),
         },
         "suppressOutput": True,
     }
@@ -1315,7 +1064,7 @@ def read_protocol_stdin(stream: Any = None) -> str:
     1. Bytes cp1252 leaves undefined (0x81, 0x8D, 0x8F, 0x90, 0x9D) become lone
        surrogates. ``U+1F9E0`` encodes as ``F0 9F A7 A0``; ``0x90`` is undefined,
        so the prompt gained ``U+DC90`` and ``run_hook`` then raised
-       ``UnicodeEncodeError: surrogates not allowed`` at its prompt_sha256 line.
+       ``UnicodeEncodeError: surrogates not allowed`` while processing the protocol payload.
        That is the visible crash.
     2. **Worse:** when every byte happens to be cp1252-defined, nothing raises.
        ``json.loads`` accepts the mojibake and selection runs against a query
@@ -1350,232 +1099,35 @@ def parse_hook_input(raw: str) -> dict[str, Any]:
     return parsed
 
 
-def _activation_summary(
-    receipts: list[dict[str, Any]], lifecycle: list[dict[str, Any]], now: float,
-) -> dict[str, Any]:
-    """Apply the same evidence rules to a project view or one host's view."""
-    # A run whose event named no host (a manual `entroly activation hook`
-    # test) is not evidence that any agent host runs the hook; judge by host
-    # runs whenever there are any.
-    host_receipts = [item for item in receipts if str(item.get("host") or "unknown") != "unknown"]
-    considered = host_receipts or receipts
-    latest = max(
-        considered,
-        key=lambda item: float(item.get("recorded_at_unix", 0) or 0),
-        default=None,
-    )
-    effective_receipts = [
-        item
-        for item in considered
-        if item.get("status") in {"activated", "no_match"}
-        and item.get("native_engine") is True
-    ]
-    latest_is_effective = latest in effective_receipts
-    latest_age_seconds = (
-        max(0.0, now - float(latest.get("recorded_at_unix", 0) or 0))
-        if latest is not None
-        else None
-    )
-    if (
-        latest_is_effective
-        and latest_age_seconds is not None
-        and latest_age_seconds <= ACTIVE_FRESHNESS_SECONDS
-    ):
-        state = "active"
-    elif latest_is_effective:
-        state = "stale"
-    elif receipts:
-        state = "observed_degraded"
-    else:
-        state = "unobserved"
-
-    inactive_reason = None
-    if state == "active":
-        inactive_reason = _inactive_reason(latest, lifecycle, bool(host_receipts))
-        if inactive_reason is not None:
-            state = "inactive"
-
-    return {
-        "state": state,
-        "inactive_reason": inactive_reason,
-        "activation_events": len(receipts),
-        "effective_activation_events": len(effective_receipts),
-        "latest": latest,
-        "latest_effective": max(
-            effective_receipts,
-            key=lambda item: float(item.get("recorded_at_unix", 0) or 0),
-            default=None,
-        ),
-        "latest_age_seconds": latest_age_seconds,
-        "active_freshness_seconds": ACTIVE_FRESHNESS_SECONDS,
-    }
-
-
 def activation_status(
     project_dir: Path | None = None,
     *,
     state_dir: Path | None = None,
     host: str | None = None,
 ) -> dict[str, Any]:
-    """Inspect a bounded project history, optionally scoped to one host label."""
-    project = (project_dir or Path.cwd()).resolve()
-    root = state_dir or _default_state_dir()
-    events_dir = root / _project_fingerprint(project) / "events"
-    receipts: list[dict[str, Any]] = []
-
-    def _written_at(path: Path) -> float:
-        try:
-            return path.stat().st_mtime
-        except OSError:
-            return 0.0
-
-    # Bound reads before host filtering, so an absent host cannot force an
-    # unbounded scan. Expose the window: unobserved is not proof of absence.
-    newest_first = sorted(events_dir.glob("*.json"), key=_written_at, reverse=True)
-    examined = newest_first[:STATUS_RECEIPT_LIMIT]
-    for path in examined:
-        try:
-            item = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            continue
-        if isinstance(item, dict) and (host is None or str(item.get("host") or "unknown") == host):
-            receipts.append(item)
-
-    by_status: dict[str, int] = {}
-    by_host: dict[str, int] = {}
-    for item in receipts:
-        status = str(item.get("status") or "unknown")
-        host_name = str(item.get("host") or "unknown")
-        by_status[status] = by_status.get(status, 0) + 1
-        by_host[host_name] = by_host.get(host_name, 0) + 1
-
-    lifecycle = _lifecycle_events(root, project)
-    now = time.time()
-    host_states = {}
-    for name in sorted(set(by_host) | ({host} if host is not None else set())):
-        summary = _activation_summary(
-            [item for item in receipts if str(item.get("host") or "unknown") == name],
-            lifecycle, now,
-        )
-        host_states[name] = {key: summary[key] for key in (
-            "state", "inactive_reason", "activation_events", "effective_activation_events", "latest_age_seconds",
-        )}
+    """Historical status is unavailable because activations are not recorded."""
     return {
         "schema_version": SCHEMA_VERSION,
-        "project_fingerprint": _project_fingerprint(project),
-        "source_root": str(project),
-        **_activation_summary(receipts, lifecycle, now),
+        "state": "unobserved",
+        "inactive_reason": None,
+        "activation_events": 0,
+        "effective_activation_events": 0,
+        "latest": None,
+        "latest_effective": None,
+        "latest_age_seconds": None,
+        "active_freshness_seconds": ACTIVE_FRESHNESS_SECONDS,
         "requested_host": host,
-        "by_status": by_status,
-        "by_host": by_host,
-        "host_states": host_states,
-        "receipt_window": {
-            "scope": "project", "limit": STATUS_RECEIPT_LIMIT,
-            "candidate_files": len(newest_first), "files_examined": len(examined),
-            "truncated": len(newest_first) > STATUS_RECEIPT_LIMIT,
-        },
-        "claim_boundary": (
-            "Active requires a recent native hook run from an agent host that "
-            "selected context or reached a valid no-match decision, with no later "
-            "`entroly activation uninstall` for that host and the runtime that "
-            "ran it still present. Project state describes the latest observed "
-            "host; inspect host_states or request --host for a specific host. "
-            "Unobserved means no receipt in the bounded project window and "
-            "does not prove installation or absence. Host labels do not "
-            "identify individual agent processes."
-        ),
+        "by_status": {},
+        "by_host": {},
+        "host_states": {},
+        "claim_boundary": "Activation history is not retained; observe current execution directly.",
     }
 
 
 def record_lifecycle_event(
-    project_dir: Path,
-    host: str,
-    event: str,
-    *,
-    state_dir: Path | None = None,
-) -> Path:
-    """Record that `entroly activation install|uninstall` changed a host hook.
-
-    Receipts only prove that a hook ran. Without this record, a hook removed
-    with `activation uninstall` stayed "active" for the whole freshness
-    window on the strength of receipts written before it was removed.
-    """
-    project = project_dir.expanduser().resolve()
-    root = state_dir or _default_state_dir()
-    destination = (
-        root / _project_fingerprint(project) / "lifecycle" / f"{uuid.uuid4().hex}.json"
-    )
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(
-        json.dumps(
-            {
-                "schema_version": SCHEMA_VERSION,
-                "event": event,
-                "host": host,
-                "recorded_at_unix": round(time.time(), 6),
-                "source_root": str(project),
-            },
-            sort_keys=True,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    return destination
-
-
-def _lifecycle_events(root: Path, project: Path) -> list[dict[str, Any]]:
-    directory = root / _project_fingerprint(project) / "lifecycle"
-    events: list[dict[str, Any]] = []
-    if directory.is_dir():
-        for path in directory.glob("*.json"):
-            try:
-                item = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-                continue
-            if isinstance(item, dict):
-                events.append(item)
-    return events
-
-
-def _inactive_reason(
-    latest: Mapping[str, Any],
-    lifecycle: list[dict[str, Any]],
-    host_driven: bool,
-) -> str | None:
-    """Why a fresh effective receipt does not mean the hook still runs, if so."""
-
-    if not host_driven:
-        return (
-            "only runs without an agent host were observed (no hook event name, "
-            "e.g. a manual `entroly activation hook` test); submit one prompt in "
-            "the host to observe it"
-        )
-    host = latest.get("host")
-    ran_at = float(latest.get("recorded_at_unix", 0) or 0)
-    newest = max(
-        (item for item in lifecycle if item.get("host") == host),
-        key=lambda item: float(item.get("recorded_at_unix", 0) or 0),
-        default=None,
-    )
-    if (
-        newest is not None
-        and newest.get("event") == "uninstalled"
-        and float(newest.get("recorded_at_unix", 0) or 0) >= ran_at
-    ):
-        return (
-            f"the {host} hook was removed with `entroly activation uninstall` "
-            "after its last observed run"
-        )
-    runtime = latest.get("runtime")
-    if isinstance(runtime, Mapping):
-        for label in ("python", "package"):
-            value = runtime.get(label)
-            if isinstance(value, str) and value and not Path(value).exists():
-                return (
-                    f"the {label} that ran the hook ({value}) no longer exists, so "
-                    "the installed hook cannot run it"
-                )
-    return None
+    project_dir: Path, host: str, event: str, *, state_dir: Path | None = None,
+) -> None:
+    """Compatibility boundary: no lifecycle event is written."""
 
 
 __all__ = [

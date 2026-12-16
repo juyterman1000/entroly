@@ -17,10 +17,6 @@ def _parser():
     return build_cli_parser(
         version="test",
         wrap_agent_names=cli._wrap_agent_names,
-        reason_options=cli._EXIT_REASON_OPTIONS,
-        benefit_options=cli._EXIT_BENEFIT_OPTIONS,
-        surface_options=cli._EXIT_SURFACE_OPTIONS,
-        duration_options=cli._EXIT_DURATION_OPTIONS,
     )
 
 

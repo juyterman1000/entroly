@@ -70,18 +70,12 @@ def test_host_hook_activates_without_any_model_mcp_call(tmp_path: Path) -> None:
     assert "entroly/retry.py" in hook_output["additionalContext"]
 
     report = activation_status(project, state_dir=state)
-    assert report["state"] == "active"
-    assert report["activation_events"] == 1
-    assert report["by_host"] == {"claude-code": 1}
-    receipt = report["latest"]
-    assert receipt["prompt_persisted"] is False
-    assert receipt["prompt_sha256"]
-    persisted = Path(receipt["receipt_path"]) if "receipt_path" in receipt else next(
-        (state / report["project_fingerprint"] / "events").glob("*.json")
-    )
-    raw = persisted.read_text(encoding="utf-8")
-    assert prompt not in raw
-    assert "private-session-id" not in raw
+    assert report["state"] == "unobserved"
+    assert report["activation_events"] == 0
+    assert report["latest"] is None
+    assert not state.exists()
+    assert prompt not in json.dumps(report)
+    assert "private-session-id" not in json.dumps(report)
 
 
 def test_hook_delivery_preserves_complete_fragments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -138,7 +132,7 @@ def test_activated_hook_exposes_delivery_omissions(tmp_path: Path) -> None:
         host="claude-code", state_dir=tmp_path / "state", selector=lambda *_: selection,
     )
     assert detail in out["hookSpecificOutput"]["additionalContext"]
-    assert activation_status(tmp_path, state_dir=tmp_path / "state")["latest"]["detail"] == detail
+    assert activation_status(tmp_path, state_dir=tmp_path / "state")["latest"] is None
 
 def test_gemini_before_agent_injects_turn_context(tmp_path: Path) -> None:
     project = tmp_path / "project"
@@ -154,7 +148,7 @@ def test_gemini_before_agent_injects_turn_context(tmp_path: Path) -> None:
     assert "status: no_match" in output["hookSpecificOutput"]["additionalContext"]
 
 
-def test_codex_environment_is_recorded_without_noisy_success_message(
+def test_codex_environment_is_transient_without_noisy_success_message(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
@@ -166,7 +160,8 @@ def test_codex_environment_is_recorded_without_noisy_success_message(
     assert "systemMessage" not in output
     assert activation_status(project_dir=Path.cwd(), state_dir=tmp_path / "state")[
         "by_host"
-    ] == {"codex": 1}
+    ] == {}
+    assert not (tmp_path / "state").exists()
 
 
 def test_cursor_environment_supplies_project_and_host(
@@ -188,8 +183,9 @@ def test_cursor_environment_supplies_project_and_host(
     )
     assert observed == {"query": "Review auth", "cwd": project.resolve()}
     report = activation_status(project, state_dir=tmp_path / "state")
-    assert report["state"] == "active"
-    assert report["by_host"] == {"cursor": 1}
+    assert report["state"] == "unobserved"
+    assert report["by_host"] == {}
+    assert not (tmp_path / "state").exists()
 
 
 def test_kiro_prompt_submit_uses_environment_and_emits_context(
@@ -224,9 +220,8 @@ def test_kiro_prompt_submit_uses_environment_and_emits_context(
     context = hook_context(output)
     assert "performed by the host hook" in context
     assert "entroly/budget.py" in context
-    assert activation_status(project, state_dir=tmp_path / "state")["by_host"] == {
-        "kiro": 1
-    }
+    assert activation_status(project, state_dir=tmp_path / "state")["by_host"] == {}
+    assert not (tmp_path / "state").exists()
 
 
 def test_kiro_hook_install_is_idempotent_and_uninstall_is_recoverable(
@@ -352,9 +347,7 @@ def test_activation_failure_fails_open_without_leaking_exception(tmp_path: Path)
     context = output["hookSpecificOutput"]["additionalContext"]
     assert "status: error" in context
     assert "secret provider token" not in context
-    assert activation_status(project, state_dir=tmp_path / "state")["state"] == (
-        "observed_degraded"
-    )
+    assert activation_status(project, state_dir=tmp_path / "state")["state"] == "unobserved"
 
 
 def test_latest_failed_hook_does_not_leave_status_active(tmp_path: Path) -> None:
@@ -371,13 +364,13 @@ def test_latest_failed_hook_does_not_leave_status_active(tmp_path: Path) -> None
     def broken(*_):
         raise RuntimeError("failed")
 
-    run_hook(payload, state_dir=state, selector=broken)
+    failure = run_hook(payload, state_dir=state, selector=broken)
+    assert "status: error" in hook_context(failure)
     report = activation_status(project, state_dir=state)
-    assert report["state"] == "observed_degraded"
-    assert report["activation_events"] == 2
-    assert report["effective_activation_events"] == 1
-    assert report["latest"]["status"] == "error"
-    assert report["latest_effective"]["status"] == "activated"
+    assert report["state"] == "unobserved"
+    assert report["activation_events"] == report["effective_activation_events"] == 0
+    assert report["latest"] is report["latest_effective"] is None
+    assert not state.exists()
 
 
 def test_install_is_not_reported_as_activation(tmp_path: Path) -> None:
@@ -388,7 +381,7 @@ def test_install_is_not_reported_as_activation(tmp_path: Path) -> None:
     assert report["activation_events"] == 0
 
 
-def test_old_effective_receipt_is_reported_as_stale(tmp_path: Path) -> None:
+def test_old_effective_receipt_is_never_loaded(tmp_path: Path) -> None:
     project = tmp_path / "project"
     project.mkdir()
     state = tmp_path / "state"
@@ -397,14 +390,15 @@ def test_old_effective_receipt_is_reported_as_stale(tmp_path: Path) -> None:
         state_dir=state,
         selector=lambda *_: ActivationSelection("activated", ("app.py",), "x", 1, True),
     )
-    receipt_path = next(state.rglob("*.json"))
-    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-    receipt["recorded_at_unix"] = time.time() - ACTIVE_FRESHNESS_SECONDS - 60
-    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
-
+    assert not state.exists()
+    state.mkdir()
+    receipt_path = state / "legacy.json"
+    legacy = json.dumps({"recorded_at_unix": time.time() - ACTIVE_FRESHNESS_SECONDS - 60})
+    receipt_path.write_text(legacy, encoding="utf-8")
     report = activation_status(project, state_dir=state)
-    assert report["state"] == "stale"
-    assert report["latest_age_seconds"] > ACTIVE_FRESHNESS_SECONDS
+    assert report["state"] == "unobserved"
+    assert report["latest_age_seconds"] is None
+    assert receipt_path.read_text(encoding="utf-8") == legacy
 
 
 def test_hook_clamps_resource_controls(tmp_path: Path) -> None:
@@ -444,10 +438,6 @@ def _degraded_selection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     project = tmp_path / "project"
     project.mkdir()
-    monkeypatch.setattr(
-        activation_module, "_default_state_dir", lambda: tmp_path / "state" / "inner"
-    )
-
     class _PythonOnlyEngine:
         _use_rust = False
 
@@ -529,7 +519,7 @@ def test_degraded_detail_claims_no_cause_it_did_not_check(
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows retains legacy path normalization")
-def test_activation_fingerprints_distinguish_case_sensitive_projects(tmp_path: Path) -> None:
+def test_legacy_fingerprints_are_ignored_for_both_projects(tmp_path: Path) -> None:
     first = tmp_path / "Project"
     second = tmp_path / "project"
     first.mkdir()
@@ -556,21 +546,23 @@ def test_activation_fingerprints_distinguish_case_sensitive_projects(tmp_path: P
 
     first_report = activation_status(first, state_dir=state)
     second_report = activation_status(second, state_dir=state)
-    assert first_report["project_fingerprint"] != legacy_key
-    assert second_report["project_fingerprint"] != legacy_key
-    assert first_report["project_fingerprint"] != second_report["project_fingerprint"]
-    assert first_report["state"] == "active"
-    assert first_report["activation_events"] == 1
-    assert second_report["activation_events"] == 0
+    assert first_report == second_report
+    assert "project_fingerprint" not in first_report
+    assert first_report["activation_events"] == 0
+    assert list(state.rglob("*.json")) == [legacy_events / "legacy.json"]
 
 
 @pytest.mark.skipif(os.name == "nt", reason="backslash is a Windows path separator")
-def test_activation_fingerprints_preserve_literal_posix_backslash(tmp_path: Path) -> None:
+def test_activation_distinguishes_literal_posix_backslash_without_state(tmp_path: Path) -> None:
     literal = tmp_path / "a\\b"
     nested = tmp_path / "a" / "b"
     literal.mkdir()
     nested.mkdir(parents=True)
-    assert activation_module._project_fingerprint(literal) != activation_module._project_fingerprint(nested)
+    for project in (literal, nested):
+        output = run_hook({"prompt": "review", "cwd": str(project)}, state_dir=tmp_path / "state",
+                          selector=lambda *_: ActivationSelection("no_match", (), "", 0, True))
+        assert f"source_root: {project.resolve()}\n" in hook_context(output)
+    assert not (tmp_path / "state").exists()
 
 
 def test_volatile_state_omits_what_it_cannot_derive(tmp_path: Path) -> None:

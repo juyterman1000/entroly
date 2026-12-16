@@ -1,38 +1,26 @@
 from __future__ import annotations
 
 from entroly.compression_retrieval_store import CompressionRetrievalStore
-from entroly.optimization_ledger import (
-    OptimizationAdjustment,
-    OptimizationEvent,
-    OptimizationLedger,
-    SavingsTier,
-)
+import importlib.util
+
+def test_retired_optimization_database_has_no_runtime_implementation(tmp_path, monkeypatch):
+    import sqlite3
+    import entroly
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("optimization accounting must not open SQLite")
+
+    monkeypatch.setattr(sqlite3, "connect", forbidden)
+    monkeypatch.setenv("ENTROLY_OPTIMIZATION_LEDGER", str(tmp_path / "optimization.sqlite3"))
+    assert importlib.util.find_spec("entroly.optimization_ledger") is None
+    assert not hasattr(entroly, "OptimizationLedger")
+    assert not list(tmp_path.iterdir())
 
 
-def test_ledger_keeps_realized_estimated_and_opportunity_separate(tmp_path) -> None:
-    ledger = OptimizationLedger(tmp_path / "optimization.sqlite3")
-    measured = OptimizationEvent("m1", "compression", SavingsTier.MEASURED, 1000)
-    assert ledger.record(measured)
-    assert not ledger.record(measured)
-    ledger.record(OptimizationEvent("e1", "forecast", SavingsTier.ESTIMATED, 400))
-    ledger.record(OptimizationEvent("o1", "loop", SavingsTier.OPPORTUNITY, 250))
-    adjustment = OptimizationAdjustment("r1", "m1", 125)
-    assert ledger.adjust(adjustment)
-    assert not ledger.adjust(adjustment)
 
-    summary = ledger.summary()
-    assert summary.measured_gross_tokens == 1000
-    assert summary.measured_reexpanded_tokens == 125
-    assert summary.measured_net_tokens == 875
-    assert summary.estimated_tokens == 400
-    assert summary.opportunity_tokens == 250
-
-
-def test_retrieval_debits_measured_compression_savings(tmp_path) -> None:
-    ledger = OptimizationLedger(tmp_path / "optimization.sqlite3")
+def test_retrieval_debits_store_local_compression_savings(tmp_path) -> None:
     store = CompressionRetrievalStore(
         tmp_path / "compression.json",
-        optimization_ledger=ledger,
     )
     original = "\n".join(f"line {index} payload" for index in range(50))
     stored = store.put(
@@ -57,21 +45,15 @@ def test_retrieval_debits_measured_compression_savings(tmp_path) -> None:
     assert returned is not None
     summary = store.savings_summary()
     assert summary["retrieved_tokens"] > 0
-    event = ledger.event(f"compression:{stored.receipt_id}")
-    assert event is not None
-    assert event["net_tokens_saved"] == 250 - summary["retrieved_tokens"]
+    assert summary["net_tokens_saved"] == 250 - summary["retrieved_tokens"]
     store.retrieve_span(stored.receipt_id, span.span_id, retrieval_id="request-1")
     assert store.savings_summary() == summary
     assert "retrieval_ids" not in returned.as_dict()
 
     reloaded = CompressionRetrievalStore(
         tmp_path / "compression.json",
-        optimization_ledger=ledger,
     )
     assert reloaded.savings_summary() == summary
-    assert ledger.event(f"compression:{stored.receipt_id}")["net_tokens_saved"] == (
-        250 - summary["retrieved_tokens"]
-    )
 
 
 def test_old_retrieval_store_schema_loads_with_zero_retrievals_when_opted_in(

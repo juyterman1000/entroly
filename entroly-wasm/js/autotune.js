@@ -1,19 +1,5 @@
-// Entroly Autotune v2 — Cross-Session Weight Optimization
-//
-// Learns optimal scoring weights (recency, frequency, semantic, entropy)
-// from real developer feedback across sessions. Replaces synthetic benchmarks
-// with a feedback journal that persists between restarts.
-//
-// Key mechanisms:
-//   - Reward-weighted regression with advantage normalization
-//   - Exponential decay for non-stationarity (γ=0.995)
-//   - Per-dimension adaptive step sizes via SNR
-//   - Task-conditioned profiles (different weights for debugging vs features)
-//
-
-const fs = require('fs');
-const path = require('path');
-
+// Stateless reward-weighted optimization for explicit, ordered numeric samples.
+// No journal, config writes, background timers or automatic feedback capture.
 // ── Constants ──
 const WEIGHT_KEYS = ['w_r', 'w_f', 'w_s', 'w_e'];
 const DEFAULTS = { w_r: 0.30, w_f: 0.25, w_s: 0.25, w_e: 0.20, exploration: 0.1 };
@@ -23,96 +9,37 @@ const MAX_BLEND_RATE = 0.5;      // Max single-step movement toward optimal
 const EXPLORATION_C = 0.1;       // UCB exploration constant
 const MIN_WEIGHT = 0.05;         // Floor per weight
 const MAX_WEIGHT = 0.80;         // Ceiling per weight
-const JOURNAL_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
+const MAX_SAMPLES = 4096;
 
-
-// --- Feedback Journal ---
-
-class FeedbackJournal {
-  constructor(journalDir) {
-    this.journalPath = path.join(journalDir, 'feedback_journal.jsonl');
-    try { fs.mkdirSync(journalDir, { recursive: true }); } catch {}
-    this._cache = null;
+// Numeric-only inputs. The caller provides samples in chronological order;
+// timestamps, prompts, source paths and identifiers are unnecessary.
+function validateWeights(weights) {
+  if (!weights || typeof weights !== 'object' ||
+      Object.keys(weights).length !== WEIGHT_KEYS.length ||
+      WEIGHT_KEYS.some(k => !Object.hasOwn(weights, k) ||
+        typeof weights[k] !== 'number' || !Number.isFinite(weights[k]) ||
+        weights[k] < 0 || weights[k] > 1) ||
+      WEIGHT_KEYS.reduce((sum, k) => sum + weights[k], 0) <= 0) {
+    throw new TypeError('Expected four finite nonnegative weights');
   }
-
-  /**
-   * Log a feedback episode.
-   * @param {object} episode
-   * @param {object} episode.weights - {w_r, w_f, w_s, w_e} at time of last optimize
-   * @param {string[]} episode.selectedSources - Sources selected by optimizer
-   * @param {number} episode.selectedCount - Fragment count
-   * @param {number} episode.tokenBudget - Budget used
-   * @param {string} episode.query - Query string
-   * @param {number} episode.reward - +1.0 success, -1.0 failure, or continuous [-1,1]
-   * @param {number} episode.turn - Session turn number
-   */
-  log(episode) {
-    const entry = {
-      t: Date.now(),
-      w: episode.weights,
-      n: episode.selectedCount,
-      src: (episode.selectedSources || []).slice(0, 15),
-      q: (episode.query || '').slice(0, 120),
-      r: Math.max(-1, Math.min(1, episode.reward)), // clamp to [-1, 1]
-      turn: episode.turn,
-      bgt: episode.tokenBudget,
-    };
-    try {
-      fs.appendFileSync(this.journalPath, JSON.stringify(entry) + '\n');
-      this._cache = null;
-    } catch {}
-  }
-
-  /**
-   * Load episodes, filtered by max age.
-   */
-  load(maxAge = JOURNAL_MAX_AGE_MS) {
-    if (this._cache) return this._cache;
-    const cutoff = Date.now() - maxAge;
-    try {
-      const lines = fs.readFileSync(this.journalPath, 'utf-8').split('\n').filter(Boolean);
-      this._cache = [];
-      for (const line of lines) {
-        try {
-          const e = JSON.parse(line);
-          if (e && e.t >= cutoff && e.w) this._cache.push(e);
-        } catch {}
-      }
-      return this._cache;
-    } catch {
-      this._cache = [];
-      return [];
-    }
-  }
-
-  /** Prune old episodes */
-  prune(maxAge = JOURNAL_MAX_AGE_MS) {
-    this._cache = null; // invalidate so load() re-reads with new maxAge
-    const kept = this.load(maxAge);
-    this._cache = null; // invalidate again after write
-    try {
-      fs.writeFileSync(this.journalPath,
-        kept.map(e => JSON.stringify(e)).join('\n') + (kept.length ? '\n' : ''));
-    } catch {}
-  }
-
-  count() { return this.load().length; }
-
-  stats() {
-    const eps = this.load();
-    if (!eps.length) return { episodes: 0, successes: 0, failures: 0, avgReward: 0, oldestDays: 0 };
-    const successes = eps.filter(e => e.r > 0).length;
-    const failures = eps.filter(e => e.r < 0).length;
-    const avgReward = eps.reduce((s, e) => s + e.r, 0) / eps.length;
-    const oldestDays = Math.round((Date.now() - Math.min(...eps.map(e => e.t))) / 86400000 * 10) / 10;
-    return {
-      episodes: eps.length, successes, failures,
-      avgReward: Math.round(avgReward * 1000) / 1000,
-      oldestDays,
-    };
-  }
+  return Object.fromEntries(WEIGHT_KEYS.map(k => [k, weights[k]]));
 }
 
+function validateSamples(samples) {
+  if (!Array.isArray(samples) || samples.length > MAX_SAMPLES) {
+    throw new TypeError('Expected a bounded sample array');
+  }
+  return samples.map(sample => {
+    if (!sample || typeof sample !== 'object' ||
+        Object.keys(sample).length !== 2 ||
+        !Object.hasOwn(sample, 'w') || !Object.hasOwn(sample, 'r') ||
+        typeof sample.r !== 'number' || !Number.isFinite(sample.r) ||
+        sample.r < -1 || sample.r > 1) {
+      throw new TypeError('Expected numeric weight and reward samples only');
+    }
+    return { w: validateWeights(sample.w), r: sample.r };
+  });
+}
 
 // --- Reward-Weighted Optimizer ---
 
@@ -142,11 +69,13 @@ function normalizeWeights(w) {
 /**
  * Core optimizer: reward-weighted regression with all research enhancements.
  *
- * @param {object[]} episodes - Raw journal episodes
+ * @param {object[]} samples - Explicit ordered numeric weight and reward samples
  * @param {object} currentWeights - Current weight vector {w_r, w_f, w_s, w_e}
  * @returns {object|null} Optimization result
  */
-function optimize(episodes, currentWeights) {
+function optimize(samples, currentWeights) {
+  const episodes = validateSamples(samples);
+  currentWeights = validateWeights(currentWeights);
   if (episodes.length < 3) return null;
 
   // Advantage normalization
@@ -162,7 +91,7 @@ function optimize(episodes, currentWeights) {
     : rewards.map(r => (r - μ) / (σ + 1e-8));
 
   // Exponential decay — newer episodes matter more
-  const sortedEps = [...episodes].sort((a, b) => a.t - b.t);
+  const sortedEps = episodes;
   const decayWeights = sortedEps.map((e, i) => DECAY_GAMMA ** (episodes.length - 1 - i));
 
   // Reward-weighted mean: positive advantages attract, negative repel
@@ -174,7 +103,7 @@ function optimize(episodes, currentWeights) {
   for (let i = 0; i < sortedEps.length; i++) {
     const ep = sortedEps[i];
     const w = extractWeights(ep.w);
-    const adv = advantages[episodes.indexOf(ep)] || 0;
+    const adv = advantages[i];
     const decay = decayWeights[i];
 
     if (adv > 0) {
@@ -279,7 +208,8 @@ function optimize(episodes, currentWeights) {
  * UCB1-style exploration bonus.
  * Identifies which weight dimension is most under-explored.
  */
-function computeExplorationBonus(episodes) {
+function computeExplorationBonus(samples) {
+  const episodes = validateSamples(samples);
   if (episodes.length < 5) return null;
 
   const stats = {};
@@ -304,184 +234,6 @@ function computeExplorationBonus(episodes) {
   return { perDim: stats, underExplored, suggestion: `Try varying ${underExplored} more` };
 }
 
-
-// --- Config I/O ---
-
-function findConfigPath() {
-  for (const p of [
-    path.join(process.cwd(), 'tuning_config.json'),
-    path.join(process.cwd(), 'bench', 'tuning_config.json'),
-    path.join(__dirname, '..', '..', 'bench', 'tuning_config.json'),
-    path.join(__dirname, '..', 'data', 'tuning_defaults.json'),  // packaged baseline (ships with the npm package)
-  ]) { try { if (fs.existsSync(p)) return p; } catch {} }
-  return null;
-}
-
-function loadConfig() {
-  const p = findConfigPath();
-  if (!p) return null;
-  try { return JSON.parse(fs.readFileSync(p, 'utf-8')); } catch { return null; }
-}
-
-function saveConfig(config) {
-  const p = findConfigPath();
-  if (p) try { fs.writeFileSync(p, JSON.stringify(config, null, 2)); } catch {}
-}
-
-
-// --- Public API ---
-
-/**
- * Run optimization from journal data.
- * @param {string} checkpointDir
- * @returns {object|null}
- */
-function optimizeFromJournal(checkpointDir) {
-  const journal = new FeedbackJournal(checkpointDir);
-  const episodes = journal.load();
-  if (episodes.length < 3) return null;
-
-  const cfg = loadConfig();
-  const currentWeights = {
-    w_r: cfg?.weights?.recency ?? DEFAULTS.w_r,
-    w_f: cfg?.weights?.frequency ?? DEFAULTS.w_f,
-    w_s: cfg?.weights?.semantic_sim ?? DEFAULTS.w_s,
-    w_e: cfg?.weights?.entropy ?? DEFAULTS.w_e,
-  };
-
-  return optimize(episodes, currentWeights);
-}
-
-/**
- * Hot-reload weights from tuning_config.json into a live engine.
- */
-function hotReloadWeights(engine) {
-  const cfg = loadConfig();
-  if (!cfg) return;
-  engine.set_weights(
-    cfg.weights?.recency ?? DEFAULTS.w_r,
-    cfg.weights?.frequency ?? DEFAULTS.w_f,
-    cfg.weights?.semantic_sim ?? DEFAULTS.w_s,
-    cfg.weights?.entropy ?? DEFAULTS.w_e,
-  );
-}
-
-/**
- * Start autotune daemon.
- *
- * Flow per tick:
- *   1. Load feedback journal
- *   2. If < warmup episodes → hot-reload from config only
- *   3. If ≥ warmup → compute optimal via reward-weighted regression
- *   4. Blend optimal into current weights (confidence-ramped, per-dim adaptive)
- *   5. Push to live engine
- *   6. Periodically prune journal
- */
-function startAutotuneDaemon(engine, checkpointDir, intervalMs = 30000) {
-  const cfg = loadConfig();
-  if (cfg?.autotuner?.enabled === false) {
-    console.error('[autotune] Disabled via tuning_config.json');
-    return null;
-  }
-
-  const dir = checkpointDir || path.join(process.cwd(), '.entroly');
-  const journal = new FeedbackJournal(dir);
-
-  hotReloadWeights(engine);
-
-  const timer = setInterval(() => {
-    try {
-      const episodes = journal.load();
-
-      if (episodes.length < WARMUP_EPISODES) {
-        hotReloadWeights(engine);
-        return;
-      }
-
-      const cfg2 = loadConfig();
-      const current = {
-        w_r: cfg2?.weights?.recency ?? DEFAULTS.w_r,
-        w_f: cfg2?.weights?.frequency ?? DEFAULTS.w_f,
-        w_s: cfg2?.weights?.semantic_sim ?? DEFAULTS.w_s,
-        w_e: cfg2?.weights?.entropy ?? DEFAULTS.w_e,
-      };
-
-      const result = optimize(episodes, current);
-      if (result) {
-        const w = result.blended;
-        engine.set_weights(w.w_r, w.w_f, w.w_s, w.w_e);
-        console.error(
-          `[autotune] ${result.totalEpisodes} episodes ` +
-          `(${result.successCount}✓ ${result.failureCount}✗) ` +
-          `α_eff=${result.baseAlpha.toFixed(2)} regret=${result.estimatedRegret} → ` +
-          `R=${w.w_r.toFixed(3)} F=${w.w_f.toFixed(3)} S=${w.w_s.toFixed(3)} E=${w.w_e.toFixed(3)}`
-        );
-      }
-
-      // Prune 5% of the time
-      if (Math.random() < 0.05) journal.prune();
-    } catch (e) {
-      console.error(`[autotune] Error: ${e.message}`);
-    }
-  }, intervalMs);
-
-  return { timer, journal };
-}
-
-/**
- * CLI command: show status and run optimization.
- */
-function runAutotune() {
-  const { EntrolyConfig } = require('./config');
-  const config = new EntrolyConfig();
-  const journal = new FeedbackJournal(config.checkpointDir);
-  const stats = journal.stats();
-
-  console.error(`[autotune] Journal: ${journal.journalPath}`);
-  console.error(`[autotune] Episodes: ${stats.episodes} (${stats.successes}✓ ${stats.failures}✗ avg=${stats.avgReward} span=${stats.oldestDays}d)`);
-
-
-  if (stats.episodes < 3) {
-    console.error('[autotune] ⚠ Need ≥3 feedback episodes. Use MCP tools to provide feedback:');
-    console.error('[autotune]   1. optimize_context → generates context');
-    console.error('[autotune]   2. record_outcome → tells autotune if it was helpful');
-    console.error('[autotune]   (The server does this automatically when you use it)');
-    return;
-  }
-
-  const result = optimizeFromJournal(config.checkpointDir);
-  if (!result) { console.error('[autotune] No positive signal found yet.'); return; }
-
-  console.error(`[autotune] ✓ Optimization from ${result.totalEpisodes} episodes:`);
-  console.error(`[autotune]   Confidence: ${(result.confidence * 100).toFixed(0)}%`);
-  console.error(`[autotune]   Effective N (after decay): ${result.decayEffectiveN}`);
-  console.error(`[autotune]   Estimated regret: ${result.estimatedRegret}`);
-  console.error(`[autotune]   Reward distribution: μ=${result.advantageMean} σ=${result.advantageStd}`);
-  console.error('[autotune]');
-  console.error(`[autotune]   Optimal (raw):    R=${result.optimal.w_r} F=${result.optimal.w_f} S=${result.optimal.w_s} E=${result.optimal.w_e}`);
-  console.error(`[autotune]   Blended (safe):   R=${result.blended.w_r} F=${result.blended.w_f} S=${result.blended.w_s} E=${result.blended.w_e}`);
-  console.error(`[autotune]   Polyak average:   R=${result.polyak.w_r} F=${result.polyak.w_f} S=${result.polyak.w_s} E=${result.polyak.w_e}`);
-
-  if (result.exploration) {
-    console.error('[autotune]');
-    console.error(`[autotune]   Exploration: ${result.exploration.suggestion}`);
-    for (const [k, v] of Object.entries(result.exploration.perDim)) {
-      console.error(`[autotune]     ${k}: μ=${v.mean} σ=${v.std} CV=${v.cv} UCB=${v.ucbBonus}`);
-    }
-  }
-
-  // Save blended weights
-  const cfg = loadConfig();
-  if (cfg?.weights) {
-    cfg.weights.recency = result.blended.w_r;
-    cfg.weights.frequency = result.blended.w_f;
-    cfg.weights.semantic_sim = result.blended.w_s;
-    cfg.weights.entropy = result.blended.w_e;
-    saveConfig(cfg);
-    console.error('[autotune]');
-    console.error('[autotune]   ✓ Blended weights saved to tuning_config.json');
-  }
-}
 
 // --- Task-Conditioned Weight Profiles ---
 // Different tasks need different weights: debugging prioritizes recency+semantic,
@@ -513,116 +265,31 @@ const TASK_PRIORS = {
   Performance:   { w_r: 0.25, w_f: 0.30, w_s: 0.25, w_e: 0.20 },
   Testing:       { w_r: 0.30, w_f: 0.20, w_s: 0.30, w_e: 0.20 },
   Documentation: { w_r: 0.20, w_f: 0.20, w_s: 0.30, w_e: 0.30 },
-  General:       { ...DEFAULTS },
+  General:       { w_r: DEFAULTS.w_r, w_f: DEFAULTS.w_f, w_s: DEFAULTS.w_s, w_e: DEFAULTS.w_e },
 };
 
-class TaskProfileOptimizer {
-  constructor(journal) {
-    this.journal = journal;
-    this._profiles = {}; // { taskType: { weights, lastUpdated, episodeCount } }
-  }
-
-  /**
-   * Classify all journal episodes by task type and optimize each independently.
-   * @returns {{ profiles: object, totalEpisodes: number }}
-   */
-  optimizeAll() {
-    const episodes = this.journal.load();
-    if (episodes.length < 3) return { profiles: {}, totalEpisodes: episodes.length };
-
-    // Partition episodes by task type
-    const buckets = {};
-    for (const ep of episodes) {
-      const taskType = classifyQuery(ep.q);
-      if (!buckets[taskType]) buckets[taskType] = [];
-      buckets[taskType].push(ep);
-    }
-
-    // Optimize each task type independently
-    const profiles = {};
-    for (const [taskType, taskEpisodes] of Object.entries(buckets)) {
-      const prior = TASK_PRIORS[taskType] || TASK_PRIORS.General;
-      if (taskEpisodes.length >= 3) {
-        const result = optimize(taskEpisodes, prior);
-        if (result) {
-          profiles[taskType] = {
-            weights: result.blended,
-            confidence: result.confidence,
-            episodes: taskEpisodes.length,
-            regret: result.estimatedRegret,
-          };
-        }
-      }
-      // If not enough episodes or no signal, use prior
-      if (!profiles[taskType]) {
-        profiles[taskType] = {
-          weights: { ...prior },
-          confidence: 0,
-          episodes: taskEpisodes.length,
-          regret: 0,
-        };
-      }
-    }
-
-    // Add priors for unseen task types
-    for (const taskType of Object.keys(TASK_PRIORS)) {
-      if (!profiles[taskType]) {
-        profiles[taskType] = {
-          weights: { ...TASK_PRIORS[taskType] },
-          confidence: 0,
-          episodes: 0,
-          regret: 0,
-        };
-      }
-    }
-
-    this._profiles = profiles;
-    return { profiles, totalEpisodes: episodes.length };
-  }
-
-  /**
-   * Get the optimal weight profile for a given query.
-   * @param {string} query
-   * @returns {{ weights: object, taskType: string, confidence: number }}
-   */
-  getProfileForQuery(query) {
-    const taskType = classifyQuery(query);
-    const profile = this._profiles[taskType];
-    if (profile && profile.confidence > 0) {
-      return { weights: profile.weights, taskType, confidence: profile.confidence };
-    }
-    // Fallback to task prior
-    return { weights: TASK_PRIORS[taskType] || TASK_PRIORS.General, taskType, confidence: 0 };
-  }
-
-  /**
-   * Apply task-conditioned weights to an engine for a specific query.
-   * @param {WasmEntrolyEngine} engine
-   * @param {string} query
-   */
-  applyToEngine(engine, query) {
-    const { weights, taskType, confidence } = this.getProfileForQuery(query);
-    engine.set_weights(weights.w_r, weights.w_f, weights.w_s, weights.w_e);
-    return { taskType, confidence, weights };
-  }
+// Fixed priors and optional explicit numeric samples are computed on demand.
+// No query or learned profile is saved between calls.
+function profileForQuery(query, samples = []) {
+  const taskType = classifyQuery(query);
+  const weights = { ...TASK_PRIORS[taskType] };
+  const result = optimize(samples, weights);
+  return { weights: result ? result.blended : weights, taskType,
+           confidence: result ? result.confidence : 0 };
 }
 
+function applyTaskProfile(engine, query) {
+  const profile = profileForQuery(query);
+  const w = profile.weights;
+  engine.set_weights(w.w_r, w.w_f, w.w_s, w.w_e);
+  return profile;
+}
 
 module.exports = {
-  FeedbackJournal,
-  optimize,
-  computeExplorationBonus,
-  optimizeFromJournal,
-  startAutotuneDaemon,
-  runAutotune,
-  hotReloadWeights,
-  // Task-conditioned profiles
-  TaskProfileOptimizer,
-  classifyQuery,
-  TASK_PRIORS,
-  // Internals exposed for testing
-  extractWeights,
-  normalizeWeights,
-  WEIGHT_KEYS,
-  DEFAULTS,
+  optimize, computeExplorationBonus, profileForQuery, applyTaskProfile,
+  classifyQuery, validateWeights, validateSamples, extractWeights,
+  normalizeWeights, WEIGHT_KEYS: Object.freeze([...WEIGHT_KEYS]),
+  DEFAULTS: Object.freeze({ ...DEFAULTS }),
+  TASK_PRIORS: Object.freeze(Object.fromEntries(Object.entries(TASK_PRIORS)
+    .map(([key, value]) => [key, Object.freeze({ ...value })]))),
 };

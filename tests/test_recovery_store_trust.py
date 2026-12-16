@@ -193,19 +193,11 @@ class _FakeLedger:
         self.adjustments.append(adjustment)
 
 
-def test_ledger_replay_is_filtered_to_active_scope(tmp_path: Path) -> None:
-    path = tmp_path / "ledger-scope.json"
-    alpha = CompressionRetrievalStore(path, scope_id="alpha")
-    beta = CompressionRetrievalStore(path, scope_id="beta")
-    alpha_record = _put(alpha, "alpha evidence")
-    beta_record = _put(beta, "beta evidence")
-    ledger = _FakeLedger()
+def test_legacy_ledger_injection_is_rejected(tmp_path: Path) -> None:
+    with pytest.raises(TypeError, match="optimization_ledger"):
+        CompressionRetrievalStore(tmp_path / "ledger-scope.json", optimization_ledger=_FakeLedger())
+    assert not (tmp_path / "ledger-scope.json").exists()
 
-    CompressionRetrievalStore(path, scope_id="beta", optimization_ledger=ledger)
-
-    event_ids = {event.event_id for event in ledger.events}
-    assert f"compression:{beta_record.receipt_id}" in event_ids
-    assert f"compression:{alpha_record.receipt_id}" not in event_ids
 
 
 def test_first_run_default_path_can_have_missing_parent(tmp_path: Path) -> None:

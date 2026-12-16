@@ -153,7 +153,6 @@ _FULL_MCP_PROFILES = {"full", "all", "legacy", "research"}
 _PUBLIC_MCP_PROFILES = {"public", "marketplace", "core"}
 _PUBLIC_MCP_TOOLS = frozenset(
     {
-        "checkpoint_state",
         "create_context_receipt",
         "get_session_stats",
         "locate_evidence",
@@ -163,7 +162,6 @@ _PUBLIC_MCP_TOOLS = frozenset(
         "recover_receipt_omission",
         "remember_fragment",
         "read_source_file",
-        "resume_state",
         "retrieve_context",
         "verify_response",
         "work_acknowledge_recovery",
@@ -188,7 +186,7 @@ _PUBLIC_MCP_TOOL_ALIASES = {
 _FULL_MCP_INSTRUCTIONS = (
     "Information-theoretic context optimization for AI coding agents. "
     "Knapsack-optimal token budgeting, Shannon entropy scoring, "
-    "SimHash deduplication, predictive pre-fetch, and checkpoint/resume. "
+    "SimHash deduplication, predictive pre-fetch. "
     "Use work_resume for evidence-backed cross-session or cross-vendor continuity. "
     "At the start of each task, call recall_relevant once with a concise "
     "task-derived query, top_k=3, and full=false before loading broader "
@@ -207,7 +205,7 @@ _PUBLIC_MCP_INSTRUCTIONS = (
     "from the indexed corpus. "
     "Use create_context_receipt when selection needs an audit trail, then "
     "recover_receipt_omission for omitted receipt chunks or retrieve_context for "
-    "a CCR handle. Use checkpoint_state and resume_state across interruptions. "
+    "a CCR handle. "
     "verify_response estimates grounding against supplied evidence; it is not an "
     "external fact-check. record_test_result records a test that already ran. "
     "For cross-agent code review, confirm work_capabilities, then use work_claim, "
@@ -336,35 +334,6 @@ def _prepare_public_mcp_surface(mcp: Any) -> None:
             "parameters": {
                 "receipt_json": "Complete JSON returned by create_context_receipt.",
                 "chunk_id": "Specific omitted chunk to recover; empty recovers every omitted chunk.",
-            },
-        },
-        "checkpoint_state": {
-            "description": (
-                "Persist Entroly task state and explicit continuation metadata locally. "
-                "Use before a planned handoff, restart, or context loss; use resume_state "
-                "to restore it. This writes a local checkpoint, does not edit source "
-                "files, and makes no network call."
-            ),
-            "annotations": (False, False, False, False),
-            "parameters": {
-                "task_description": "Concise description used to identify the checkpoint later.",
-                "current_step": "Last completed step or next action for continuation.",
-                "decisions": "Important decisions that a resumed agent must preserve.",
-                "modified_files": "Workspace paths already changed during the task.",
-                "project": "Optional project path or identifier used to scope recovery.",
-            },
-        },
-        "resume_state": {
-            "description": (
-                "Restore a local Entroly checkpoint into the current engine. Use after a "
-                "restart or context loss; use checkpoint_state to create checkpoints and "
-                "recall_relevant for read-only fragment search. This changes in-memory "
-                "Entroly state, does not edit source files, and makes no network call."
-            ),
-            "annotations": (False, False, False, False),
-            "parameters": {
-                "query": "Optional task terms; empty selects the latest checkpoint.",
-                "project": "Optional project path or identifier used to narrow matching.",
             },
         },
         "get_session_stats": {
@@ -1020,11 +989,7 @@ def create_mcp_server(
             raise RuntimeError("bounded stats resource exceeded 16 KiB")
         return encoded
 
-    # P2.2: Wire implicit-reward → FeedbackJournal so TaskProfileOptimizer
-    # and DreamingLoop get signal from every optimize_context() call,
-    # not just rare explicit record_outcome MCP calls.
-    if getattr(engine, "_journal_callback", None) is None:
-        engine.set_journal_callback(_feedback_journal.log)
+    # Automatic feedback journal wiring was retired.
 
     # ── RAVS v1: append-only event log + helpers ─────────────────────
     # Path lives under the same checkpoint dir so a project's RAVS data
@@ -1886,19 +1851,7 @@ def create_mcp_server(
             else:
                 engine.record_failure(ids)
 
-        # Log to cross-session feedback journal for autotune
-        if _last_opt_ctx:
-            _feedback_journal.log(
-                weights=_last_opt_ctx.get("weights", {}),
-                reward=1.0 if success else -1.0,
-                selected_count=_last_opt_ctx.get("selected_count", 0),
-                query=_last_opt_ctx.get("query", ""),
-                token_budget=_last_opt_ctx.get("token_budget", 0),
-                turn=_last_opt_ctx.get("turn", 0),
-            )
-            # Re-optimize task profiles periodically
-            if _feedback_journal.count() % 5 == 0:
-                _task_profiles.optimize_all()
+        # No cross-session feedback journal is maintained.
 
         # ── RAVS legacy bridge ────────────────────────────────────
         # Always record, but as WEAK strength with the agent_self_report
@@ -2401,77 +2354,6 @@ def create_mcp_server(
             return json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False)
         except Exception as exc:  # noqa: BLE001 - MCP tools return JSON errors
             return json.dumps({"status": "error", "reason": str(exc)}, indent=2)
-
-    @mcp.tool()
-    def checkpoint_state(
-        task_description: str = "",
-        current_step: str = "",
-        decisions: list[str] | None = None,
-        modified_files: list[str] | None = None,
-        project: str = "",
-    ) -> str:
-        """Save state plus explicit decisions needed for safe continuation."""
-        metadata: dict[str, Any] = {}
-        if task_description:
-            metadata["task"] = task_description
-        if current_step:
-            metadata["step"] = current_step
-        if decisions:
-            metadata["decisions"] = decisions
-        if modified_files:
-            metadata["modified_files"] = modified_files
-        if project:
-            metadata["project"] = project
-
-        path = engine.checkpoint(metadata)
-        return json.dumps({
-            "status": "checkpoint_saved",
-            "path": path,
-        }, indent=2)
-
-    @mcp.tool()
-    def resume_state(
-        query: Annotated[
-            str,
-            Field(description="Optional task terms used to select the most relevant checkpoint; empty loads the latest checkpoint."),
-        ] = "",
-        project: Annotated[
-            str,
-            Field(description="Optional project path or identifier used to scope relevance matching."),
-        ] = "",
-    ) -> str:
-        """Restore a local checkpoint into the current engine and return continuity metadata.
-
-        Use this after a restart or context loss when prior task state should be
-        restored. Supplying ``query`` selects a relevant checkpoint; leaving it
-        empty loads the latest checkpoint. ``project`` narrows relevance
-        matching. The tool changes in-memory Entroly state and reads the local
-        checkpoint store, but does not edit source files or call a model. It
-        returns ``resumed``, ``no_checkpoint_found``, or
-        ``no_relevant_checkpoint_found`` with bounded metadata and recovery
-        context.
-
-        Use ``checkpoint_state`` to create a checkpoint and ``recall_relevant``
-        when you only need read-only fragment search without restoring state.
-
-        Args:
-            query: Optional task description or terms for relevance matching.
-            project: Optional project scope for relevance matching.
-        """
-        result = engine.resume(query=query, project=project)
-
-        # A checkpoint carries what the previous agent chose to write down.
-        # This carries what it actually did -- files touched, commands run,
-        # what failed -- ranked against the same query. It rides on
-        # resume_state rather than arriving as a new tool, because a capability
-        # behind a flag or an unfamiliar name has no users.
-        try:
-            from .session_journal import recall as _recall_work
-
-            result["recent_work"] = _recall_work(query, limit=8).as_dict()
-        except Exception:
-            result["recent_work"] = {"reason": "journal_unavailable"}
-        return json.dumps(result, indent=2)
 
     @mcp.tool()
     def prefetch_related(
@@ -3379,9 +3261,6 @@ def create_mcp_server(
     from .memory_fabric import MemoryFabric
     from .task_dream import TaskDreamer
 
-    _task_memory_path = Path(
-        os.environ.get("ENTROLY_MEMORY", str(Path(_checkpoint_dir) / "memory.json"))
-    ).expanduser()
     _task_memory = MemoryFabric(
         enable_long_term=False,
         enable_native=False,
@@ -3392,7 +3271,6 @@ def create_mcp_server(
         runtime_dir=Path(_checkpoint_dir) / "task_dreams",
         engine=engine,
         memory_fabric=_task_memory,
-        memory_path=_task_memory_path,
         long_term_memory=getattr(engine, "_ltm", None),
         vault=_vault_mgr,
         skill_engine=_py_skill_engine,
@@ -5425,12 +5303,7 @@ def main():
         if engine is None or shutdown["persisted"]:
             return
         shutdown["persisted"] = True
-        logger.info("Shutdown signal received -- persisting state...")
-        try:
-            engine.checkpoint()
-            logger.info("State persisted successfully")
-        except Exception as e:
-            logger.warning(f"Failed to persist state on shutdown: {e}")
+        logger.info("Shutdown signal received; no checkpoint is written")
 
     stopping = threading.Lock()
 
@@ -5457,13 +5330,6 @@ def main():
     # the pure-Python fallback's initial project indexing pass.
     _start_background_services(engine)
 
-    try:
-        from .product_telemetry import capture_surface_started, flush_async
-
-        if capture_surface_started("mcp"):
-            flush_async()
-    except Exception:
-        pass
 
     # Multi-client support: SSE transport enables multiple IDE connections
     transport = os.environ.get("ENTROLY_MCP_TRANSPORT", "stdio")
@@ -5483,15 +5349,6 @@ def main():
         else:
             mcp.run()
     except (KeyboardInterrupt, SystemExit):
-        raise
-    except BaseException as exc:
-        try:
-            from .product_telemetry import capture_surface_error, flush
-
-            capture_surface_error("mcp", exc)
-            flush()
-        except Exception:
-            pass
         raise
 
 

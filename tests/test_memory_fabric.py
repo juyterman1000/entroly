@@ -92,22 +92,22 @@ def test_memory_fabric_reports_layer_capabilities() -> None:
     assert layers["schipc"].status == "available"
     assert layers["compliance_gate"].status == "available"
     assert layers["pollination"].status == "available"
-    assert "federation" in layers
+    assert "federation" not in layers
     assert "receipts_witness" in layers
 
 
-def test_memory_fabric_save_load_roundtrip(tmp_path) -> None:
-    path = tmp_path / "fabric-memory.json"
+def test_memory_fabric_transient_recall_and_isolation(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
     fabric = MemoryFabric(enable_long_term=False, enable_native=False)
-    fabric.remember("Persist through fabric", agent_id="coder", importance=0.8)
-    fabric.save(path)
-
-    restored = MemoryFabric.load(path, enable_long_term=False, enable_native=False)
-    result = restored.recall("persist fabric", agent_id="coder", budget=100)
-
+    fabric.remember("Synthetic auth evidence", agent_id="coder", importance=0.8)
+    result = fabric.recall("auth evidence", agent_id="coder", budget=100)
     assert result.context.selected
-    assert "Persist through fabric" in result.as_text()
-
+    assert "Synthetic auth evidence" in result.as_text()
+    other = MemoryFabric(enable_long_term=False, enable_native=False)
+    assert not other.recall("auth evidence", agent_id="coder", budget=100).context.selected
+    assert not hasattr(MemoryFabric, "save")
+    assert not hasattr(MemoryFabric, "load")
+    assert not list(tmp_path.iterdir())
 
 def test_memory_fabric_safety_still_blocks_secret() -> None:
     fabric = MemoryFabric(enable_long_term=False, enable_native=False)

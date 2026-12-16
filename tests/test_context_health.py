@@ -3,12 +3,6 @@ from __future__ import annotations
 import json
 
 from entroly.context_health import build_context_health
-from entroly.optimization_ledger import (
-    OptimizationAdjustment,
-    OptimizationEvent,
-    OptimizationLedger,
-    SavingsTier,
-)
 
 
 class _Index:
@@ -51,32 +45,15 @@ class _Index:
 
 
 def test_context_health_reports_net_evidence_without_user_content(tmp_path):
-    ledger_path = tmp_path / "optimization.sqlite3"
-    ledger = OptimizationLedger(ledger_path)
-    ledger.record(
-        OptimizationEvent(
-            event_id="event-private",
-            feature="compression",
-            tier=SavingsTier.MEASURED,
-            gross_tokens_saved=1_000,
-            gross_micro_usd=5_000,
-            cost_micro_usd=500,
-            session_id="session-private",
-            metadata={"prompt": "do not leak me"},
-        )
-    )
-    ledger.adjust(
-        OptimizationAdjustment(
-            adjustment_id="adjust-private",
-            event_id="event-private",
-            tokens_reexpanded=250,
-            cost_micro_usd=1_000,
-        )
-    )
 
     report = build_context_health(
         index=_Index(),
-        ledger_path=ledger_path,
+        recovery_accounting={
+            "measured_gross_tokens": 1000,
+            "measured_reexpanded_tokens": 250,
+            "measured_net_tokens": 750,
+            "measured_net_micro_usd": 3500,
+        },
         value_confidence={
             "lifetime": {
                 "tokens_saved": 2_000,
@@ -87,6 +64,7 @@ def test_context_health_reports_net_evidence_without_user_content(tmp_path):
     )
 
     assert report["schema_version"] == "entroly.context-health.v2"
+    assert report["value"]["ledger_status"] == "caller_supplied"
     assert report["value"]["measured_gross_tokens"] == 1_000
     assert report["value"]["measured_reexpanded_tokens"] == 250
     assert report["value"]["measured_net_tokens"] == 750
@@ -114,7 +92,6 @@ def test_context_health_reports_net_evidence_without_user_content(tmp_path):
 def test_context_health_marks_unobserved_dimensions_honestly(tmp_path):
     report = build_context_health(
         index=_IndexWithoutSessions(),
-        ledger_path=tmp_path / "missing.sqlite3",
         value_confidence={"lifetime": {}},
     )
 
@@ -128,29 +105,15 @@ def test_context_health_marks_unobserved_dimensions_honestly(tmp_path):
 
 
 def test_context_health_preserves_token_negative_recovery_outcomes(tmp_path):
-    ledger_path = tmp_path / "negative.sqlite3"
-    ledger = OptimizationLedger(ledger_path)
-    ledger.record(
-        OptimizationEvent(
-            event_id="negative-event",
-            feature="compression",
-            tier=SavingsTier.MEASURED,
-            gross_tokens_saved=100,
-            gross_micro_usd=100,
-        )
-    )
-    ledger.adjust(
-        OptimizationAdjustment(
-            adjustment_id="negative-adjustment",
-            event_id="negative-event",
-            tokens_reexpanded=150,
-            cost_micro_usd=200,
-        )
-    )
 
     report = build_context_health(
         index=_IndexWithoutSessions(),
-        ledger_path=ledger_path,
+        recovery_accounting={
+            "measured_gross_tokens": 100,
+            "measured_reexpanded_tokens": 150,
+            "measured_net_tokens": -50,
+            "measured_net_micro_usd": -100,
+        },
         value_confidence={"lifetime": {}},
     )
 
@@ -164,7 +127,6 @@ def test_context_health_separates_provider_cache_economics_from_retrieval_net(
 ):
     report = build_context_health(
         index=_IndexWithoutSessions(),
-        ledger_path=tmp_path / "missing.sqlite3",
         value_confidence={"lifetime": {}},
         provider_economics={
             "provider_cache": {
@@ -213,7 +175,6 @@ def test_context_health_cache_snapshot_cannot_leak_content(tmp_path):
     private = "PRIVATE_CACHE_PROMPT_SHOULD_NOT_LEAK"
     report = build_context_health(
         index=_IndexWithoutSessions(),
-        ledger_path=tmp_path / "missing.sqlite3",
         value_confidence={"lifetime": {}},
         provider_economics={
             "provider_cache": {"observed_hits": 1, "private": private},
@@ -229,7 +190,6 @@ def test_context_health_cache_snapshot_cannot_leak_content(tmp_path):
 def test_context_health_uses_content_blind_live_usage_without_persistence(tmp_path):
     report = build_context_health(
         index=_IndexWithoutSessions(),
-        ledger_path=tmp_path / "missing.sqlite3",
         value_confidence={"lifetime": {}},
         provider_economics={
             "usage_accounting": {

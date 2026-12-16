@@ -77,9 +77,9 @@ jobs:
           fi
           echo "tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
 
-      - name: Build entroly-rs (--features proxy)
+      - name: Build entroly-rs
         working-directory: entroly-core
-        run: cargo build --release --bin entroly-rs --features proxy --target ${{ matrix.target }}
+        run: cargo build --release --bin entroly-rs --target ${{ matrix.target }}
 
       - name: Smoke test entroly-rs CLI
         run: python scripts/binary_cli_smoke.py "entroly-core/target/${{ matrix.target }}/release/entroly-rs${{ matrix.ext }}"

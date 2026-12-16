@@ -1,64 +1,33 @@
-from __future__ import annotations
+"""Regression checks for removal of the persistent memory CLI."""
+from importlib.util import find_spec
 
-import json
+import pytest
 
-from entroly.memory_cli import main
-
-
-def test_memory_cli_remember_recall_stats(tmp_path, capsys) -> None:
-    path = tmp_path / "memory.json"
-
-    rc = main([
-        "remember",
-        "Login timeout was fixed in auth/session.py",
-        "--agent",
-        "coder",
-        "--importance",
-        "0.9",
-        "--file",
-        str(path),
-    ])
-    assert rc == 0
-    assert path.exists()
-
-    rc = main([
-        "recall",
-        "login timeout",
-        "--agent",
-        "coder",
-        "--budget",
-        "100",
-        "--file",
-        str(path),
-        "--json",
-    ])
-    assert rc == 0
-    out = capsys.readouterr().out
-    payload = json.loads(out.split("\n", 1)[-1] if out.startswith("stored memory") else out)
-    assert payload["selected"]
-    assert "auth/session.py" in payload["selected"][0]["content"]
+from entroly.memory import MemoryOS
+from entroly.memory_fabric import MemoryFabric
 
 
-def test_memory_cli_scan_blocks_secret(capsys) -> None:
-    rc = main(["scan", "sk-abcdefghijklmnopqrstuvwxyz123456"])
-    out = capsys.readouterr().out
-    payload = json.loads(out)
-
-    assert rc == 2
-    assert payload["allowed"] is False
-    assert payload["findings"][0]["kind"] == "openai_key"
+def test_persistent_memory_cli_is_absent():
+    assert find_spec("entroly.memory_cli") is None
+    for cls in (MemoryOS, MemoryFabric):
+        assert not hasattr(cls, "save")
+        assert not hasattr(cls, "load")
 
 
-def test_memory_cli_remember_refuses_secret_with_one_line(tmp_path, capsys) -> None:
-    path = tmp_path / "memory.json"
+def test_transient_scan_blocks_synthetic_secret(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    mem = MemoryOS()
+    result = mem.scan_safety("sk-" + "abcdefghijklmnopqrstuvwxyz123456")
+    assert not result.allowed
+    assert result.findings[0].kind == "openai_key"
+    assert mem.stats()["total_entries"] == 0
+    assert not list(tmp_path.iterdir())
 
-    rc = main(["remember", "deploy key AKIAABCDEFGHIJKLMNOP", "--file", str(path)])
 
-    captured = capsys.readouterr()
-    assert rc == 2
-    assert captured.out == ""
-    lines = captured.err.strip().splitlines()
-    assert len(lines) == 1
-    assert "failed safety policy: aws_access_key" in lines[0]
-    assert "Traceback" not in captured.err
-    assert not path.exists()
+def test_transient_remember_refuses_synthetic_secret(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    mem = MemoryOS()
+    with pytest.raises(ValueError, match="failed safety policy: aws_access_key"):
+        mem.remember("deploy key " + "AKIAABCDEFGHIJKLMNOP")
+    assert mem.stats()["total_entries"] == 0
+    assert not list(tmp_path.iterdir())

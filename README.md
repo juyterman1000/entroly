@@ -9,6 +9,8 @@ against source, and pick up work in another agent.</p>
 
 **Smaller context. Recoverable evidence. Costs you can inspect.**
 
+> **Privacy-remediation branch (not a release).** The research target is transient local computation. Provider forwarding, persistent recovery, tracking and durable state are being retired; historical examples and benchmarks below describe earlier implementations and are not a supported interface or a privacy guarantee for this branch. See [privacy audit](docs/strict-privacy-audit.md) and [evidence status](docs/privacy-audit-evidence-2026-12-13.md).
+
 Start with a local proof, connect the agent you already use, and measure the
 requests that actually pass through Entroly. Context receipts explain what was
 kept and omitted; provider usage shows input, output, cache reads, and cache
@@ -67,10 +69,6 @@ own code, [follow the local install and verification steps](#install).
 </p>
 
 <p align="center">
-  <b>English · <a href="docs/i18n/README.zh.md">简体中文</a> · <a href="docs/i18n/README.zh-TW.md">繁體中文</a> · <a href="docs/i18n/README.ja.md">日本語</a> · <a href="docs/i18n/README.ko.md">한국어</a> · <a href="docs/i18n/README.es.md">Español</a> · <a href="docs/i18n/README.hi.md">हिन्दी</a> · <a href="docs/i18n/README.fr.md">Français</a> · <a href="docs/i18n/README.de.md">Deutsch</a> · <a href="docs/i18n/README.pt-BR.md">Português</a> · <a href="docs/i18n/README.it.md">Italiano</a> · <a href="docs/i18n/README.tr.md">Türkçe</a> · <a href="docs/i18n/README.vi.md">Tiếng Việt</a> · <a href="docs/i18n/README.id.md">Bahasa Indonesia</a> · <a href="docs/i18n/README.pl.md">Polski</a> · <a href="docs/i18n/README.nl.md">Nederlands</a> · <a href="docs/i18n/README.th.md">ไทย</a> · <a href="docs/i18n/README.sv.md">Svenska</a> · <a href="docs/i18n/README.cs.md">Čeština</a> · <a href="docs/i18n/README.tl.md">Tagalog</a> · <a href="docs/i18n/README.ro.md">Română</a></b>
-</p>
-
-<p align="center">
   <b><a href="#what-is-entroly-in-plain-english">What is it?</a> · <a href="#install">Install</a> · <a href="#quickstart--by-how-you-work">Quickstart</a> · <a href="#benchmarks">Benchmarks</a> · <a href="#common-questions">Questions</a> · <a href="CONTRIBUTING.md">Contribute</a></b>
 </p>
 
@@ -95,7 +93,6 @@ on your own repository and keep your existing model and agent setup.
 | **Check an answer against the source** | Use WITNESS to flag unsupported claims. Exact recovery verifies source fidelity. Answer quality needs its own evaluation. [Read the verification results and limits](#benchmarks). |
 | **Pick up where another agent stopped** | Reconstruct unfinished work from repository evidence and review the recovered state. [Try agent continuity](docs/agent-continuity.md). |
 | **Manage model input costs** | Smaller requests can reduce input cost when routed through Entroly. Results depend on the workload and provider cache. [See the benchmarks](#benchmarks). |
-| **Use your existing metrics stack** | An optional OpenTelemetry bridge exports provider token/cache counters and catalog-priced cost without prompt content. Requires 1.0.93 or later. [Configure provider usage metrics](docs/provider-usage-metrics.md). |
 
 The [product guide](docs/product-surface.md) covers local memory, the provider
 gateway, privacy controls, and the available integrations.
@@ -150,7 +147,7 @@ review requirements; the contributor guide explains their boundaries.
 |---|---|---|
 | 🐍 **Python** (pip) — *recommended* | `pip install -U entroly` | Everything: the command-line tool, the server your AI editor talks to, and the code library |
 | 📦 **Node / npm** | `npm install -g entroly` | Local Node/WASM CLI; the Python package has a broader CLI, SDK, and proxy surface |
-| 🦀 **Rust** (source build) | `cd entroly-core && cargo build --release --bin entroly-rs --features proxy` | One self-contained program, no Python or Node needed |
+| 🦀 **Rust** (source build) | `cd entroly-core && cargo build --release --bin entroly-rs` | One self-contained program, no Python or Node needed |
 | 🍺 **Homebrew** | `brew install juyterman1000/entroly/entroly` | The command-line tool on macOS/Linux |
 | 🐳 **Docker** | `docker pull ghcr.io/juyterman1000/entroly:latest` | Runs in a container, nothing installed on your machine |
 
@@ -213,7 +210,7 @@ only optional workspace, offline, provider, and proxy settings.
 |---|---|---|
 | 🟢 **"I control my app's API base URL."** *(pip / Python user)* | `pip install -U entroly && entroly go` | Starts the local proxy and dashboard; point your app at the displayed URL and check observed requests with `entroly value --json` |
 | **"I use Node, not Python."** *(npm user)* | `npm install -g entroly && entroly init` | Node/WASM CLI and local MCP path; use Python for the full proxy and SDK path |
-| **"I want one binary, no runtime."** *(Rust user)* | `cargo build --release --bin entroly-rs --features proxy` (from `entroly-core/`) | A single native program with no dependencies |
+| **"I want one binary, no runtime."** *(Rust user)* | `cargo build --release --bin entroly-rs` (from `entroly-core/`) | A single native program with no dependencies |
 | **"I use Claude Code, Codex, Gemini CLI, or VS Code agent plugins."** *(plugin user)* | Install the Entroly plugin/extension for that host, submit one prompt, then run `entroly activation status --json` | A trusted prompt hook performs bounded local selection before planning; a receipt proves the hook ran |
 | **"I use Cursor with third-party configs enabled."** | `entroly activation install --host cursor --project .` | Merges a reversible Claude-compatible prompt hook; native Cursor MCP remains advisory |
 | **"I use Kiro IDE 1.x or CLI 3.x."** | `entroly activation install --host kiro --project .` | Installs a reversible project `PromptSubmit` hook whose stdout is added to agent context |
@@ -380,15 +377,12 @@ tool-return bytes, cache usage, and elapsed time on the same tasks.
 [Read modes and measurement guide](docs/tool-read-efficiency.md)
 
 Before measuring a workflow, run `entroly activation status --json` from your
-project and inspect its latest receipt and age. For routed provider traffic,
-`entroly usage --json` reports recorded usage and spend. Include cache reads,
-cache writes, retries, and recovery when comparing costs.
+project and inspect its latest receipt and age. Use provider-supplied usage
+and billing evidence when comparing costs, including cache reads, cache writes,
+retries and recovery. The retired usage ledger is not required.
 [Activation and cache-cost examples](docs/tool-read-efficiency.md#check-activation-before-a-comparison)
 
-For ongoing monitoring, [export provider usage to your configured OpenTelemetry
-meter](docs/provider-usage-metrics.md). Cache reads and writes remain subsets
-of input usage; unpriced requests stay visible without a fabricated dollar
-amount. Keep the same tasks and quality checks when comparing before and after.
+Keep the same tasks and quality checks when comparing before and after.
 
 ---
 ## Accuracy Retention
@@ -640,7 +634,7 @@ entroly verify-proof audit.json --public-key <KEY>           # offline; exits no
 
 A reviewer recomputes every Context Commit from its own bytes, the session chain, one Merkle root over all evidence, and the signature, with no access to your stores. `verify-proof` says how far that goes: `verified` only when the bundle is signed by the key you supplied, otherwise `signed_unpinned`, `integrity_only` or `invalid`. A bundle shows which context was selected and that omitted context is recoverable; it does not vouch for the model's output, carries no trusted timestamp, and is technical evidence rather than a compliance certification. Details: [proof bundles](docs/proof-bundles.md).
 
-Also available: `entroly memory`, `entroly wrap`, `entroly unwrap`, `entroly serve`, `entroly daemon`, `entroly dashboard`, `entroly demo`, `entroly capabilities`, `entroly ingest`, `entroly select`, `entroly receipt`, `entroly explain`, `entroly context-commit`, `entroly proof`, `entroly benchmark`, `entroly cache`, `entroly ravs`, `entroly perf`, `entroly batch`, `entroly usage`. Full description: [command reference](docs/DETAILS.md#command-reference).
+Also available: `entroly wrap`, `entroly unwrap`, `entroly serve`, `entroly daemon`, `entroly dashboard`, `entroly demo`, `entroly capabilities`, `entroly ingest`, `entroly select`, `entroly receipt`, `entroly explain`, `entroly context-commit`, `entroly proof`, `entroly benchmark`, `entroly cache`, `entroly ravs`, `entroly perf`, `entroly batch`. Full description: [command reference](docs/DETAILS.md#command-reference).
 
 ---
 ## Common questions

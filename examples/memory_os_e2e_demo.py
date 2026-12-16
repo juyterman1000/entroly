@@ -5,18 +5,15 @@ Run:
     python examples/memory_os_e2e_demo.py
     python examples/memory_os_e2e_demo.py --json
 
-The demo is deterministic and offline. It shows the product path users should
-understand immediately:
+The demo is deterministic and offline. It shows transient computation:
 
-    remember evidence -> block unsafe memory -> recall under budget -> receipt -> persist
+    remember evidence -> block unsafe memory -> recall under budget -> receipt -> isolation
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import tempfile
-from pathlib import Path
 
 from entroly import MemoryOS
 
@@ -56,11 +53,8 @@ def run_demo() -> dict[str, object]:
 
     ctx = mem.recall("why is login timeout happening again", agent_id="coder", budget=1200)
 
-    with tempfile.TemporaryDirectory() as td:
-        path = Path(td) / "memory.json"
-        mem.save(path)
-        restored = MemoryOS.load(path)
-        restored_ctx = restored.recall("auth token refresh slack", agent_id="coder", budget=1200)
+    fresh = MemoryOS()
+    isolated = not fresh.recall("auth token refresh slack", agent_id="coder", budget=1200).selected
 
     receipt = ctx.receipt()
     return {
@@ -71,11 +65,11 @@ def run_demo() -> dict[str, object]:
         "omitted": [m.reason for m in ctx.omitted],
         "prompt_evidence": ctx.as_text(),
         "receipt": receipt,
-        "persistence_roundtrip_selected": [m.id for m in restored_ctx.selected],
+        "fresh_instance_isolated": isolated,
         "passed": unsafe_blocked
         and auth_id in {m.id for m in ctx.selected}
         and semantic_id in {m.id for m in ctx.selected}
-        and bool(restored_ctx.selected),
+        and isolated and not hasattr(MemoryOS, "save") and not hasattr(MemoryOS, "load"),
     }
 
 

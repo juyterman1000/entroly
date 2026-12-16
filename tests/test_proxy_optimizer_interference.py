@@ -101,7 +101,7 @@ def test_proxy_tracks_content_blind_live_provider_usage_by_default(monkeypatch) 
         streaming=False,
     )
 
-    assert proxy._usage_ledger is None
+    assert not hasattr(proxy, "_usage_ledger")
     assert proxy._live_usage_requests == 1
     assert proxy._live_uncached_input_tokens == 200
     assert proxy._live_cache_read_tokens == 800

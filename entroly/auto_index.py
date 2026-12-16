@@ -14,7 +14,7 @@ LPI (Lazy Progressive Index):
 
 from __future__ import annotations
 
-import json
+import copy
 import logging
 import os
 import signal
@@ -800,13 +800,6 @@ def _export_file_fragments(engine: EntrolyEngine) -> dict[str, list[dict]]:
 _DUPLICATE_LEDGER_SCHEMA_VERSION = 2
 
 
-def _duplicate_ledger_path(engine: EntrolyEngine) -> Path | None:
-    checkpoint_dir = getattr(getattr(engine, "config", None), "checkpoint_dir", None)
-    if not checkpoint_dir:
-        return None
-    return Path(checkpoint_dir) / "reconcile_duplicates.json"
-
-
 def _valid_sha256(value: object) -> bool:
     return (
         isinstance(value, str)
@@ -816,97 +809,17 @@ def _valid_sha256(value: object) -> bool:
 
 
 def _load_duplicate_ledger(engine: EntrolyEngine) -> dict[str, dict[str, str]]:
-    """Load duplicate entries that identify their live representative fragment."""
-    path = _duplicate_ledger_path(engine)
-    if path is None or not path.exists():
-        return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        logger.warning("Ignoring unreadable duplicate ledger %s: %s", path, exc)
-        return {}
-    if not isinstance(data, dict):
-        logger.warning("Ignoring malformed duplicate ledger %s", path)
-        return {}
-    if data.get("schema_version") != _DUPLICATE_LEDGER_SCHEMA_VERSION:
-        # Version 1 stored only source -> digest. It could not prove that the
-        # canonical fragment still existed, so trusting it could silently omit
-        # the only surviving copy of a file. Fail open and rebuild it.
-        logger.info(
-            "Ignoring legacy duplicate ledger %s; entries will be revalidated",
-            path,
-        )
-        return {}
-    entries = data.get("entries")
-    if not isinstance(entries, dict):
-        logger.warning("Ignoring malformed duplicate ledger entries in %s", path)
-        return {}
-
-    validated: dict[str, dict[str, str]] = {}
-    for source, entry in entries.items():
-        if not isinstance(source, str) or not source.startswith("file:"):
-            continue
-        if not isinstance(entry, dict):
-            continue
-        content_sha256 = entry.get("content_sha256")
-        representative_id = entry.get("representative_fragment_id")
-        if not _valid_sha256(content_sha256):
-            continue
-        if not isinstance(representative_id, str) or not representative_id:
-            continue
-        validated[source] = {
-            "content_sha256": content_sha256,
-            "representative_fragment_id": representative_id,
-        }
-    return validated
+    """Return only the current engine's in-process reconciliation metadata."""
+    return copy.deepcopy(getattr(engine, "_transient_duplicate_ledger", {}))
 
 
 def _save_duplicate_ledger(
     engine: EntrolyEngine,
     ledger: dict[str, dict[str, str]],
 ) -> dict[str, object]:
-    """Persist the duplicate ledger atomically and report the outcome."""
-    path = _duplicate_ledger_path(engine)
-    if path is None:
-        return {"status": "disabled"}
-    tmp_path: Path | None = None
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            "schema_version": _DUPLICATE_LEDGER_SCHEMA_VERSION,
-            "entries": ledger,
-        }
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as tmp:
-            json.dump(payload, tmp, sort_keys=True, separators=(",", ":"))
-            tmp.flush()
-            os.fsync(tmp.fileno())
-            tmp_path = Path(tmp.name)
-        os.replace(tmp_path, path)
-        tmp_path = None
-        return {
-            "status": "persisted",
-            "entries": len(ledger),
-            "schema_version": _DUPLICATE_LEDGER_SCHEMA_VERSION,
-        }
-    except OSError as exc:
-        logger.warning("Failed to persist duplicate ledger %s: %s", path, exc)
-        return {
-            "status": "error",
-            "error": f"{type(exc).__name__}: {exc}",
-        }
-    finally:
-        if tmp_path is not None:
-            try:
-                tmp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
+    engine._transient_duplicate_ledger = copy.deepcopy(ledger)
+    return {"status": "transient", "entries": len(ledger),
+            "schema_version": _DUPLICATE_LEDGER_SCHEMA_VERSION}
 
 
 def _fragments_by_id(
@@ -988,14 +901,6 @@ def _ledger_representative_is_live(
 # prove freshness rather than fail to disprove it. `method` in the report says
 # which one ran, so a caller is never left guessing how strong the claim is.
 _FRESHNESS_LEDGER_SCHEMA_VERSION = 1
-_FRESHNESS_LEDGER_NAME = "index_freshness.json"
-
-
-def _freshness_ledger_path(engine: EntrolyEngine) -> Path | None:
-    checkpoint_dir = getattr(getattr(engine, "config", None), "checkpoint_dir", None)
-    if not checkpoint_dir:
-        return None
-    return Path(checkpoint_dir) / _FRESHNESS_LEDGER_NAME
 
 
 def _stat_signature(
@@ -1057,60 +962,10 @@ def _valid_signature_entry(entry: object) -> bool:
 def _load_freshness_ledger(
     engine: EntrolyEngine,
 ) -> tuple[dict[str, dict[str, object]], dict[str, object]]:
-    """Load recorded ingest signatures and say whether the record is usable.
-
-    The metadata never reports a usable record it does not have. An absent,
-    corrupt or wrong-schema ledger yields ``{}`` with a status that is not
-    ``"loaded"``, which `index_freshness` turns into ``"unavailable"`` instead
-    of an empty, reassuring "nothing is stale".
-    """
-    path = _freshness_ledger_path(engine)
-    if path is None:
-        return {}, {"status": "disabled", "reason": "no_state_directory"}
-    if not path.exists():
-        return {}, {"status": "missing", "reason": "never_recorded", "path": str(path)}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        return {}, {
-            "status": "unreadable",
-            "reason": f"{type(exc).__name__}: {exc}",
-            "path": str(path),
-        }
-    if not isinstance(data, dict):
-        return {}, {"status": "unreadable", "reason": "not_an_object", "path": str(path)}
-    if data.get("schema_version") != _FRESHNESS_LEDGER_SCHEMA_VERSION:
-        return {}, {
-            "status": "schema_mismatch",
-            "reason": f"found {data.get('schema_version')!r}",
-            "path": str(path),
-        }
-    raw_entries = data.get("entries")
-    if not isinstance(raw_entries, dict):
-        return {}, {"status": "unreadable", "reason": "malformed_entries", "path": str(path)}
-
-    entries: dict[str, dict[str, object]] = {}
-    dropped = 0
-    for rel_path, entry in raw_entries.items():
-        if not isinstance(rel_path, str) or not rel_path:
-            dropped += 1
-            continue
-        if not _valid_signature_entry(entry):
-            dropped += 1
-            continue
-        entries[rel_path] = dict(entry)
-
-    coverage = data.get("coverage")
-    meta: dict[str, object] = {
-        "status": "loaded",
-        "path": str(path),
-        "recorded_at": data.get("recorded_at"),
-        "project_dir": data.get("project_dir"),
-        "entries": len(entries),
-        "malformed_entries_dropped": dropped,
-        "coverage": coverage if isinstance(coverage, dict) else {"status": "unknown"},
-    }
-    return entries, meta
+    record = getattr(engine, "_transient_freshness_ledger", None)
+    if record is None:
+        return {}, {"status": "missing", "reason": "no_current_engine_record"}
+    return copy.deepcopy(record)
 
 
 def _save_freshness_ledger(
@@ -1120,49 +975,14 @@ def _save_freshness_ledger(
     project_dir: str,
     coverage: dict[str, object],
 ) -> dict[str, object]:
-    """Persist the freshness ledger atomically and report the outcome."""
-    path = _freshness_ledger_path(engine)
-    if path is None:
-        return {"status": "disabled", "reason": "no_state_directory"}
-    tmp_path: Path | None = None
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
+    meta = {"status": "loaded", "recorded_at": time.time(),
+            "project_dir": project_dir, "entries": len(entries),
+            "malformed_entries_dropped": 0, "coverage": copy.deepcopy(coverage),
+            "storage": "transient"}
+    engine._transient_freshness_ledger = (copy.deepcopy(entries), meta)
+    return {"status": "transient", "entries": len(entries),
             "schema_version": _FRESHNESS_LEDGER_SCHEMA_VERSION,
-            "project_dir": project_dir,
-            "recorded_at": time.time(),
-            "coverage": coverage,
-            "entries": entries,
-        }
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as tmp:
-            json.dump(payload, tmp, sort_keys=True, separators=(",", ":"))
-            tmp.flush()
-            os.fsync(tmp.fileno())
-            tmp_path = Path(tmp.name)
-        os.replace(tmp_path, path)
-        tmp_path = None
-        return {
-            "status": "persisted",
-            "entries": len(entries),
-            "schema_version": _FRESHNESS_LEDGER_SCHEMA_VERSION,
-            "coverage": coverage,
-        }
-    except OSError as exc:
-        logger.warning("Failed to persist index freshness ledger %s: %s", path, exc)
-        return {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
-    finally:
-        if tmp_path is not None:
-            try:
-                tmp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
+            "coverage": copy.deepcopy(coverage)}
 
 
 def _signature_entry(
@@ -1960,32 +1780,17 @@ def auto_index(
     project_dir: str | None = None,
     force: bool = False,
     *,
-    seed_beliefs: bool = True,
+    seed_beliefs: bool = False,
+    max_files: int | None = None,
 ) -> dict:
     """Serialize the full index lifecycle with incremental reconciliation."""
     mutation_lock = getattr(engine, "_index_mutation_lock", None)
     if mutation_lock is None:
-        result = _auto_index(engine, project_dir, force)
+        result = _auto_index(engine, project_dir, force, max_files=max_files)
     else:
         with mutation_lock:
-            result = _auto_index(engine, project_dir, force)
+            result = _auto_index(engine, project_dir, force, max_files=max_files)
 
-    # Seed the belief vault from the tree that was just walked. The dashboard
-    # otherwise shows an empty panel telling the user to run compile_beliefs --
-    # a product that knows the next step and asks someone else to take it.
-    #
-    # Started after the lock is released and on its own thread, so indexing
-    # neither waits for it nor holds the mutation lock while it runs. It skips
-    # an unchanged tree, so repeated indexing in one session compiles once.
-    # Fail-open by construction: start_autoseed never raises, and a vault that
-    # cannot be written costs a panel rather than the session.
-    if seed_beliefs:
-        try:
-            from .belief_autoseed import start_autoseed
-
-            start_autoseed(project_dir)
-        except Exception as exc:  # noqa: BLE001 - indexing must not fail on this
-            logger.debug("belief autoseed not started: %s", exc)
     return result
 
 
@@ -1993,6 +1798,8 @@ def _auto_index(
     engine: EntrolyEngine,
     project_dir: str | None = None,
     force: bool = False,
+    *,
+    max_files: int | None = None,
 ) -> dict:
     """Auto-index a project's codebase using the Lazy Progressive Index (LPI).
 
@@ -2016,6 +1823,7 @@ def _auto_index(
     """
     project_dir = project_dir or os.getcwd()
     project_dir = os.path.abspath(project_dir)
+    file_limit = MAX_FILES if max_files is None else min(MAX_FILES, max(1, int(max_files)))
 
     # Warm-start is lazy by design, but auto-index is itself a mutation path.
     # Load before inspecting or changing fragments so a later first request
@@ -2122,9 +1930,9 @@ def _auto_index(
             state_dir_prefix=state_dir_prefix,
         )
     ]
-    if len(all_indexable) > MAX_FILES:
+    if len(all_indexable) > file_limit:
         logger.warning(
-            f"Codebase has {len(all_indexable)} indexable files, capping at {MAX_FILES}. "
+            f"Codebase has {len(all_indexable)} indexable files, capping at {file_limit}. "
             f"Set ENTROLY_MAX_FILES to increase the limit."
         )
 
@@ -2134,7 +1942,7 @@ def _auto_index(
     # enumeration. That makes SimHash near-duplicate dedup winners reproducible
     # — the corpus-construction (h(C)) half of a re-derivable context receipt.
     all_indexable.sort(key=lambda p: (-_priority_score(p), _canonical_rel_path(p)))
-    indexable = all_indexable[:MAX_FILES]
+    indexable = all_indexable[:file_limit]
 
     t_discovery = time.perf_counter()
 
@@ -2365,26 +2173,8 @@ def _auto_index(
             f"(capped at 500 KiB)."
         )
 
-    # ── Vault Belief Bridge: attach pre-compiled beliefs to fragments ──
-    # After batch ingest, scan vault/beliefs/*.md and match to fragments
-    # by source basename. This enables IOS Belief resolution: ~200-token
-    # summaries that REPLACE ~800-token code (5-10× token savings).
+    # Automatic vault reads and belief attachment are retired.
     beliefs_attached = 0
-    if engine._use_rust:
-        vault_beliefs_dir = os.path.join(
-            os.environ.get("ENTROLY_VAULT", os.path.join(
-                os.environ.get("ENTROLY_DIR", os.path.join(project_dir, ".entroly")),
-                "vault"
-            )),
-            "beliefs",
-        )
-        if os.path.isdir(vault_beliefs_dir):
-            try:
-                beliefs_attached = engine._rust.load_vault_beliefs(vault_beliefs_dir)
-                if beliefs_attached > 0:
-                    logger.info(f"Vault beliefs: attached {beliefs_attached} beliefs to fragments")
-            except Exception as e:
-                logger.debug(f"Vault belief loading failed: {e}")
 
     dependency_refresh: dict[str, object] = {"status": "unchanged"}
     if indexed or force_removal.get("removed_fragments"):
