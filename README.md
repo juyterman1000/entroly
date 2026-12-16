@@ -15,6 +15,12 @@ kept and omitted; provider usage shows input, output, cache reads, and cache
 writes. Both help you investigate a bill without treating every removed token
 as a full-price saving.
 
+**Historical Entroly 1.0.93 result: 9,469 of 9,469 omitted code chunks recovered byte for byte.** We tested the
+native SDK on 340 files from this repository with a 256-token budget per
+file. Recovery used known chunk IDs and a local store about 5.1 times the
+source size. [Rerun the test](docs/benchmarks/source-recovery.md) or inspect the
+[results for each file](benchmarks/results/source_recovery.json).
+
 An agent can see where checkout starts and still miss the line that rounds the
 invoice. In this staged two-file example, a 20-token budget leaves `tax.py` out
 of the selected context. The Entroly receipt records why it was omitted and
@@ -72,9 +78,9 @@ own code, [follow the local install and verification steps](#install).
 
 ## What is Entroly? (in plain English)
 
-Entroly provides context assurance and token-efficiency tooling for AI coding
-agents and LLM apps. It selects evidence within a token budget and records what
-was kept, what was omitted, and why. A receipt provides a handle to recover the
+Entroly provides token-efficiency tooling for AI coding agents and LLM apps.
+Its Context Assurance layer selects evidence within a token budget. Context Receipts
+record what was kept, what was omitted, and why. A receipt provides a handle to recover the
 exact original bytes from content-addressed evidence while the referenced local
 store and source bytes remain available. You can try recoverable context compression
 on your own repository and keep your existing model and agent setup.
@@ -308,12 +314,32 @@ Full protocols, sample sizes, and every caveat: **[docs/BENCHMARKS.md](docs/BENC
 ---
 ## Benchmarks
 
-The question that matters: **if you send less, does the AI start getting things
-wrong?** These are standard public tests, run with and without Entroly.
+### What happens when the agent needs a missing line?
 
-*How to read this:* **Retention** is how well the AI still answered — 100% means
-it did just as well on far less text. **Token savings** is how much less was
-sent (and therefore paid for). Measured with `gpt-4o-mini`; intervals are Wilson 95% CIs.
+In our [source recovery test](docs/benchmarks/source-recovery.md), the Entroly
+1.0.93 native SDK recovered 3,371 chunks beyond the receipt's short list.
+In separate controls, it flagged 340/340 changed fragments as unverified and
+returned no text in 340/340 missing-store cases. At this tight budget, 120
+of the 340 files had no initial selection. An agent still needs to identify
+the right chunk and request it.
+
+### How much smaller did tool output get?
+
+Entroly 1.0.59 **placed first of two systems** on weighted input-token
+reduction in our [four synthetic tool fixtures](benchmarks/results/compression_gauntlet.md).
+It reduced tokens by **95.1%** versus **31.4%** for External Baseline A
+0.31.0. Both retained all predefined evidence strings. The run used a
+1,200-token budget per Entroly tool block and the same `o200k_base` counter
+for both systems. The ranking applies only to this internal comparison with
+an anonymized baseline.
+[Check the original artifact](benchmarks/results/compression_gauntlet.json).
+
+### Did the model still answer correctly?
+
+These earlier tests used `gpt-4o-mini` with and without Entroly. Retention
+is the ratio of the two accuracy scores. Token savings describe input
+reduction. Actual charges also depend on pricing, caching and later recovery.
+
 | Benchmark | Baseline | With Entroly | Retention | Token savings |
 |---|---|---|---|---|
 | NeedleInAHaystack | 100% | 100% | **100%** | **99.5%** |
@@ -708,7 +734,7 @@ entroly shrink -- pytest -q
 - **[AI Cost Optimization Guide](docs/ai-cost-optimization.html)** — how context shaping reduces costs without model degradation.
 - **[Model-Triggered Recovery](docs/benchmarks/model-triggered-recovery.md)** — automated omission recovery validation.
 - **[Cookbook](docs/cookbook/README.md)** — copy-paste recipes.
-- **[Discussions](https://github.com/juyterman1000/entroly/discussions)** · **[Issues](https://github.com/juyterman1000/entroly/issues)**
+- **[Community](https://juyterman1000.github.io/entroly/discord.html)** · **[Discussions](https://github.com/juyterman1000/entroly/discussions)** · **[Issues](https://github.com/juyterman1000/entroly/issues)**
 
 <p align="center"><sub>Apache-2.0 · local-first · no outbound analytics by default</sub></p>
 <p align="center"><code>pip install entroly && entroly go</code></p>

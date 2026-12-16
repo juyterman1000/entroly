@@ -14,6 +14,19 @@ required implementation, see the [Git watcher timeout case](benchmarks/watcher-c
 
 ---
 
+## Omitted code recovery on 340 source files
+
+Entroly 1.0.93 recovered **9,469/9,469** omitted chunks on the native SDK
+path and **11,623/11,623** on the Python fallback. The test requested every
+omitted ID under a 256-token selection budget per file. On the native path,
+the saved receipts and bundles used 5.1 times the source bytes and 120 files
+had no initial selection. The test supplies the IDs and checks exact bytes.
+It does not measure an agent's ability to choose a useful chunk.
+
+[Protocol and failure controls](benchmarks/source-recovery.md) ·
+[Native results](../benchmarks/results/source_recovery.json) ·
+[Python results](../benchmarks/results/source_recovery_python.json)
+
 ## Context Commit conformance
 
 Synthetic deterministic code fixtures, local, no model or network calls:
