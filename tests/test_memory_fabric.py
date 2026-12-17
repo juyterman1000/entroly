@@ -109,6 +109,22 @@ def test_memory_fabric_save_load_roundtrip(tmp_path) -> None:
     assert "Persist through fabric" in result.as_text()
 
 
+def test_memory_fabric_load_rebinds_retrieval_to_loaded_memory(tmp_path) -> None:
+    path = tmp_path / "fabric-memory.json"
+    fabric = MemoryFabric(enable_long_term=False, enable_native=False)
+    mem_id = fabric.remember("Alice works at Acme on the payments team", agent_id="coder")
+    fabric.save(path)
+
+    restored = MemoryFabric.load(path, enable_long_term=False, enable_native=False)
+    result = restored.recall(
+        "Alice Acme payments", agent_id="coder", use_hybrid=True, traverse_graph=True
+    )
+
+    assert restored.write_gate._mem is restored.memory_os
+    assert [item["memory_id"] for item in result.hybrid_scored] == [mem_id]
+    assert result.graph_memories == [mem_id]
+
+
 def test_memory_fabric_safety_still_blocks_secret() -> None:
     fabric = MemoryFabric(enable_long_term=False, enable_native=False)
 
