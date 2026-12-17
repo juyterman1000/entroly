@@ -10,6 +10,7 @@ place that decides:
 
 Redaction is deliberately conservative about *what counts as a secret value*
 (known token formats, private-key blocks, URL passwords, authorization headers,
+connection-string passwords,
 and values assigned to credential-named variables) so ordinary code keeps its
 meaning. It is a pattern match, not a proof: a secret in an unrecognised format
 can pass. Matched text is never logged or stored; only the kind and a count are
@@ -37,7 +38,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-REDACTION_POLICY = "entroly.secret-guard.v1"
+REDACTION_POLICY = "entroly.secret-guard.v2"
 
 SECRET_FILENAMES = frozenset({
     ".netrc",
@@ -135,6 +136,15 @@ _AUTH_HEADER = re.compile(
     _F,
 )
 _AZURE_ACCOUNT_KEY = re.compile(r"AccountKey=([A-Za-z0-9+/]{40,128}={0,2})", _F)
+# Password=...; / Pwd=... inside a connection string or query string. The key
+# must follow a separator or start a line, and the value must end at one, so
+# ``f(password=pw)`` and ``password=input()`` are never touched.
+_CONN_PASSWORD = re.compile(
+    r"(?:(?<=[;\"'&?])|" + _LINE_START + r")[ \t]{0,4}"
+    r"(?:[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Ww][Dd])[ \t]{0,4}=[ \t]{0,4}"
+    r"([^;&'\"" + _SP + r"(){}<>\[\]]{4,256})(?=[;&'\"\r\n]|(?![\s\S]))",
+    _F,
+)
 
 # A name starts after a non-name character, so a long identifier is scanned once.
 _NAME = r"(?<![A-Za-z0-9_\-])([A-Za-z_][A-Za-z0-9_\-]{0,63})(?![A-Za-z0-9_\-])"
@@ -198,24 +208,39 @@ _PLACEHOLDER = re.compile(
 _IDENTIFIER_LIKE = tuple(
     re.compile(pattern, _F)
     for pattern in (
-        r"^[A-Z][A-Z0-9_]*$",                               # ENV_VAR_NAME reference
+        # ENV_VAR_NAME reference: capitals with no digits, or with an underscore.
+        # "X9K2M4P7Q1Z8" has digits and no underscore, so it is a value.
+        r"^(?:[A-Z][A-Z_]*|[A-Z][A-Z0-9]*_[A-Z0-9_]*)$",
         r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$",  # dotted.module.path
         r"^[a-z]+(?:[_\-][a-z]+)*$",                        # plain-words / snake_case
         r"^(?:https?|wss?|file)://",                        # a URL
         r"^\.{0,2}/",                                       # a filesystem path
     )
 )
-_FORBIDDEN_IN_SECRET = frozenset("()[]{}<>$%`;,")
+_FORBIDDEN_IN_SECRET = frozenset("()[]{}<>`;,")
+# "$" and "%" are common in real passwords; only template references are code.
+_TEMPLATE = re.compile(r"^\$[A-Za-z_]|\$[{(]|\{\{|%\(|^%[sd]$", _F)
+_PLAIN_WORDS = re.compile(r"^[a-z]+(?:[_\-][a-z]+)*$", _F)
+# A words-only value under a password name is a passphrase, not an identifier.
+_PASSWORD_NAME = re.compile(r"(?:pass|password|passwd|passphrase)$", _F | re.IGNORECASE)
 
 
-def _looks_secret(value: str) -> bool:
+def _looks_secret(value: str, name: str = "", quoted: bool = False) -> bool:
     """Accept only values shaped like a credential, not like code or prose."""
     if len(value) < 8 or _PLACEHOLDER.match(value) or value.startswith("[REDACTED:"):
         return False
     if "..." in value:  # "sk-ant-api03-...", "AIzaSy..." are elided examples
         return False
-    if any(ch in _FORBIDDEN_IN_SECRET for ch in value):
+    # Inside quotes a comma belongs to the value; unquoted it starts a list.
+    forbidden = _FORBIDDEN_IN_SECRET - {","} if quoted else _FORBIDDEN_IN_SECRET
+    if any(ch in forbidden for ch in value) or _TEMPLATE.search(value):
         return False
+    if (
+        _PLAIN_WORDS.match(value)
+        and _PASSWORD_NAME.search(name)
+        and len(re.findall(r"[_\-]", value, _F)) >= 2
+    ):
+        return True  # "correct-horse-battery-staple"
     if any(pattern.match(value) for pattern in _IDENTIFIER_LIKE):
         return False
     has_digit = _DIGIT.search(value) is not None
@@ -256,9 +281,13 @@ def redact_secrets(text: str) -> tuple[str, RedactionSummary]:
     def url_password(match: re.Match[str]) -> str:
         value = match.group(1)
         # host:port@ is not a password; neither is user:pass@ or user:${PW}@.
-        if re.fullmatch(r"[0-9]+\\*", value, _F) or _PLACEHOLDER.match(value):
+        if re.fullmatch(r"[0-9]{1,5}\\*", value, _F) or _PLACEHOLDER.match(value):
             return match.group(0)
-        if value.startswith("[REDACTED:") or any(c in value for c in "${}<>%"):
+        if value.startswith("[REDACTED:") or any(c in value for c in "${}<>()"):
+            return match.group(0)
+        # A percent-encoded password (p%40ss) is still a password; a bare "%"
+        # that is not an escape belongs to a template.
+        if re.search(r"%(?![0-9A-Fa-f]{2})", value, _F):
             return match.group(0)
         return replace_group(match, 1, "url_password")
 
@@ -272,23 +301,33 @@ def redact_secrets(text: str) -> tuple[str, RedactionSummary]:
     text = _AUTH_HEADER.sub(auth_header, text)
     text = _AZURE_ACCOUNT_KEY.sub(lambda m: replace_group(m, 1, "azure_account_key"), text)
 
+    def conn_password(match: re.Match[str]) -> str:
+        if not _looks_secret(match.group(1), "password"):
+            return match.group(0)
+        return replace_group(match, 1, "connection_string_password")
+
+    text = _CONN_PASSWORD.sub(conn_password, text)
+
     def assigned(match: re.Match[str]) -> str:
         # groups: 1 name, 2 separator, 3 quote, 4 value
-        if not (_is_credential_name(match.group(1)) and _looks_secret(match.group(4))):
+        name = match.group(1)
+        if not (_is_credential_name(name) and _looks_secret(match.group(4), name, quoted=True)):
             return match.group(0)
         return replace_group(match, 4, "credential_literal")
 
     text = _ASSIGNED_LITERAL.sub(assigned, text)
 
     def env_line(match: re.Match[str]) -> str:
-        if not (_is_credential_name(match.group(2)) and _looks_secret(match.group(3))):
+        name = match.group(2)
+        if not (_is_credential_name(name) and _looks_secret(match.group(3), name)):
             return match.group(0)
         return replace_group(match, 3, "credential_literal")
 
     text = _ENV_LINE.sub(env_line, text)
 
     def config_line(match: re.Match[str]) -> str:
-        if not (_is_credential_name(match.group(2)) and _looks_secret(match.group(4))):
+        name = match.group(2)
+        if not (_is_credential_name(name) and _looks_secret(match.group(4), name)):
             return match.group(0)
         return replace_group(match, 4, "credential_literal")
 

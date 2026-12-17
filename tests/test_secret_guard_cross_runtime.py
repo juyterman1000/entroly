@@ -58,6 +58,8 @@ def _fragment_fuzz(rng: random.Random, count: int) -> list[str]:
         "11434", "Bearer ", "Basic ", "AccountKey=", "${PW}", "...", "changeme", "[REDACTED:x]",
         "-----BEGIN RSA PRIVATE KEY-----", "-----END RSA PRIVATE KEY-----", "0123456789abcdef",
         "ABCDEFGHIJKLMNOP", "qrstuvwxyz", "_", "-", "\u00e9", "\u65e5\u672c",
+        ";Password=", "Pwd=", "&password=", "?pwd=", "%40", "%(pw)s", "$x", "{{pw}}",
+        "X9K2M4P7Q1Z8", "correct-horse-battery-staple", ",",
     ]
     return ["".join(rng.choice(frags) for _ in range(rng.randint(1, 30))) for _ in range(count)]
 
@@ -68,7 +70,9 @@ def _structured_fuzz(rng: random.Random, count: int) -> list[str]:
              "token", "tokenizer", "max_tokens", "api_key_env", "bypass", "passwordHint", "x"]
     values = ["Sup3rS3cretValue", "hunter2hunter2", "ANTHROPIC_API_KEY", "same-origin",
               "changeme", "${API_KEY}", "sk-ant-api03-...", "wJalrXUtnFEMI/K7MDENG",
-              "UPPERlower", "plainwords", "./path/to", "\u017fecretVALUE1"]
+              "UPPERlower", "plainwords", "./path/to", "\u017fecretVALUE1",
+              "X9K2M4P7Q1Z8", "P@ss$w0rd!2024", "correct-horse-battery-staple",
+              "abc,DEF123gh", "p%40ssw0rd99", "%(pw)s", "$(cat pw)", "MY_SECRET_2"]
     seps = ["=", " = ", ": ", ":", ":=", ": str = ", " : Optional[str] = ", "\t=\t"]
     ends = ["\n", "\r\n", "\r", "", " \n", "\u2028", ",\n"]
     pre = ["", "  ", "export ", "- ", "\t", "# ", "{"]
@@ -81,6 +85,9 @@ def _structured_fuzz(rng: random.Random, count: int) -> list[str]:
         if rng.random() < 0.3:
             line = (rng.choice(["https://", "postgres://"]) + rng.choice(["user", "a"]) + ":"
                     + rng.choice(values + ["11434", "pass"]) + "@host " + line)
+        if rng.random() < 0.2:
+            line = ("Server=db;" + rng.choice(["Password=", "Pwd=", "password = "])
+                    + rng.choice(values) + rng.choice([";", '"', "\n", ""]) + line)
         if rng.random() < 0.2:
             line = rng.choice(["Authorization: Bearer ", "Basic "]) + rng.choice(values) + "\n" + line
         out.append(line)
@@ -117,6 +124,40 @@ def test_python_and_node_redact_identically():
         assert python_text == node_text, f"case {index}: {text[:200]!r}"
         assert dict(summary.counts) == node_counts, f"case {index}: {text[:200]!r}"
     assert redacting > 500  # the corpus must exercise the rules, not only pass through
+
+
+MISSED_SHAPES = [
+    'DB_PASSWORD = "X9K2M4P7Q1Z8"',
+    'api_key = "A1B2C3D4E5F60718293A4B5C6D7E8F90"',
+    'db_password = "P@ss$w0rd!2024"',
+    "DATABASE_URL = postgres://app:p%40ssw0rd99@db.internal:5432/app",
+    'password = "correct-horse-battery-staple"',
+    'SECRET_KEY="ab$cd12345678"',
+    'password = "abc,DEF123gh"',
+    'conn_str = "Server=x;Password=Abc12345xyz;"',
+    "Server=db;Database=app;Pwd=Abc12345xyz",
+]
+STILL_LEFT_ALONE = [
+    'token = "${GITHUB_TOKEN}"', 'api_key = "$OPENAI_API_KEY"', 'API_KEY = "OPENAI_API_KEY"',
+    'password = "{{ vault_password }}"', 'secret = "%(secret)s"', 'password = "$(cat /run/pw)"',
+    'SECRET_KEY = "SECRET_KEY_2"', 'mode = "correct-horse-battery-staple"',
+    'secret = "some-plain-words"', "postgres://user:${DB_PASS}@db:5432/x", "postgres://u:%s@h/x",
+    'conn = "Server=x;Password={pw};"', "connect(password=pw)", '"http://localhost:11434\\\\@example.com"',
+]
+
+
+def test_shapes_the_first_policy_missed_are_redacted_by_both_runtimes():
+    node = _node_redact(MISSED_SHAPES + STILL_LEFT_ALONE, [])["texts"]
+    for index, text in enumerate(MISSED_SHAPES + STILL_LEFT_ALONE):
+        python_text, summary = redact_secrets(text)
+        assert python_text == node[index][0], text
+        if index < len(MISSED_SHAPES):
+            assert summary.total == 1, text
+            for secret in ("X9K2M4P7Q1Z8", "A1B2C3D4E5F6", "P@ss", "p%40ss", "horse", "ab$cd",
+                           "DEF123", "Abc12345xyz"):
+                assert secret not in python_text, text
+        else:
+            assert summary.total == 0, (text, python_text)
 
 
 def test_python_and_node_agree_on_credential_filenames():

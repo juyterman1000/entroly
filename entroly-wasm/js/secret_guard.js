@@ -13,7 +13,7 @@
  * repetition, bounded runs), because this runs on every indexed file.
  */
 
-const REDACTION_POLICY = 'entroly.secret-guard.v1';
+const REDACTION_POLICY = 'entroly.secret-guard.v2';
 
 const SECRET_FILENAMES = new Set([
   '.netrc', '.npmrc', '.pgpass', '.pypirc', '.git-credentials', '.htpasswd',
@@ -86,6 +86,11 @@ const URL_PASSWORD = new RegExp(
 const AUTH_HEADER = new RegExp(
   START + '(?:[Bb]earer|BEARER|[Bb]asic|BASIC)[ \\t]{1,4}([A-Za-z0-9._~+/\\-]{16,512}={0,2})' + END, 'g');
 const AZURE_ACCOUNT_KEY = /AccountKey=([A-Za-z0-9+/]{40,128}={0,2})/g;
+// Password=...; / Pwd=... inside a connection string or query string.
+const CONN_PASSWORD = new RegExp(
+  `(?:(?<=[;"'&?])|${LINE_START})[ \\t]{0,4}` +
+  '(?:[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Ww][Dd])[ \\t]{0,4}=[ \\t]{0,4}' +
+  `([^;&'"${SP}(){}<>\\[\\]]{4,256})(?=[;&'"\\r\\n]|(?![\\s\\S]))`, 'g');
 
 const NAME = '(?<![A-Za-z0-9_\\-])([A-Za-z_][A-Za-z0-9_\\-]{0,63})(?![A-Za-z0-9_\\-])';
 const ASSIGNED_LITERAL = new RegExp(
@@ -126,18 +131,31 @@ const PLACEHOLDER = new RegExp(
   'example[\\s\\S]*|dummy[\\s\\S]*|placeholder[\\s\\S]*|redacted[\\s\\S]*|secret|password|' +
   'passwd|pass|none|null|true|false|undefined|todo|tbd)$', 'i');
 const IDENTIFIER_LIKE = [
-  /^[A-Z][A-Z0-9_]*$/,
+  // ENV_VAR_NAME: capitals with no digits, or with an underscore.
+  /^(?:[A-Z][A-Z_]*|[A-Z][A-Z0-9]*_[A-Z0-9_]*)$/,
   /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$/,
   /^[a-z]+(?:[_\-][a-z]+)*$/,
   /^(?:https?|wss?|file):\/\//,
   /^\.{0,2}\//,
 ];
-const FORBIDDEN_IN_SECRET = new Set('()[]{}<>$%`;,'.split(''));
+const FORBIDDEN_IN_SECRET = new Set('()[]{}<>`;,'.split(''));
+// "$" and "%" are common in real passwords; only template references are code.
+const TEMPLATE = /^\$[A-Za-z_]|\$[{(]|\{\{|%\(|^%[sd]$/;
+const PLAIN_WORDS = /^[a-z]+(?:[_\-][a-z]+)*$/;
+const PASSWORD_NAME = /(?:pass|password|passwd|passphrase)$/i;
 
-function looksSecret(value) {
+function looksSecret(value, name = '', quoted = false) {
   if (value.length < 8 || PLACEHOLDER.test(value) || value.startsWith('[REDACTED:')) return false;
   if (value.includes('...')) return false;
-  for (const ch of value) if (FORBIDDEN_IN_SECRET.has(ch)) return false;
+  // Inside quotes a comma belongs to the value; unquoted it starts a list.
+  for (const ch of value) {
+    if (FORBIDDEN_IN_SECRET.has(ch) && !(quoted && ch === ',')) return false;
+  }
+  if (TEMPLATE.test(value)) return false;
+  if (PLAIN_WORDS.test(value) && PASSWORD_NAME.test(name) &&
+      (value.match(/[_\-]/g) || []).length >= 2) {
+    return true;
+  }
   if (IDENTIFIER_LIKE.some((re) => re.test(value))) return false;
   const hasDigit = /[0-9]/.test(value);
   const hasUpper = /[A-Z]/.test(value);
@@ -163,8 +181,11 @@ function redactSecrets(text) {
   }
 
   text = text.replace(URL_PASSWORD, (whole, value) => {
-    if (/^[0-9]+\\*$/.test(value) || PLACEHOLDER.test(value)) return whole;
-    if (value.startsWith('[REDACTED:') || /[${}<>%]/.test(value)) return whole;
+    if (/^[0-9]{1,5}\\*$/.test(value) || PLACEHOLDER.test(value)) return whole;
+    if (value.startsWith('[REDACTED:') || /[${}<>()]/.test(value)) return whole;
+    // A percent-encoded password (p%40ss) is still a password; a bare "%"
+    // that is not an escape belongs to a template.
+    if (/%(?![0-9A-Fa-f]{2})/.test(value)) return whole;
     // The password is the text between the last ':' before '@' and the '@'.
     const at = whole.length - 1 - value.length;
     return whole.slice(0, at) + bump('url_password') + whole.slice(at + value.length);
@@ -181,21 +202,27 @@ function redactSecrets(text) {
     return whole.slice(0, at) + bump('azure_account_key');
   });
 
+  text = text.replace(CONN_PASSWORD, (whole, value) => {
+    if (!looksSecret(value, 'password')) return whole;
+    const at = whole.length - value.length;
+    return whole.slice(0, at) + bump('connection_string_password');
+  });
+
   text = text.replace(ASSIGNED_LITERAL, (whole, name, separator, quote, value) => {
-    if (!(isCredentialName(name) && looksSecret(value))) return whole;
+    if (!(isCredentialName(name) && looksSecret(value, name, true))) return whole;
     // whole ends with: quote + value + quote
     const at = whole.length - 1 - value.length;
     return whole.slice(0, at) + bump('credential_literal') + whole.slice(at + value.length);
   });
 
   text = text.replace(ENV_LINE, (whole, prefix, name, value) => {
-    if (!(isCredentialName(name) && looksSecret(value))) return whole;
+    if (!(isCredentialName(name) && looksSecret(value, name))) return whole;
     const at = prefix.length + name.length + 1;
     return whole.slice(0, at) + bump('credential_literal') + whole.slice(at + value.length);
   });
 
   text = text.replace(CONFIG_LINE, (whole, prefix, name, separator, value) => {
-    if (!(isCredentialName(name) && looksSecret(value))) return whole;
+    if (!(isCredentialName(name) && looksSecret(value, name))) return whole;
     const at = prefix.length + name.length + separator.length;
     return whole.slice(0, at) + bump('credential_literal') + whole.slice(at + value.length);
   });
