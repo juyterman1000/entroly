@@ -725,6 +725,47 @@ def _extract_text_from_sse(raw_bytes: bytes) -> str:
     return "".join(text_parts)
 
 
+def _sse_has_tool_calls(raw_bytes: bytes) -> bool:
+    """Whether an SSE stream carries tool calls (OpenAI, Anthropic, Gemini).
+
+    The WITNESS re-synthesised stream holds text only, so a stream with tool
+    calls must be served as received.
+    """
+    try:
+        text = raw_bytes.decode("utf-8", errors="replace")
+    except Exception:
+        return False
+    for line in text.split("\n"):
+        line = line.strip()
+        if not line.startswith("data: "):
+            continue
+        try:
+            data = json.loads(line[6:])
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        for choice in data.get("choices") or []:
+            if not isinstance(choice, dict):
+                continue
+            delta = choice.get("delta") or {}
+            if isinstance(delta, dict) and (
+                delta.get("tool_calls") or delta.get("function_call")
+            ):
+                return True
+            if choice.get("finish_reason") in {"tool_calls", "function_call"}:
+                return True
+        block = data.get("content_block")
+        if isinstance(block, dict) and block.get("type") in {"tool_use", "server_tool_use"}:
+            return True
+        for candidate in data.get("candidates") or []:
+            content = candidate.get("content") if isinstance(candidate, dict) else None
+            for part in (content or {}).get("parts") or []:
+                if isinstance(part, dict) and "functionCall" in part:
+                    return True
+    return False
+
+
 def _extract_logprobs_from_sse(
     raw_bytes: bytes,
 ) -> tuple[list[float], list[str]]:
@@ -4186,7 +4227,14 @@ class PromptCompilerProxy:
             logger.warning("Auto-recovery retry failed; serving first buffered response")
 
         structured_output = _looks_like_structured_text(response_text)
-        self._record_witness_result(result, changed=rewrite.changed and not structured_output)
+        self._record_witness_result(
+            result,
+            changed=(
+                rewrite.changed
+                and not structured_output
+                and not _sse_has_tool_calls(raw)
+            ),
+        )
         if request_id and hasattr(self.engine, "_outcome_bridge") and self.engine._outcome_bridge is not None:
             try:
                 self.engine._outcome_bridge.on_honest_outcome(
@@ -4346,6 +4394,15 @@ class PromptCompilerProxy:
             )
         if structured_output:
             resp_headers["X-Entroly-Witness-Rewrite-Skipped"] = "structured-output"
+            return StreamingResponse(
+                _bytes_iter(raw),
+                media_type="text/event-stream",
+                headers=resp_headers,
+            )
+        if _sse_has_tool_calls(raw):
+            # The re-synthesised stream would drop the tool calls and end
+            # the turn, so serve the stream as received.
+            resp_headers["X-Entroly-Witness-Rewrite-Skipped"] = "tool-calls"
             return StreamingResponse(
                 _bytes_iter(raw),
                 media_type="text/event-stream",
