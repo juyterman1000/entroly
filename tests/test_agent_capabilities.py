@@ -179,6 +179,17 @@ def test_shell_hook_recovery():
         assert recovered == long_output
 
 
+def test_shell_hook_recovery_rejects_path_traversal(tmp_path, monkeypatch):
+    store = tmp_path / "entroly"
+    monkeypatch.setenv("ENTROLY_DIR", str(store))
+    (store / "shell_recovery").mkdir(parents=True)
+    secret = tmp_path / "secret.txt"
+    secret.write_text("TOP SECRET", encoding="utf-8")
+    assert recover_shell_output(str(tmp_path / "secret")) is None
+    assert recover_shell_output("../../secret") is None
+    assert recover_shell_output("sh_../../../secret") is None
+
+
 # ---------------------------------------------------------------------------
 # 4. Multimodal & Image Compression Tests
 # ---------------------------------------------------------------------------

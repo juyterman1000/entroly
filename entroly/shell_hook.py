@@ -297,6 +297,8 @@ def _store_for_recovery(text: str) -> str:
 
 def recover_shell_output(handle: str) -> str | None:
     """Retrieve full output from a recovery handle."""
+    if not isinstance(handle, str) or not re.fullmatch(r"sh_[0-9a-f]{12}", handle):
+        return None
     store_dir = Path(os.environ.get("ENTROLY_DIR", ".entroly")) / "shell_recovery"
     path = store_dir / f"{handle}.txt"
     if path.exists():
