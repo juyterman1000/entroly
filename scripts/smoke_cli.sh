@@ -68,7 +68,7 @@ run "verify" entroly verify
 run "sync" entroly sync --max-files 20
 run "docs" entroly docs --max-files 5
 run "finetune" entroly finetune -o "$OUTDIR/train.jsonl"
-echo "test" | run "batch" entroly batch --budget 4096
+run "batch" entroly batch --budget 4096 <<< "test"
 
 # Long-running: --help only
 help_only serve
@@ -89,3 +89,4 @@ if [ $fail -gt 0 ]; then
     for c in "${failed_cmds[@]}"; do echo "  - $c"; done
 fi
 echo "Logs:    $OUTDIR"
+exit $(( fail > 0 ))
