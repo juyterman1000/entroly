@@ -741,6 +741,7 @@ fn knapsack_dp(scored: &[(usize, f64)], fragments: &[ContextFragment], budget: u
     let g = (budget / Q).max(1);
 
     let mut free_items: Vec<usize> = Vec::new();
+    let mut free_rels: Vec<f64> = Vec::new();
     let mut free_tokens: u32 = 0;
     let mut dp_items: Vec<(usize, i64, usize)> = Vec::new(); // (idx, value, quantized_cost)
 
@@ -749,13 +750,37 @@ fn knapsack_dp(scored: &[(usize, f64)], fragments: &[ContextFragment], budget: u
         let quantized_cost = tc / g;
         if quantized_cost == 0 {
             free_items.push(idx);
-            free_tokens += tc;
+            free_rels.push(rel);
+            free_tokens = free_tokens.saturating_add(tc);
         } else {
             let qb_max = (budget / g) as usize;
             if quantized_cost as usize <= qb_max {
                 dp_items.push((idx, (rel * 10_000.0) as i64, quantized_cost as usize));
             }
         }
+    }
+
+    // Free items are individually tiny, but many of them can still exceed the
+    // budget together. In that case admit the densest ones that fit, keeping
+    // their original order.
+    if free_tokens > budget {
+        let density = |k: usize| free_rels[k] / fragments[free_items[k]].token_count.max(1) as f64;
+        let mut order: Vec<usize> = (0..free_items.len()).collect();
+        order.sort_by(|&a, &b| density(b).total_cmp(&density(a)).then(a.cmp(&b)));
+        let mut admit = vec![false; free_items.len()];
+        free_tokens = 0;
+        for k in order {
+            let tc = fragments[free_items[k]].token_count;
+            if free_tokens + tc <= budget {
+                admit[k] = true;
+                free_tokens += tc;
+            }
+        }
+        let mut k = 0;
+        free_items.retain(|_| {
+            k += 1;
+            admit[k - 1]
+        });
     }
 
     let adjusted_budget = budget.saturating_sub(free_tokens);
@@ -1547,6 +1572,31 @@ mod tests {
             .sum();
 
         assert!(real_tokens <= 2000, "selected {real_tokens} real tokens");
+    }
+
+    #[test]
+    fn test_free_items_cannot_exceed_budget() {
+        let fragments: Vec<ContextFragment> = (0..2000)
+            .map(|i| ContextFragment::new(format!("f{i}"), "x".into(), 2, "".into()))
+            .collect();
+        let scored: Vec<(usize, f64)> = (0..2000).map(|i| (i, 1.0)).collect();
+        let selected = knapsack_dp(&scored, &fragments, 3999);
+        let real_tokens: u32 = selected
+            .iter()
+            .map(|&index| fragments[index].token_count)
+            .sum();
+        assert!(real_tokens <= 3999, "selected {real_tokens} real tokens");
+        assert_eq!(real_tokens, 3998);
+
+        // Mixed: over-budget free items must not starve higher-density ones.
+        let mut fragments = fragments;
+        fragments[1999].token_count = 1;
+        let mut scored = scored;
+        scored[1999].1 = 5.0;
+        let selected = knapsack_dp(&scored, &fragments, 3998);
+        assert!(selected.contains(&1999));
+        let real_tokens: u32 = selected.iter().map(|&i| fragments[i].token_count).sum();
+        assert!(real_tokens <= 3998);
     }
 
     #[test]
