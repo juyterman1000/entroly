@@ -8,7 +8,7 @@ verification verdict exists, and the two response paths do not agree on that:
     streaming       _buffered_witness_stream_response   reached only when the
                                                         mode is annotate/strict
 
-The default mode is "audit" (proxy.py promotes "off" to "audit" unless
+The default mode is "audit" (proxy.py promotes an unset mode to "audit" unless
 ENTROLY_WITNESS=0), so a streaming request takes the plain path, never reaches
 a verdict, and never attempts recovery. Coding agents stream, so that is the
 common case -- and `/stats` reported `enabled: true` beside `attempted: 0`
@@ -35,7 +35,7 @@ def _proxy(**config):
 
 def test_default_mode_cannot_recover_on_the_streaming_path() -> None:
     proxy = _proxy()
-    assert proxy._witness_mode == "audit", "default promotes off -> audit"
+    assert proxy._witness_mode == "audit", "default promotes unset -> audit"
     assert proxy._auto_recovery_enabled, "ENTROLY_AUTO_RECOVERY defaults on"
     assert proxy._auto_recovery_streaming_blocked_by == "witness_mode=audit"
 

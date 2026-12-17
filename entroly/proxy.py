@@ -1234,13 +1234,12 @@ class PromptCompilerProxy:
                 logger.debug("ECE init skipped: %s", e)
                 self._ece = None
 
-        # WITNESS: proof-carrying factuality gateway. Disabled by default
-        # unless ENTROLY_WITNESS_MODE or CLI --witness is set.
+        # WITNESS: proof-carrying factuality gateway.
         # P1: WITNESS defaults to audit mode — zero visible change,
         # but every response gets certificate headers + observability.
         # Opt OUT with ENTROLY_WITNESS=0 or witness_mode=off.
         self._witness_mode = (getattr(self.config, "witness_mode", "") or "").lower()
-        if not self._witness_mode or self._witness_mode == "off":
+        if not self._witness_mode:
             # Default: audit unless explicitly disabled
             if os.environ.get("ENTROLY_WITNESS", "1") == "0":
                 self._witness_mode = "off"
