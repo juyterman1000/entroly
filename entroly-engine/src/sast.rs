@@ -1347,7 +1347,7 @@ static RULES: &[SastRule] = &[
     SastRule {
         id: "SWIFT-006", cwe: 295, severity: Severity::Critical,
         category: "TLS/SSL",
-        pattern: "allowsanyhtttps",
+        pattern: "allowsanyhttpscertificate",
         requires: None,
         suppressed_by: None,
         description: "App Transport Security (ATS) bypass — allows insecure HTTP connections.",
@@ -3459,6 +3459,16 @@ result = os.system(sanitized)
         assert!(
             report.findings.iter().any(|f| f.rule_id == "SWIFT-005"),
             "Should detect NSKeyedUnarchiver"
+        );
+    }
+
+    #[test]
+    fn test_swift_allows_any_https_certificate() {
+        let code = "let ok = trust.allowsAnyHTTPSCertificate(forHost: h)\n";
+        let report = scan(code, "Net.swift");
+        assert!(
+            report.findings.iter().any(|f| f.rule_id == "SWIFT-006"),
+            "Should detect allowsAnyHTTPSCertificate"
         );
     }
 
