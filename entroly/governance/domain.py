@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import posixpath
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -37,6 +39,27 @@ def _now() -> float:
 
 def _sha256(data: str) -> str:
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def _normalize_relpath(path: str) -> str | None:
+    """Normalise a repo-relative path; None if it is absolute or escapes the root."""
+    norm = posixpath.normpath(path.replace("\\", "/"))
+    if norm.startswith("/") or re.match(r"[A-Za-z]:", norm):
+        return None
+    if norm == ".." or norm.startswith("../"):
+        return None
+    return norm
+
+
+def _scope_path_covers(granted: str, requested: str) -> bool:
+    """True if the granted scope path is the requested path or a directory above it."""
+    req = _normalize_relpath(requested)
+    base = _normalize_relpath(granted)
+    if req is None or base is None:
+        return False
+    if base == ".":
+        return True
+    return req == base or req.startswith(base + "/")
 
 
 # ── Enumerations ─────────────────────────────────────────────────────
@@ -154,7 +177,7 @@ class AgentIdentity:
             return action in self.scopes
         for s in self.scopes:
             s_action, _, s_path = s.partition(":")
-            if s_action == action and s_path and path.startswith(s_path):
+            if s_action == action and s_path and _scope_path_covers(s_path, path):
                 return True
         return False
 

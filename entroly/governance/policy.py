@@ -52,7 +52,9 @@ from .domain import (
     Policy,
     RiskLevel,
     _new_id,
+    _normalize_relpath,
     _now,
+    _scope_path_covers,
 )
 from .events import (
     GovernanceEventBus,
@@ -250,8 +252,19 @@ def find_matching_policy(
 
 
 def _path_denied(path: str, policy: Policy) -> bool:
-    """Check if a path matches any deny pattern in the policy."""
+    """Check if a path matches any deny pattern in the policy.
+
+    The path is normalised first. With deny patterns in place, an absolute
+    path or one that climbs out of the repo is denied, since it cannot be
+    matched reliably against repo-relative patterns.
+    """
     import os as _os
+    if not policy.denied_paths:
+        return False
+    norm = _normalize_relpath(path)
+    if norm is None:
+        return True
+    path = norm
     basename = _os.path.basename(path)
     for pattern in policy.denied_paths:
         if fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch(basename, pattern):
@@ -423,7 +436,7 @@ def _scope_allowed(scope: str, action: str, allowed: frozenset[str]) -> bool:
         a, _, p = s.partition(":")
         if a == action and p:
             req_path = scope.partition(":")[2]
-            if req_path and req_path.startswith(p):
+            if req_path and _scope_path_covers(p, req_path):
                 return True
     return False
 

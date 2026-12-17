@@ -108,6 +108,44 @@ def test_policy_allow_and_deny():
     assert dec3.allowed is False
 
 
+def test_policy_deny_paths_cannot_be_bypassed_by_path_spelling():
+    policy = GovernancePolicy(
+        id="policy-paths",
+        name="Path Policy",
+        allowed_scopes=frozenset({"read"}),
+        denied_paths=("secrets/**",),
+    )
+    identity = create_identity(agent_id="dev-2", scopes=["read"])
+    for resource in (
+        "./secrets/token.txt",
+        "src/../secrets/token.txt",
+        "/home/u/repo/secrets/token.txt",
+        "../secrets/token.txt",
+    ):
+        dec = evaluate(identity, "read", resource=resource, policies=[policy])
+        assert dec.allowed is False, resource
+    assert evaluate(identity, "read", resource="./src/app.py", policies=[policy]).allowed is True
+
+
+def test_scope_prefix_respects_path_segments():
+    narrow = AgentIdentity(agent_id="a", agent_type="t", scopes=("write:src",))
+    assert narrow.has_scope("write:src/app.py") is True
+    assert narrow.has_scope("write:src_private/x") is False
+    slash = AgentIdentity(agent_id="a", agent_type="t", scopes=("write:src/",))
+    assert slash.has_scope("write:src/app.py") is True
+    assert slash.has_scope("write:src/../secrets/k") is False
+
+    policy = GovernancePolicy(
+        id="policy-scope",
+        name="Scope Policy",
+        allowed_scopes=frozenset({"write:src/"}),
+    )
+    admin = create_identity(agent_id="root", scopes=["admin"])
+    assert evaluate(admin, "write:src/app.py", policies=[policy]).allowed is True
+    assert evaluate(admin, "write:src/../secrets/k", policies=[policy]).allowed is False
+    assert evaluate(admin, "write:src_private/x", policies=[policy]).allowed is False
+
+
 def test_policy_requires_approval():
     policy = GovernancePolicy(
         id="policy-crit",
