@@ -290,3 +290,30 @@ class TestEscalationRequest:
         assert not [k for k in requests[1] if str(k).startswith("_entroly_")]
         assert proxy._escalation_actual == 1
         assert b"answer from gpt-4o\"" in raw
+
+
+class TestProxyEscalationLadder:
+    """The ladder the proxy actually uses, checked against the model registry."""
+
+    def test_current_haiku_models_escalate_to_registry_models(self):
+        import json
+        from pathlib import Path
+
+        from entroly.proxy import PromptCompilerProxy
+        from entroly.proxy_config import ProxyConfig
+
+        registry = json.loads(
+            (Path(__file__).resolve().parents[1] / "entroly" / "models" / "registry.json")
+            .read_text(encoding="utf-8")
+        )
+        aliases = {a for m in registry["models"] for a in m.get("aliases", [])}
+        ladder = PromptCompilerProxy(
+            object(), ProxyConfig(witness_mode="off")
+        )._escalation_ladder
+
+        for model in ("claude-haiku-4-5-20251001", "claude-haiku-5-5"):
+            assert model in aliases
+            assert model in ladder, f"{model} has no escalation path"
+            target, mult = ladder[model]
+            assert target in aliases and target != model
+            assert mult > 1.0

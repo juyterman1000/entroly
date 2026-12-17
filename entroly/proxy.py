@@ -1407,6 +1407,8 @@ class PromptCompilerProxy:
             # Anthropic
             "claude-3-5-haiku-20241022": ("claude-sonnet-4-20250514", 5.0),
             "claude-3-5-haiku-latest": ("claude-sonnet-4-20250514", 5.0),
+            "claude-haiku-4-5-20251001": ("claude-sonnet-4-5-20250929", 3.0),
+            "claude-haiku-5-5": ("claude-sonnet-5-5", 20.0),
             "claude-sonnet-4-20250514": ("claude-opus-4-20250514", 5.0),
             # Gemini
             "gemini-2.0-flash": ("gemini-2.5-pro-preview-05-06", 8.0),
