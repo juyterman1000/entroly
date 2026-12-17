@@ -348,3 +348,59 @@ def test_html_doc_mcp_tool_names_are_registered() -> None:
     registered = _registered_mcp_tools()
     unknown = {name: doc for name, doc in documented.items() if name not in registered}
     assert not unknown, unknown
+
+
+BENCHMARK_COMMAND_DOCS = [
+    ROOT / "docs" / "benchmarks" / "compression-latency.md",
+    ROOT / "docs" / "benchmarks" / "compression-frontier.md",
+    ROOT / "docs" / "benchmarks" / "compression-gauntlet.md",
+    ROOT / "docs" / "benchmarks" / "competitive-evidence-matrix.md",
+    ROOT / "benchmarks" / "results" / "compression_gauntlet.md",
+]
+_BENCH_RUN_RE = re.compile(r"^python -m (benchmarks\.\w+) run\b")
+
+
+class _ParsedOK(Exception):
+    pass
+
+
+def _documented_benchmark_runs() -> list[tuple[str, str, list[str]]]:
+    import shlex
+
+    runs: list[tuple[str, str, list[str]]] = []
+    for path in BENCHMARK_COMMAND_DOCS:
+        text = path.read_text(encoding="utf-8")
+        for block in re.findall(r"```(?:bash|powershell)\n(.*?)```", text, re.DOTALL):
+            # Join bash `\` and PowerShell backtick line continuations.
+            joined = re.sub(r"[ \t]*[\\`]\n[ \t]*", " ", block)
+            for line in joined.splitlines():
+                match = _BENCH_RUN_RE.match(line.strip())
+                if match:
+                    argv = shlex.split(line.replace("\\", "/"))[3:]
+                    runs.append((path.name, match.group(1), argv))
+    return runs
+
+
+def test_documented_benchmark_run_commands_parse(monkeypatch) -> None:
+    """Reproduction commands must pass each harness's own argument parser."""
+    import argparse
+
+    runs = _documented_benchmark_runs()
+    assert len(runs) >= len(BENCHMARK_COMMAND_DOCS)
+    original = argparse.ArgumentParser.parse_args
+
+    def parse_then_stop(self, args=None, namespace=None):
+        original(self, args, namespace)
+        raise _ParsedOK
+
+    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", parse_then_stop)
+    for doc, module_name, argv in runs:
+        module = importlib.import_module(module_name)
+        monkeypatch.setattr(sys, "argv", [module_name, *argv])
+        try:
+            module.main()
+        except _ParsedOK:
+            continue
+        except SystemExit as exc:
+            raise AssertionError(f"{doc}: {module_name} rejects {argv}") from exc
+        raise AssertionError(f"{doc}: {module_name} never parsed its arguments")

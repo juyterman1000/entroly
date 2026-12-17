@@ -63,14 +63,14 @@ needs an older compatible `ast-grep-cli` wheel because the latest wheel can
 fail while creating `sg.exe`:
 
 ```powershell
-py -3.10 -m venv .venv-External Baseline A
-.venv-External Baseline A\Scripts\python.exe -m pip install ast-grep-cli==0.30.0
-.venv-External Baseline A\Scripts\python.exe -m pip install "External Baseline A-ai[proxy]==0.31.0"
+py -3.10 -m venv .venv-baseline
+.venv-baseline\Scripts\python.exe -m pip install ast-grep-cli==0.30.0
+.venv-baseline\Scripts\python.exe -m pip install "<baseline-package>[proxy]==0.31.0"
 
 ollama pull qwen2.5:1.5b
 
 python -m benchmarks.compression_frontier run `
-  --External Baseline A-python .venv-External Baseline A\Scripts\python.exe `
+  --external_adapter-python .venv-baseline\Scripts\python.exe `
   --trials 60 --distractors 15 --runs 2 --warmups 1 `
   --ollama-model qwen2.5:1.5b --answer-trials 8 `
   --output benchmarks/results/compression_frontier.json `
