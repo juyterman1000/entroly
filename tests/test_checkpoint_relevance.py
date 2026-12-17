@@ -150,3 +150,31 @@ def test_load_latest_breaks_coarse_mtime_ties_with_checkpoint_sequence(
     assert latest is not None
     assert latest.current_turn == 3
     assert latest.metadata["task"] == "three"
+
+
+def test_load_latest_skips_a_corrupt_newer_checkpoint(tmp_path) -> None:
+    import gzip
+    import json
+    import time
+
+    from entroly.checkpoint import CheckpointManager
+
+    valid = gzip.compress(json.dumps({"x": "y" * 2000}).encode("utf-8"))
+    corrupt = {
+        "damaged_deflate": valid[:10] + bytes(b ^ 0x55 for b in valid[10:-8]) + valid[-8:],
+        "bad_utf8": gzip.compress(b"\xff\xfe{}"),
+        "json_list": gzip.compress(b"[1, 2]"),
+        "missing_keys": gzip.compress(b"{}"),
+    }
+    for name, blob in corrupt.items():
+        directory = tmp_path / name
+        manager = CheckpointManager(directory, instance_id="test_instance")
+        manager.save([], {}, {}, 3, metadata={"task": "kept"})
+        newer = directory / "ckpt_peer_1.json.gz"
+        newer.write_bytes(blob)
+        future = time.time() + 60
+        os.utime(newer, (future, future))
+
+        latest = manager.load_latest()
+        assert latest is not None, name
+        assert latest.current_turn == 3, name

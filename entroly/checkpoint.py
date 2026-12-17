@@ -55,6 +55,7 @@ import socket
 import tempfile
 import threading
 import time
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -630,28 +631,40 @@ class CheckpointManager:
         try:
             with gzip.open(filepath, "rt", encoding="utf-8") as f:
                 data = json.loads(f.read())
-        except (EOFError, gzip.BadGzipFile, json.JSONDecodeError, OSError):
+        except (
+            EOFError,
+            gzip.BadGzipFile,
+            zlib.error,
+            UnicodeDecodeError,
+            json.JSONDecodeError,
+            OSError,
+        ):
+            return None
+        if not isinstance(data, dict):
             return None
 
-        # Schema migration
-        version = data.get("schema_version", 1)
-        if version < 2:
-            # v1 -> v2: add instance_id to metadata
-            if "metadata" not in data:
-                data["metadata"] = {}
-            if "instance_id" not in data.get("metadata", {}):
-                data["metadata"]["instance_id"] = "migrated_v1"
+        try:
+            # Schema migration
+            version = data.get("schema_version", 1)
+            if version < 2:
+                # v1 -> v2: add instance_id to metadata
+                if "metadata" not in data:
+                    data["metadata"] = {}
+                if "instance_id" not in data.get("metadata", {}):
+                    data["metadata"]["instance_id"] = "migrated_v1"
 
-        return Checkpoint(
-            checkpoint_id=data["checkpoint_id"],
-            timestamp=data["timestamp"],
-            current_turn=data["current_turn"],
-            fragments=data["fragments"],
-            dedup_fingerprints=data.get("dedup_fingerprints", {}),
-            co_access_data=data.get("co_access_data", {}),
-            metadata=data.get("metadata", {}),
-            stats=data.get("stats", {}),
-        )
+            return Checkpoint(
+                checkpoint_id=data["checkpoint_id"],
+                timestamp=data["timestamp"],
+                current_turn=data["current_turn"],
+                fragments=data["fragments"],
+                dedup_fingerprints=data.get("dedup_fingerprints", {}),
+                co_access_data=data.get("co_access_data", {}),
+                metadata=data.get("metadata", {}),
+                stats=data.get("stats", {}),
+            )
+        except (KeyError, TypeError):
+            return None
 
     def _prune_old_checkpoints(self) -> None:
         """Enforce retention for this instance, and reap abandoned peer checkpoints.
