@@ -224,7 +224,7 @@ def test_adaptive_pipeline_calls_each_frontend_once_per_selected_file(
         "build_verified_context",
         lambda *args, **kwargs: _context(path),
     )
-    counts = {"session": 0, "registry": 0, "scan": 0, "semantic": 0}
+    counts = {"session": 0, "registry": 0, "scan": 0, "semantic": 0, "query": 0}
     source_sha = hashlib.sha256(source.encode()).hexdigest()
     fake_session = SimpleNamespace(
         language="zig",
@@ -274,10 +274,16 @@ def test_adaptive_pipeline_calls_each_frontend_once_per_selected_file(
         assert kwargs["precomputed_syntax_scan"] is fake_scan
         return _semantic_document(path, source, "zig")
 
+    def build_query(session, **kwargs):
+        counts["query"] += 1
+        assert session is fake_session
+        return None
+
     monkeypatch.setattr(adaptive, "build_syntax_session", build_session)
     monkeypatch.setattr(adaptive, "extract_registry_facts", build_facts)
     monkeypatch.setattr(adaptive, "scan_syntax_session", build_scan)
     monkeypatch.setattr(adaptive, "build_universal_semantic_document", build_semantic)
+    monkeypatch.setattr(adaptive, "build_query_semantic_graph", build_query)
 
     payload = adaptive.build_adaptive_program_graph(
         tmp_path,
@@ -285,7 +291,9 @@ def test_adaptive_pipeline_calls_each_frontend_once_per_selected_file(
         "launch",
         index_digest="sha256:index",
     )
-    assert counts == {"session": 1, "registry": 1, "scan": 1, "semantic": 1}
+    assert counts == {
+        "session": 1, "registry": 1, "scan": 1, "semantic": 1, "query": 1,
+    }
     assert payload["analysis_contract"]["parser_work_ceiling"] == (
         "one-registry-pass-plus-one-raw-parse-per-selected-file"
     )
