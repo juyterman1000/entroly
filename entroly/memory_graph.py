@@ -180,6 +180,8 @@ class MemoryGraph:
         self._adj: dict[str, list[tuple[int, str]]] = defaultdict(list)
         # Memory→edges index
         self._memory_edges: dict[str, list[int]] = defaultdict(list)
+        # Memories replaced via supersede_memory(); hidden from traversal
+        self._superseded_memory_ids: set[str] = set()
 
         self._load()
 
@@ -260,6 +262,7 @@ class MemoryGraph:
         Returns the number of edges superseded. The edges remain in the graph
         for audit but are excluded from traversal by default.
         """
+        self._superseded_memory_ids.add(old_memory_id)
         count = 0
         for idx in self._memory_edges.get(old_memory_id, []):
             if not self._edges[idx].superseded:
@@ -328,6 +331,9 @@ class MemoryGraph:
             if node:
                 discovered_memories.update(node.memory_ids)
                 visited.add(entity)
+
+        if not include_superseded:
+            discovered_memories -= self._superseded_memory_ids
 
         memory_list = sorted(discovered_memories)[:max_results]
         entity_list = sorted(visited)
@@ -419,6 +425,8 @@ class MemoryGraph:
                         self._adj[edge.source_entity].append((idx, edge.target_entity))
                         self._adj[edge.target_entity].append((idx, edge.source_entity))
                         self._memory_edges[edge.memory_id].append(idx)
+                        if edge.superseded:
+                            self._superseded_memory_ids.add(edge.memory_id)
             except (json.JSONDecodeError, TypeError) as exc:
                 logger.warning("Failed to load memory graph edges: %s", exc)
 

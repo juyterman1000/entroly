@@ -243,6 +243,11 @@ class TestMemoryGraph:
             result = graph.traverse(["Alice"], max_hops=1, include_superseded=False)
             # mem_001's edges are superseded, so Acme should not be reachable
             assert "mem_002" in result.memory_ids
+            assert "mem_001" not in result.memory_ids
+            assert "mem_001" in graph.traverse(["Alice"], max_hops=1, include_superseded=True).memory_ids
+            graph.save()
+            reloaded = MemoryGraph(root=tmpdir)
+            assert "mem_001" not in reloaded.traverse(["Alice"], max_hops=1).memory_ids
             # Acme entity node still exists but edges are superseded
             acme_memories = graph.entity_memories("Acme")
             assert "mem_001" in acme_memories
