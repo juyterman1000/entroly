@@ -55,6 +55,15 @@ def _doctor_output(monkeypatch, capsys, launcher: Path) -> str:
         return _REAL_WHICH(name, *args, **kwargs)
 
     monkeypatch.setattr(cli.shutil, "which", which)
+    # The launcher's interpreter must find the package this test imported. Run
+    # from a second checkout (a git worktree, a CI cache) and that interpreter
+    # would otherwise find whichever copy is installed, and doctor would rightly
+    # call it a different installation.
+    package_root = str(Path(cli.__file__).resolve().parent.parent)
+    inherited = os.environ.get("PYTHONPATH")
+    monkeypatch.setenv(
+        "PYTHONPATH", package_root + (os.pathsep + inherited if inherited else "")
+    )
     cli.cmd_doctor(argparse.Namespace(json_output=False, port=21099))
     return capsys.readouterr().out
 
