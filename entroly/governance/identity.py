@@ -296,10 +296,11 @@ def resolve_identity(
             identity = AgentIdentity.anonymous()
             source = "parse_error"
 
-        # Verify token if key is available
+        # With a signing key configured, every claimed identity must carry a
+        # valid token; an unsigned one is treated like a forged one.
         key = os.environ.get(_IDENTITY_KEY_ENV, "")
-        if key and identity.identity_token:
-            if not verify_token(identity, key):
+        if key and source != "parse_error":
+            if not identity.identity_token or not verify_token(identity, key):
                 logger.warning(
                     "Agent identity token verification failed for %s; "
                     "falling back to anonymous",

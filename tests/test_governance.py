@@ -65,6 +65,29 @@ def test_agent_identity_anonymous():
     assert anon.has_scope("write:src/main.rs") is False
 
 
+def test_resolve_identity_rejects_unsigned_identity_when_key_is_set(monkeypatch):
+    import json
+
+    from entroly.governance.identity import resolve_identity
+
+    key = "operator-key"
+    monkeypatch.setenv("ENTROLY_IDENTITY_KEY", key)
+    monkeypatch.delenv("ENTROLY_AGENT_IDENTITY", raising=False)
+    bus = GovernanceEventBus()
+
+    signed = create_identity(agent_id="dev-9", scopes=["read", "write"], key=key)
+    assert resolve_identity(header_value=json.dumps(signed.to_dict()), bus=bus).agent_id == "dev-9"
+
+    unsigned = signed.to_dict()
+    unsigned.pop("identity_token", None)
+    resolved = resolve_identity(header_value=json.dumps(unsigned), bus=bus)
+    assert resolved.agent_id == "anonymous"
+    assert not resolved.has_scope("write")
+
+    unsigned["identity_token"] = ""
+    assert resolve_identity(header_value=json.dumps(unsigned), bus=bus).agent_id == "anonymous"
+
+
 def test_policy_allow_and_deny():
     policy = GovernancePolicy(
         id="policy-001",
