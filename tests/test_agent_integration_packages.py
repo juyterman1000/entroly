@@ -348,3 +348,38 @@ def test_bundle_installers_are_reversible_and_marker_gated() -> None:
         assert "backup" in script.lower()
         assert "disabled" in script.lower()
         assert "uninstall" in script.lower()
+
+
+def test_antigravity_skill_and_rule_name_real_mcp_tools(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("ENTROLY_DIR", str(tmp_path / "entroly"))
+    from entroly.server import create_mcp_server
+
+    server, _engine = create_mcp_server()
+    tools = server._tool_manager._tools
+    plugin = ROOT / ".agents" / "plugins" / "entroly"
+    texts = [
+        (plugin / "skills" / "entroly-context-control" / "SKILL.md").read_text(
+            encoding="utf-8"
+        ),
+        (plugin / "rules" / "entroly-context.md").read_text(encoding="utf-8"),
+    ]
+
+    named: set[str] = set()
+    keywords: set[str] = set()
+    for text in texts:
+        for span in re.findall(r"`([^`]+)`", text):
+            call = re.fullmatch(r"([a-z_]+)(?:\((.*)\))?", span)
+            if call:
+                named.add(call.group(1))
+                keywords.update(re.findall(r"(\w+)=", call.group(2) or ""))
+            elif re.fullmatch(r"\w+=\S+", span):
+                keywords.add(span.split("=", 1)[0])
+
+    assert "optimize_context" in named
+    assert sorted(named - set(tools)) == []
+    parameters = {
+        parameter
+        for name in named
+        for parameter in tools[name].parameters.get("properties", {})
+    }
+    assert sorted(keywords - parameters) == []
