@@ -656,7 +656,7 @@ fn comparative_verdict(context: &str, claim: &str) -> Option<(String, f64)> {
     if candidates.len() != 2 {
         return None;
     }
-    let clean_context = match context.to_lowercase().find("question:") {
+    let clean_context = match context.to_ascii_lowercase().find("question:") {
         Some(idx) => &context[..idx],
         None => context,
     };
@@ -816,7 +816,7 @@ fn is_list_or_table_row(segment: &str) -> bool {
 fn split_compound_claims(start: usize, segment: &str) -> Vec<(usize, String)> {
     let mut parts = Vec::new();
     for delimiter in ["; ", " and "] {
-        let lower = segment.to_lowercase();
+        let lower = segment.to_ascii_lowercase();
         let Some(idx) = lower.find(delimiter) else {
             continue;
         };
@@ -1282,7 +1282,10 @@ fn has_negation_before(text: &str, word: &str) -> bool {
     let Some(idx) = text.find(word) else {
         return false;
     };
-    let start = idx.saturating_sub(30);
+    let mut start = idx.saturating_sub(30);
+    while !text.is_char_boundary(start) {
+        start -= 1;
+    }
     let preceding = &text[start..idx];
     [
         "is not", "are not", "was not", "were not", "does not", "do not", "did not", "has not",
@@ -1471,7 +1474,7 @@ fn weighted_adequacy(
 }
 
 fn question_from_context(context: &str) -> String {
-    let lower = context.to_lowercase();
+    let lower = context.to_ascii_lowercase();
     if let Some(idx) = lower.find("question:") {
         context[idx + "question:".len()..].trim().to_string()
     } else {
@@ -1487,7 +1490,7 @@ fn candidate_entities(question: &str) -> Vec<String> {
     if let Some(idx) = tail.rfind(',') {
         tail = tail[idx + 1..].to_string();
     }
-    let lower = tail.to_lowercase();
+    let lower = tail.to_ascii_lowercase();
     for marker in [
         " first ",
         " more ",
@@ -1517,9 +1520,15 @@ fn numbers_near(context: &str, entity: &str, radius: usize) -> Vec<i32> {
     let mut start = 0usize;
     while let Some(rel_idx) = lower[start..].find(&key) {
         let idx = start + rel_idx;
-        let left = idx.saturating_sub(radius);
-        let right = (idx + entity.len() + radius).min(context.len());
-        let window = &context[left..right];
+        let mut left = idx.saturating_sub(radius);
+        while !lower.is_char_boundary(left) {
+            left -= 1;
+        }
+        let mut right = (idx + key.len() + radius).min(lower.len());
+        while !lower.is_char_boundary(right) {
+            right += 1;
+        }
+        let window = &lower[left..right];
         nums.extend(
             number_re()
                 .find_iter(window)
@@ -1601,6 +1610,63 @@ fn round4(value: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compound_split_uses_original_offsets_with_multibyte_text() {
+        let claims = extract_claims(
+            "\u{130}\u{130}\u{130}\u{130}\u{130}\u{130}\u{130}\u{130} Istanbul has 15 million people and Ankara has 5 million residents.",
+        );
+        let texts: Vec<&str> = claims.iter().map(|c| c.text.as_str()).collect();
+        assert!(
+            texts.iter().any(|t| t.starts_with("Ankara has 5 million")),
+            "{texts:?}"
+        );
+        assert!(texts.iter().all(|t| !t.ends_with("and Ank")), "{texts:?}");
+
+        // Must not panic when the shifted index lands inside a multibyte char.
+        extract_claims(
+            "\u{130}\u{130}\u{130} Istanbul has 15 people; \u{e9}Ankara has 5 residents.",
+        );
+    }
+
+    #[test]
+    fn question_and_numbers_near_handle_multibyte_context() {
+        let ctx =
+            "\u{130}\u{130}\u{130} notes. Question: Which was founded first, Paris or London?";
+        assert_eq!(
+            question_from_context(ctx),
+            "Which was founded first, Paris or London?"
+        );
+
+        let context = format!(
+            "{} Paris was founded in 300. London was founded in 50. Question: Which was founded first, Paris or London?",
+            "\u{e9}".repeat(200)
+        );
+        assert!(numbers_near(&context, "Paris", 260).contains(&300));
+        let payload = analyze_with_policy(
+            &context,
+            "Paris was founded first.",
+            "audit",
+            "",
+            WitnessConfig::default(),
+        );
+        assert_eq!(payload.witness.certificates.len(), 1);
+    }
+
+    #[test]
+    fn negation_window_handles_multibyte_prefix() {
+        let features = continuous_features(
+            "The server crashed",
+            &format!("{} server crashed", "\u{e9}".repeat(18)),
+            0.5,
+            None,
+        );
+        assert_eq!(features.negation_polarity, 1.0);
+        assert!(has_negation_before(
+            &format!("{} not crashed", "\u{e9}".repeat(20)),
+            "crashed"
+        ));
+    }
 
     #[test]
     fn grounded_and_strict_suppression() {
