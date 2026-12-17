@@ -54,9 +54,10 @@ def _source_exists(source: str, known_paths: set[str]) -> bool:
     so it must never guess.
     """
 
+    from .path_safety import strip_relative_prefix
     from .vault import _is_path_like
 
-    raw = source.split(":", 1)[0].replace("\\", "/").strip().lstrip("./")
+    raw = strip_relative_prefix(source.split(":", 1)[0].replace("\\", "/").strip())
     if not _is_path_like(raw):
         return True  # a sentinel such as `unknown`, not a file reference
     return raw in known_paths

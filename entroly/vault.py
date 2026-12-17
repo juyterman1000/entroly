@@ -38,7 +38,7 @@ from ntpath import splitdrive
 from pathlib import Path
 from typing import Any
 
-from .path_safety import resolve_file_within, resolve_output_within
+from .path_safety import resolve_file_within, resolve_output_within, strip_relative_prefix
 
 logger = logging.getLogger(__name__)
 
@@ -1059,7 +1059,7 @@ class VaultManager:
                 if not frontmatter or frontmatter.get("source_root"):
                     continue
                 sources = [
-                    _source_path(s).lstrip("./")
+                    strip_relative_prefix(_source_path(s))
                     for s in _extract_sources(content)
                 ]
                 sources = [s for s in sources if _is_path_like(s)]
@@ -1163,7 +1163,7 @@ class VaultManager:
                 # relative path that no file suffix can match, retracting a
                 # live belief, so an absolute source is checked as written.
                 return Path(path_text).exists()
-            raw = path_text.lstrip("./")
+            raw = strip_relative_prefix(path_text)
             if not _is_path_like(raw):
                 # `write_belief` substitutes the sentinel `unknown` when a
                 # belief carries no provenance, and callers pass bare labels

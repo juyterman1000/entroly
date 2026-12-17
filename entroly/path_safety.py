@@ -4,6 +4,21 @@ from __future__ import annotations
 from pathlib import Path
 
 
+def strip_relative_prefix(path: str) -> str:
+    """Drop leading ``./`` segments and slashes without touching dot-names.
+
+    ``str.lstrip("./")`` strips characters, so ``.github/ci.yml`` would lose
+    its leading dot; this only removes whole ``./`` and ``/`` prefixes.
+    """
+    while True:
+        if path.startswith("./"):
+            path = path[2:]
+        elif path.startswith("/"):
+            path = path[1:]
+        else:
+            return path
+
+
 def resolve_file_within(root: str | Path, candidate: str | Path) -> Path | None:
     """Return a resolved file path only when it remains inside ``root``."""
     root_path = Path(root).resolve()

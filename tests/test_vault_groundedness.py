@@ -72,6 +72,28 @@ def test_source_relative_to_the_compiled_dir_is_not_retracted(tmp_path):
     assert result["retracted_entities"] == []
 
 
+def test_dot_directory_sources_are_not_retracted_or_left_ambiguous(tmp_path):
+    """`.github/ci.yml` must not lose its leading dot before resolution."""
+
+    project, vault = _vault(tmp_path)
+    (project / ".github" / "workflows").mkdir(parents=True)
+    (project / ".github" / "workflows" / "ci.yml").write_text("on: push\n", encoding="utf-8")
+
+    vault.write_belief(
+        BeliefArtifact(entity="ci_pipeline", title="ci", body="CI runs on push.",
+                       sources=[".github/workflows/ci.yml:1"])
+    )
+    vault.write_belief(
+        BeliefArtifact(entity="lint", title="lint", body="Lint config.",
+                       sources=["./.github/workflows/ci.yml:1"])
+    )
+
+    assert vault.mark_beliefs_ungrounded([str(project)])["retracted_entities"] == []
+    backfill = vault.backfill_source_roots([str(project)])
+    assert sorted(backfill["backfilled_entities"]) == ["ci_pipeline", "lint"]
+    assert backfill["ambiguous_entities"] == []
+
+
 def test_belief_without_sources_is_never_retracted(tmp_path):
     """No sources means nothing to verify against, which is not evidence of death."""
 

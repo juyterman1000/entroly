@@ -29,6 +29,7 @@ from entroly.causal_attribution import (  # noqa: E402
     RetrievalSnapshot,
     RetrievedFragment,
     SnapshotStore,
+    _normalize_path,
     attribute,
     build_snapshot,
     causal_credit_enabled,
@@ -334,3 +335,9 @@ def test_passed_ids_partition_into_verified_and_unverified(repo: Path):
         f"missing={set(passed)-union}, extra={union-set(passed)}"
     )
     assert set(credit.verified_hits).isdisjoint(credit.unverified)
+
+
+def test_normalize_path_keeps_leading_dot_in_names():
+    assert _normalize_path(".github/workflows/ci.yml") == ".github/workflows/ci.yml"
+    assert _normalize_path("./.github/x.yml") == ".github/x.yml"
+    assert _normalize_path("././src\\a.py") == "src/a.py"

@@ -132,6 +132,27 @@ def test_source_recorded_relative_to_the_compiled_dir_is_still_grounded(tmp_path
     assert [row["entity"] for row in report["ungrounded"]] == []
 
 
+def test_dot_directory_source_is_grounded(tmp_path):
+    project = tmp_path / "project"
+    (project / ".github" / "workflows").mkdir(parents=True)
+    (project / ".github" / "workflows" / "ci.yml").write_text("on: push\n", encoding="utf-8")
+    (project / ".eslintrc.json").write_text("{}\n", encoding="utf-8")
+
+    vault = VaultManager(VaultConfig(base_path=str(project / ".entroly" / "vault")))
+    vault.write_belief(
+        BeliefArtifact(entity="ci", title="ci", body="CI workflow.",
+                       sources=[".github/workflows/ci.yml:1"])
+    )
+    vault.write_belief(
+        BeliefArtifact(entity="eslint", title="eslint", body="Lint config.",
+                       sources=["./.eslintrc.json:3"])
+    )
+
+    report = VaultHygiene(vault._base).scan()
+
+    assert [row["entity"] for row in report["ungrounded"]] == []
+
+
 def test_groundedness_is_reported_but_does_not_fail_the_health_verdict(tmp_path):
     """Groundedness depends on inferring a root the belief never recorded.
 
