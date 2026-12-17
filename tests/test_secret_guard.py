@@ -191,3 +191,11 @@ def test_redaction_time_is_linear_on_hostile_input(text):
     started = time.perf_counter()
     redact_secrets(text)
     assert time.perf_counter() - started < 2.0
+
+
+@pytest.mark.parametrize("kind", sorted(SECRETS))
+def test_redaction_is_idempotent(kind):
+    once, _ = redact_secrets(SECRETS[kind])
+    twice, summary = redact_secrets(once)
+    assert twice == once
+    assert summary.total == 0

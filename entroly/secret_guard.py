@@ -176,6 +176,8 @@ def redact_secrets(text: str) -> tuple[str, RedactionSummary]:
         # host:port@ is not a password; neither is user:pass@ or user:${PW}@.
         if value.rstrip("\\").isdigit() or _PLACEHOLDER.match(value) or any(c in value for c in "${}<>%"):
             return match.group(0)
+        if value.startswith("[REDACTED:"):
+            return match.group(0)  # already redacted; redaction is idempotent
         start, end = match.span(1)
         whole, base = match.group(0), match.start()
         return whole[: start - base] + bump("url_password") + whole[end - base:]
