@@ -340,6 +340,30 @@ class TestWriteGate:
         assert decision.commit is False
         assert decision.reason == "near_duplicate"
 
+    def test_other_agents_private_memory_is_not_a_duplicate(self):
+        from entroly.memory import MemoryOS
+        from entroly.write_gate import WriteGate
+        mem = MemoryOS(safety_policy="allow")
+        text = "Alice manages the backend team at Acme Corporation"
+        bob_id = mem.remember(text, agent_id="bob")
+        gate = WriteGate(mem)
+        gate.register_committed(bob_id, text)
+
+        assert gate.should_commit(text, agent_id="bob").reason == "near_duplicate"
+        decision = gate.should_commit(text, agent_id="alice")
+        assert decision.commit is True
+        assert decision.nearest_memory_id != bob_id
+
+    def test_shared_memory_is_still_a_duplicate_for_every_agent(self):
+        from entroly.memory import MemoryOS
+        from entroly.write_gate import WriteGate
+        mem = MemoryOS(safety_policy="allow")
+        text = "Alice manages the backend team at Acme Corporation"
+        mem.remember(text, agent_id="shared")
+        gate = WriteGate(mem)
+
+        assert gate.should_commit(text, agent_id="alice").reason == "near_duplicate"
+
     def test_admits_different_content(self):
         from entroly.memory import MemoryOS
         from entroly.write_gate import WriteGate
