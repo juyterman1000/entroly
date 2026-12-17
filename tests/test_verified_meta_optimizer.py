@@ -648,5 +648,6 @@ def test_operator_spec_rejects_non_positive_or_non_finite_step_sizes(eta_base, e
 
 
 def test_operator_spec_accepts_positive_step_sizes():
-    BregmanOperatorSpec(eta_base=0.8, eta_floor=0.28).validate()
-    BregmanOperatorSpec(eta_base=0.5, eta_floor=0.5).validate()
+    for eta_base, eta_floor in ((0.8, 0.28), (0.5, 0.5)):
+        spec = BregmanOperatorSpec(eta_base=eta_base, eta_floor=eta_floor)
+        assert spec.validate() is None
