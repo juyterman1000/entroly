@@ -168,3 +168,22 @@ def test_project_scoped_tuning_config_precedes_packaged_defaults(tmp_path, monke
     assert loaded_path == path
     assert cfg["weights"]["recency"] == 0.77
     assert resolve_tuning_kwargs(cfg)["weight_recency"] == 0.77
+
+
+def test_role_preset_semantic_weight_reaches_config(tmp_path, monkeypatch, capsys):
+    """`entroly role apply` must write weight keys the runtime loader reads."""
+    from types import SimpleNamespace
+
+    from entroly.cli import cmd_role
+
+    monkeypatch.setenv("ENTROLY_DIR", str(tmp_path / "state"))
+    monkeypatch.delenv("ENTROLY_TUNING_CONFIG", raising=False)
+
+    cmd_role(SimpleNamespace(preset="frontend"))
+    capsys.readouterr()
+
+    loaded = load_active_tuning_config()
+    assert loaded is not None
+    kw = resolve_tuning_kwargs(loaded[1])
+    assert kw["weight_semantic_sim"] == 0.30
+    assert kw["weight_frequency"] == 0.30
