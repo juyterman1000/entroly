@@ -744,6 +744,28 @@ def test_benchmark_verifies_frozen_evidence_before_latest_tokenizer_smoke() -> N
     )
 
 
+def test_benchmark_regression_guard_exit_code_survives_tee() -> None:
+    import yaml
+
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/benchmark.yml").read_text(encoding="utf-8")
+    )
+    steps = [
+        step
+        for job in workflow["jobs"].values()
+        for step in job.get("steps", [])
+        if step.get("name") == "Run competitive benchmark with regression guard"
+    ]
+    assert len(steps) == 1
+    step = steps[0]
+    assert "--check-regression" in step["run"]
+    assert "| tee" in step["run"]
+    # GitHub's default `bash -e {0}` has no pipefail, so tee's exit status
+    # would hide a regression; `set -o pipefail` keeps compare.py's.
+    assert step.get("shell") == "bash"
+    assert "set -o pipefail" in step["run"]
+
+
 def test_release_version_dispatch_input_is_validated_via_environment() -> None:
     text = (ROOT / ".github/workflows/sync-release-version.yml").read_text(
         encoding="utf-8"

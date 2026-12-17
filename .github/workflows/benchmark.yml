@@ -117,7 +117,9 @@ jobs:
           if-no-files-found: warn
 
       - name: Run competitive benchmark with regression guard
+        shell: bash
         run: |
+          set -o pipefail
           python bench/compare.py \
             --markdown bench_section.md \
             --check-regression \
