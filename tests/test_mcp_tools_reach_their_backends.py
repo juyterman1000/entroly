@@ -61,6 +61,26 @@ def test_learn_from_failures_runs(mcp, deep: bool) -> None:
     assert report.get("patterns") == [] or "patterns_found" in report, report
 
 
+@pytest.mark.parametrize("auto_apply", [False, True])
+def test_learn_from_failures_reports_mined_patterns(mcp, tmp_path, auto_apply: bool) -> None:
+    prism = tmp_path / "state" / "prism"
+    prism.mkdir(parents=True, exist_ok=True)
+    (prism / "feedback.jsonl").write_text(
+        "\n".join(json.dumps({"outcome": "negative", "entity": "auth.py", "error": f"boom {i}"}) for i in range(3)),
+        encoding="utf-8",
+    )
+
+    report = _call(mcp, "learn_from_failures", {"auto_apply": auto_apply})
+
+    assert report["patterns_found"] == 1, report
+    assert "auth.py" in report["report"]
+    if auto_apply:
+        assert report["corrections_applied"] == ["CLAUDE.md"]
+        assert "auth.py" in (tmp_path / "CLAUDE.md").read_text(encoding="utf-8")
+    else:
+        assert not (tmp_path / "CLAUDE.md").exists()
+
+
 def test_failure_mining_reads_only_the_sources_asked_for(tmp_path) -> None:
     from entroly.learn import FailureMiner
 

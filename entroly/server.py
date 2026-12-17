@@ -4959,7 +4959,7 @@ def create_mcp_server(
         auto_apply: bool = False,
     ) -> str:
         """Mine failure patterns from PRISM, vault, and evolution data. Optionally apply corrections."""
-        from .learn import FailureMiner, learning_report
+        from .learn import FailureMiner, apply_corrections, generate_corrections, learning_report
         sources = ["prism"]
         if deep:
             sources.extend(["vault", "evolution", "checkpoints"])
@@ -4967,17 +4967,17 @@ def create_mcp_server(
         patterns = miner.mine(sources=sources, min_occurrences=min_occurrences)
         if not patterns:
             return json.dumps({"patterns": [], "message": "No recurring failure patterns found"})
+        corrections = generate_corrections(patterns)
         if auto_apply:
-            corrections = miner.generate_corrections(patterns)
-            applied = miner.apply_corrections(corrections, dry_run=False)
+            applied = apply_corrections(corrections, dry_run=False)
             return json.dumps({
                 "patterns_found": len(patterns),
-                "corrections_applied": applied,
-                "report": learning_report(patterns),
+                "corrections_applied": [c.target_file for c in applied],
+                "report": learning_report(patterns, corrections),
             })
         return json.dumps({
             "patterns_found": len(patterns),
-            "report": learning_report(patterns),
+            "report": learning_report(patterns, corrections),
         })
 
     effective_allowed_tools = allowed_tools
