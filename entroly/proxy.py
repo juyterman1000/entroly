@@ -4790,22 +4790,31 @@ class PromptCompilerProxy:
         return "\n".join(parts)
 
     def _replace_response_text(self, content: dict[str, Any], new_text: str) -> bool:
-        """Replace the first assistant text slot while preserving provider shape."""
+        """Replace the assistant text slot while preserving provider shape.
+
+        ``new_text`` rewrites ``_extract_response_text``, which joins every
+        text slot, so it fits a response with exactly one text slot. With
+        several, nothing is rewritten and False is returned: putting the
+        joined text in one slot would duplicate text and keep the original
+        claims in the others.
+        """
+        slots: list[tuple[dict[str, Any], str]] = []
         for choice in content.get("choices", []):
             msg = choice.get("message", {})
             if isinstance(msg.get("content"), str):
-                msg["content"] = new_text
-                return True
+                slots.append((msg, "content"))
         for block in content.get("content", []):
             if isinstance(block, dict) and isinstance(block.get("text"), str):
-                block["text"] = new_text
-                return True
+                slots.append((block, "text"))
         for cand in content.get("candidates", []):
             for part in cand.get("content", {}).get("parts", []):
                 if isinstance(part.get("text"), str):
-                    part["text"] = new_text
-                return True
-        return False
+                    slots.append((part, "text"))
+        if len(slots) != 1:
+            return False
+        holder, key = slots[0]
+        holder[key] = new_text
+        return True
 
     def _build_recovery_context(
         self,

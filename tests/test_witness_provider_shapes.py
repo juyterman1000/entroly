@@ -84,6 +84,35 @@ def test_witness_gemini_non_streaming_shape() -> None:
     assert updated["candidates"][0]["content"]["parts"][0]["text"] != "Paris is the capital of Germany."
 
 
+def test_witness_gemini_rewrite_skips_function_call_part() -> None:
+    proxy = _proxy()
+    content = {"candidates": [{"content": {"parts": [
+        {"functionCall": {"name": "lookup", "args": {}}},
+        {"text": "Paris is the capital of Germany."},
+    ]}}]}
+
+    changed = proxy._replace_response_text(content, "[removed]")
+
+    parts = content["candidates"][0]["content"]["parts"]
+    assert changed is True
+    assert parts[0] == {"functionCall": {"name": "lookup", "args": {}}}
+    assert parts[1]["text"] == "[removed]"
+
+
+def test_witness_rewrite_with_several_text_slots_changes_nothing() -> None:
+    proxy = _proxy()
+    content = {"content": [
+        {"type": "text", "text": "Alpha."},
+        {"type": "tool_use", "id": "toolu_1", "name": "Read", "input": {}},
+        {"type": "text", "text": "Beta."},
+    ]}
+    original = json.loads(json.dumps(content))
+    rewritten = proxy._extract_response_text(content).replace("Beta.", "[removed]")
+
+    assert proxy._replace_response_text(content, rewritten) is False
+    assert content == original
+
+
 def test_witness_streaming_shapes_are_parseable_for_each_provider() -> None:
     proxy = _proxy()
     for provider in ("openai", "anthropic", "gemini"):
