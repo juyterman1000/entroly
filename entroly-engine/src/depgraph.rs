@@ -132,8 +132,13 @@ impl DepGraph {
         // Detect explicit imports first (strongest dependency type)
         let import_targets: HashSet<String> = Self::extract_import_targets(content);
 
-        // Extract identifiers from content
-        let identifiers = extract_identifiers(content);
+        // Extract identifiers from content, once per symbol (first occurrence
+        // order), so repeated uses of a symbol do not add duplicate edges.
+        let mut seen = HashSet::new();
+        let identifiers: Vec<String> = extract_identifiers(content)
+            .into_iter()
+            .filter(|ident| seen.insert(ident.clone()))
+            .collect();
 
         for ident in &identifiers {
             if let Some(defining_frag) = self.symbol_table.get(ident) {
@@ -1326,6 +1331,19 @@ helper()
         let first = r.edge_count();
         r.rebuild(&snapshot);
         assert_eq!(r.edge_count(), first, "rebuild must be idempotent");
+    }
+
+    #[test]
+    fn repeated_identifier_uses_add_one_edge_per_symbol() {
+        let mut g = DepGraph::new();
+        g.auto_link("lib", "def compute_tax_rate(x):\n    return x\n");
+        let mut caller = String::from("from lib.tax import compute_tax_rate\n");
+        for i in 0..30 {
+            caller.push_str(&format!("v{i} = compute_tax_rate({i})\n"));
+        }
+        g.auto_link("report", &caller);
+        assert_eq!(g.reverse_deps("lib"), vec!["report".to_string()]);
+        assert_eq!(g.edge_count(), 1);
     }
 
     #[test]
