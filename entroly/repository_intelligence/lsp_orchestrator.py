@@ -185,6 +185,12 @@ class _StderrReader(threading.Thread):
                 return
             self.digest.update(chunk)
             self.bytes_read += len(chunk)
+        # Keep draining past the hash cap; a full stderr pipe would block the server.
+        try:
+            while self.stream.read(4096):
+                pass
+        except (OSError, ValueError):
+            return
 
 
 def _workspace_path(root: Path, uri: object) -> str | None:
