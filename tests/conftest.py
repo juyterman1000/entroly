@@ -9,7 +9,9 @@ their own ``monkeypatch.setenv`` calls.
 
 from __future__ import annotations
 
+import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -18,6 +20,11 @@ import pytest
 def _isolated_home(tmp_path_factory, monkeypatch):
     home = tmp_path_factory.mktemp("home")
     state = home / ".entroly"
+    # Keep download caches (tree-sitter grammars, tokenizers) at the real
+    # location: they hold no Entroly state, and moving them with HOME makes
+    # every test re-download them, or fail when offline.
+    if not os.environ.get("XDG_CACHE_HOME"):
+        monkeypatch.setenv("XDG_CACHE_HOME", str(Path.home() / ".cache"))
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("ENTROLY_DIR", str(state))
