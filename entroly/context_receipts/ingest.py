@@ -259,6 +259,29 @@ class IgnoredFileCheckError(ValueError):
     """Git owns the directory but could not say which files it ignores."""
 
 
+def _enclosing_git_marker(root: Path) -> Path | None:
+    """Return the nearest repository ``.git`` at or above ``root``, without running git.
+
+    Asking git is the only way to learn its ignore rules, but git can refuse
+    (an unsafe-ownership check) or be missing. Looking for ``.git`` on disk tells
+    "this is a repository whose rules are unknown" apart from "no repository".
+    """
+    try:
+        start = root.resolve()
+    except OSError:
+        start = root.absolute()
+    for candidate in (start, *start.parents):
+        marker = candidate / ".git"
+        try:
+            if marker.is_dir() and (marker / "HEAD").is_file():
+                return marker  # a repository's own .git directory
+            if marker.is_file() and marker.read_text(encoding="utf-8", errors="replace").startswith("gitdir:"):
+                return marker  # a worktree or submodule pointing at its repository
+        except OSError:
+            return marker  # present but unreadable: treat it as a repository
+    return None
+
+
 def _git_ignored(root: Path, paths: list[Path]) -> set[Path]:
     """Return the members of ``paths`` that git ignores under ``root``.
 
@@ -270,6 +293,7 @@ def _git_ignored(root: Path, paths: list[Path]) -> set[Path]:
     """
     if not paths:
         return set()
+    owner = _enclosing_git_marker(root)
     try:
         probe = subprocess.run(
             ["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
@@ -278,10 +302,25 @@ def _git_ignored(root: Path, paths: list[Path]) -> set[Path]:
             timeout=10,
             check=False,
         )
-    except (OSError, subprocess.SubprocessError):
-        return set()  # git is not installed: there is no .gitignore to apply
+    except (OSError, subprocess.SubprocessError) as exc:
+        if owner is None:
+            return set()  # no repository and no git: there is no .gitignore to apply
+        # A repository is here, but git cannot run, so its ignore rules are unknown.
+        raise IgnoredFileCheckError(
+            f"{owner} marks a git repository, but git could not run to say which "
+            f"files under {root} are ignored: {exc}"
+        ) from exc
     if probe.returncode != 0 or probe.stdout.strip() != "true":
-        return set()
+        if owner is None:
+            return set()
+        # Git refused a repository it can see (for example "dubious ownership"),
+        # which is not the same as "no repository": read nothing rather than
+        # everything the .gitignore would have kept out.
+        detail = (probe.stderr or "").strip().splitlines()
+        raise IgnoredFileCheckError(
+            f"{owner} marks a git repository, but git would not report which files "
+            f"under {root} are ignored" + (f": {detail[0]}" if detail else "")
+        )
     payload = b"\0".join(os.fsencode(str(p.resolve())) for p in paths) + b"\0"
     try:
         result = subprocess.run(

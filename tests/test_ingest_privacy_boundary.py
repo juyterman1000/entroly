@@ -101,6 +101,40 @@ def test_git_failure_inside_a_repository_reads_nothing(tmp_path, monkeypatch):
         read_documents_from_path(root)
 
 
+@pytest.mark.parametrize("failure", ["refused", "missing"])
+def test_repository_git_cannot_read_stops_the_walk(tmp_path, monkeypatch, failure):
+    # A .git on disk means ignore rules exist. When git refuses the repository
+    # (its "dubious ownership" check exits 128) or is not installed, those rules
+    # are unknown, so the walk must stop rather than index ignored files.
+    root = _project(tmp_path)
+    (root / ".git").mkdir()
+    (root / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+
+    def broken_git(cmd, *args, **kwargs):
+        if failure == "missing":
+            raise FileNotFoundError(2, "No such file or directory", "git")
+        return subprocess.CompletedProcess(
+            cmd, 128, "", "fatal: detected dubious ownership in repository"
+        )
+
+    monkeypatch.setattr(ingest_module.subprocess, "run", broken_git)
+    with pytest.raises(IgnoredFileCheckError, match="git repository"):
+        read_documents_from_path(root)
+
+
+def test_folder_without_a_repository_is_read_when_git_is_missing(tmp_path, monkeypatch):
+    root = tmp_path / "plain"
+    root.mkdir()
+    (root / "app.py").write_text("def retry_loop():\n    return 1\n", encoding="utf-8")
+
+    def missing_git(cmd, *args, **kwargs):
+        raise FileNotFoundError(2, "No such file or directory", "git")
+
+    monkeypatch.setattr(ingest_module, "_enclosing_git_marker", lambda _root: None)
+    monkeypatch.setattr(ingest_module.subprocess, "run", missing_git)
+    assert [Path(p).name for p, _ in read_documents_from_path(root)] == ["app.py"]
+
+
 @needs_git
 def test_store_ignores_itself_and_is_private(tmp_path, monkeypatch):
     root = _project(tmp_path)
@@ -116,3 +150,12 @@ def test_store_ignores_itself_and_is_private(tmp_path, monkeypatch):
     if os.name == "posix":
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
         assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+
+
+def test_a_bare_dot_git_folder_is_not_a_repository(tmp_path):
+    # An empty .git folder (a fixture, a half-deleted clone) is not a repository
+    # to git either, so no .gitignore applies and the folder is read as usual.
+    root = tmp_path / "plain"
+    (root / ".git").mkdir(parents=True)
+    (root / "app.py").write_text("def retry_loop():\n    return 1\n", encoding="utf-8")
+    assert [Path(p).name for p, _ in read_documents_from_path(root)] == ["app.py"]
