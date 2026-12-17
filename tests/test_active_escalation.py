@@ -228,7 +228,7 @@ def _escalating_proxy():
     proxy._escalation_mode = "active"
 
     def _flag_for_escalation(*_args, **_kwargs):
-        proxy._cascade_last = {"would_escalate": True, "fused_risk": 0.9}
+        return {"would_escalate": True, "fused_risk": 0.9}
 
     proxy._run_post_response_verification = _flag_for_escalation
     return proxy
@@ -317,3 +317,41 @@ class TestProxyEscalationLadder:
             target, mult = ladder[model]
             assert target in aliases and target != model
             assert mult > 1.0
+
+
+class TestEscalationUsesItsOwnVerdict:
+    """A request must not escalate on another request's cascade verdict."""
+
+    def test_stale_shared_verdict_does_not_escalate(self, monkeypatch):
+        import json
+
+        import httpx
+
+        import entroly.escalation as escalation
+
+        proxy = _escalating_proxy()
+        del proxy._run_post_response_verification  # use the real cascade
+        models = []
+
+        def respond(request):
+            models.append(json.loads(request.content)["model"])
+            chunk = {"choices": [{"index": 0, "delta": {
+                "content": "Paris Berlin Tokyo 1999 answer"}}]}
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode(),
+            )
+
+        _run_buffered(proxy, {"model": "gpt-4o-mini", "messages": []}, respond)
+        assert models == ["gpt-4o-mini", "gpt-4o"]
+        assert proxy._cascade_last["would_escalate"]
+
+        def _cascade_fails(*_args, **_kwargs):
+            raise RuntimeError("cascade failure")
+
+        monkeypatch.setattr(escalation, "should_escalate", _cascade_fails)
+        models.clear()
+        _run_buffered(proxy, {"model": "gpt-3.5-turbo", "messages": []}, respond)
+
+        assert models == ["gpt-3.5-turbo"], "escalated on the previous request's verdict"

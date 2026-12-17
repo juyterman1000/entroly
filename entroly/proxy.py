@@ -4199,8 +4199,10 @@ class PromptCompilerProxy:
                 logger.debug("OutcomeBridge verification outcome failed: %s", e)
         witness_id = self._store_witness_certificate(result, rewrite)
 
-        # P0+P2: Post-response ECE + conformal cascade (buffered path)
-        self._run_post_response_verification(
+        # P0+P2: Post-response ECE + conformal cascade (buffered path).
+        # Escalation uses this response's own decision, never the shared
+        # `_cascade_last`, which other requests overwrite.
+        cascade = self._run_post_response_verification(
             response_text, witness_context, result,
         )
 
@@ -4216,8 +4218,8 @@ class PromptCompilerProxy:
         escalation_attempted = False
         if (
             self._escalation_mode == "active"
-            and self._cascade_last
-            and self._cascade_last.get("would_escalate")
+            and cascade
+            and cascade.get("would_escalate")
             and not body.get("_entroly_escalation_depth", 0)
         ):
             original_model = str(body.get("model", ""))
@@ -4240,8 +4242,8 @@ class PromptCompilerProxy:
                         "entity_gap=%.3f, cost_mult=%.1fx)",
                         original_model,
                         escalated_model,
-                        self._cascade_last.get("fused_risk", 0),
-                        self._cascade_last.get("entity_gap", 0),
+                        cascade.get("fused_risk", 0),
+                        cascade.get("entity_gap", 0),
                         cost_mult,
                     )
 
@@ -4281,7 +4283,7 @@ class PromptCompilerProxy:
                                 self._escalation_last = {
                                     "from": original_model,
                                     "to": escalated_model,
-                                    "fused_risk": self._cascade_last.get(
+                                    "fused_risk": cascade.get(
                                         "fused_risk", 0
                                     ),
                                     "cost_multiplier": cost_mult,
@@ -5119,7 +5121,7 @@ class PromptCompilerProxy:
         response_text: str,
         witness_context: str,
         witness_result: Any,
-    ) -> None:
+    ) -> dict[str, Any] | None:
         """P0+P2: Post-response ECE + conformal cascade verification.
 
         Called after WITNESS has already analyzed the response. This:
@@ -5129,6 +5131,8 @@ class PromptCompilerProxy:
 
         Never blocks the response — this is post-response telemetry.
         Fail-open: any error here is logged and swallowed.
+
+        Returns this response's cascade decision, or None when none was made.
         """
         # ── P0: ECE on real response text ──
         ece_signal = None
@@ -5157,6 +5161,7 @@ class PromptCompilerProxy:
         #   fused_risk = 0.05*witness + 0.05*ece + 0.80*entity_gap + 0.10*spectral
         # Weights from grid search on HaluEval-QA calibration (n=4000),
         # validated on test split (n=16000): AUROC 0.9003.
+        cascade_decision: dict[str, Any] | None = None
         if witness_result is not None:
             try:
                 witness_risk = 1.0 - float(witness_result.summary_score)
@@ -5244,6 +5249,7 @@ class PromptCompilerProxy:
                 )
             except Exception:
                 pass  # Cascade failure = no telemetry, never blocks
+        return cascade_decision
 
     def _store_witness_certificate(self, result: Any, rewrite: Any) -> str:
         raw = f"{time.time_ns()}:{result.summary_score}:{len(result.certificates)}:{rewrite.mode}"
