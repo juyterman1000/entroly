@@ -307,3 +307,36 @@ def test_parser_backed_non_python_rename_preserves_syntax(
     )
     assert result["files"][0]["syntax_validation"] == "verified-tree-sitter"
     assert "perform" in (tmp_path / path).read_text(encoding="utf-8")
+
+
+def test_headless_safe_delete_deletes_the_right_bytes_after_a_form_feed(
+    tmp_path: Path,
+) -> None:
+    _write(
+        tmp_path,
+        "module.py",
+        '"""m"""\n\x0c\ndef keep():\n    pass\n\n\ndef gone():\n    return 2\n',
+    )
+    service = RepositoryIntelligenceService(tmp_path)
+    summary = service.summary()
+    assert service._index is not None
+    plan = build_verified_safe_delete_plan(
+        tmp_path,
+        service._index,
+        "gone",
+        index_digest=str(summary["index_digest"]),
+    )
+    assert plan["safe_to_apply"] is True
+    assert plan["changes"][0]["old_identifier"].startswith("def gone():")
+    apply_verified_refactor_plan(
+        tmp_path,
+        service._index,
+        plan,
+        index_digest=str(summary["index_digest"]),
+        expected_plan_sha256=plan["receipt"]["plan_sha256"],
+        acknowledge_incomplete=True,
+    )
+    text = (tmp_path / "module.py").read_text(encoding="utf-8")
+    assert "gone" not in text
+    assert "return 2" not in text
+    assert "def keep():\n    pass\n" in text

@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Mapping
 
-from .models import RepositoryIndex, Symbol
+from .models import RepositoryIndex, Symbol, python_line_offsets
 
 VERIFIED_ROUTES_SCHEMA_VERSION = "entroly.verified-http-routes.v1"
 
@@ -96,12 +96,12 @@ def _keyword(call: ast.Call, name: str) -> ast.AST | None:
 
 
 def _node_bytes(text: str, node: ast.AST) -> tuple[int, int]:
-    lines = text.splitlines(keepends=True)
+    offsets = python_line_offsets(text)
     line = max(1, int(getattr(node, "lineno", 1)))
     end_line = max(line, int(getattr(node, "end_lineno", line)))
-    start = sum(len(item.encode("utf-8")) for item in lines[: line - 1])
+    start = offsets[min(line - 1, len(offsets) - 1)]
     start += int(getattr(node, "col_offset", 0))
-    end = sum(len(item.encode("utf-8")) for item in lines[: end_line - 1])
+    end = offsets[min(end_line - 1, len(offsets) - 1)]
     end += int(getattr(node, "end_col_offset", getattr(node, "col_offset", 0)))
     return start, max(start, end)
 

@@ -108,3 +108,22 @@ def test_program_graph_refuses_ambiguous_symbol_and_stale_source(tmp_path: Path)
     assert stale["resolution"] == "stale-index"
     assert stale["nodes"] == []
     assert verify_program_graph_commitment(stale)
+
+
+def test_program_graph_spans_follow_ast_lines_past_a_form_feed(tmp_path: Path) -> None:
+    source = (
+        "def total(a):\n"
+        "    # note\x0c page break\n"
+        "    result = a + 1\n"
+        "    return result\n"
+    )
+    _write(tmp_path, "calc.py", source)
+    payload = _build(tmp_path, "total")
+    raw = source.encode("utf-8")
+    spans = {
+        raw[node["start_byte"]:node["end_byte"]]
+        for node in payload["nodes"]
+        if "start_byte" in node
+    }
+    assert b"result = a + 1" in spans
+    assert b"return result" in spans

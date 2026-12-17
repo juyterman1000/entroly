@@ -143,3 +143,40 @@ def test_interprocedural_flow_refuses_ambiguity_staleness_and_tampering(
     tampered = copy.deepcopy(ambiguous)
     tampered["resolution"] = "resolved"
     assert not verify_interprocedural_flow_commitment(tampered)
+
+
+def test_interprocedural_flow_evidence_follows_ast_lines_past_a_form_feed(
+    tmp_path: Path,
+) -> None:
+    _write(
+        tmp_path,
+        "normalize.py",
+        "# page\x0cbreak\n"
+        "def normalize(value, limit=10):\n"
+        "    if value > limit:\n"
+        "        return limit\n"
+        "    return value\n",
+    )
+    _write(
+        tmp_path,
+        "pipeline.py",
+        "from normalize import normalize\n"
+        "\x0c\n"
+        "def process(raw):\n"
+        "    cleaned = normalize(raw, limit=5)\n"
+        "    return cleaned\n",
+    )
+    index = build_repository_index(tmp_path)
+    payload = build_verified_interprocedural_flow(
+        tmp_path,
+        index,
+        "process",
+        index_digest="test-index",
+    )
+    texts = {(node["path"], node["text"]) for node in payload["flow_nodes"]}
+    assert ("pipeline.py", "normalize(raw, limit=5)") in texts
+    assert ("pipeline.py", "cleaned") in texts
+    assert ("normalize.py", "value") in texts
+    for node in payload["flow_nodes"]:
+        raw = (tmp_path / node["path"]).read_bytes()
+        assert raw[node["start_byte"]:node["end_byte"]].decode("utf-8") == node["text"]
