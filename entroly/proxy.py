@@ -4223,10 +4223,15 @@ class PromptCompilerProxy:
             if ladder_entry:
                 escalated_model, cost_mult = ladder_entry
                 try:
-                    # Build escalated request: same body, stronger model
-                    escalated_body = dict(body)
+                    # Build escalated request: same body, stronger model.
+                    # Internal `_entroly_*` keys are never sent upstream:
+                    # providers reject unknown top-level parameters. This
+                    # request is not re-escalated, so no depth marker is needed.
+                    escalated_body = {
+                        k: v for k, v in body.items()
+                        if not str(k).startswith("_entroly_")
+                    }
                     escalated_body["model"] = escalated_model
-                    escalated_body["_entroly_escalation_depth"] = 1
 
                     logger.info(
                         "ESCALATING: %s → %s (fused_risk=%.3f, "
