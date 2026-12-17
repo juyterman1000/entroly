@@ -69,7 +69,8 @@ class EntrolyASGIMiddleware:
         async def replay() -> dict[str, Any]:
             nonlocal delivered
             if delivered:
-                return {"type": "http.request", "body": b"", "more_body": False}
+                # Hand later receives to the server so the app can see http.disconnect.
+                return await receive()
             delivered = True
             return {"type": "http.request", "body": rendered, "more_body": False}
 
