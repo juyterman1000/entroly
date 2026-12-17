@@ -447,6 +447,14 @@ def test_python_executor_rejects_resource_heavy_expressions():
     assert executor.execute("'x' * 1000000").succeeded is False
 
 
+def test_python_executor_bounds_nested_power_results():
+    executor = PythonExecutor()
+    assert executor.execute("((9**999)**999)**999").succeeded is False
+    assert executor.execute("pow(pow(pow(9, 999), 999), 999)").succeeded is False
+    assert executor.execute("(1+0.05)**2").succeeded is True
+    assert executor.execute("(9**9)**9").result == str((9**9) ** 9)
+
+
 def test_sympy_executor_rejects_dynamic_python():
     executor = SymPyExecutor()
     if not executor.available:
