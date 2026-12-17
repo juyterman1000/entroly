@@ -302,9 +302,45 @@ impl ComplianceGate {
 
 impl ComplianceGate {
     fn append_audit(&mut self, entry: AuditEntry) {
+        if self.audit_capacity == 0 {
+            return;
+        }
         if self.audit_log.len() >= self.audit_capacity {
             self.audit_log.remove(0); // ring-style eviction (oldest first)
         }
         self.audit_log.push(entry);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(sender_id: u64) -> AuditEntry {
+        AuditEntry {
+            timestamp_ns: 0,
+            sender_id,
+            receiver_id: 2,
+            decision: "allowed",
+            pii_types: vec![],
+        }
+    }
+
+    #[test]
+    fn zero_audit_capacity_does_not_panic_and_keeps_nothing() {
+        let mut gate = ComplianceGate::new(true, true, 100.0, 0);
+        gate.append_audit(entry(1));
+        gate.append_audit(entry(1));
+        assert!(gate.audit_log.is_empty());
+    }
+
+    #[test]
+    fn audit_log_evicts_oldest_at_capacity() {
+        let mut gate = ComplianceGate::new(true, true, 100.0, 2);
+        for sender in 1..=3 {
+            gate.append_audit(entry(sender));
+        }
+        let senders: Vec<u64> = gate.audit_log.iter().map(|e| e.sender_id).collect();
+        assert_eq!(senders, vec![2, 3]);
     }
 }
