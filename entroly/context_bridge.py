@@ -520,7 +520,7 @@ class AgentContext:
         self.token_budget = token_budget
 
         # Initialize Entroly engine
-        self._config = config or EntrolyConfig(quality=quality)
+        self._config = config or EntrolyConfig()
         self._config.default_token_budget = token_budget
         self._engine = EntrolyEngine(config=self._config)
 
