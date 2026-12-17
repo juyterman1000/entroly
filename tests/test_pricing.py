@@ -46,6 +46,32 @@ def test_longest_prefix_no_eating():
     assert vt.estimate_cost(1000, "gpt-4o-2024-08-06") == pytest.approx(0.0025)
 
 
+@pytest.mark.parametrize("model", ["gpt-4.1", "gpt-4.1-mini", "gpt-4.5-preview"])
+def test_prefix_must_end_at_a_separator(model, monkeypatch, tmp_path):
+    # `gpt-4` must not price gpt-4.1 / gpt-4.5 at the $30/M GPT-4 card.
+    monkeypatch.setenv("ENTROLY_PRICING_FILE", str(tmp_path / "missing.json"))
+    vt.reset_pricing_cache()
+    assert not vt._has_priced_model(model)
+    assert vt.estimate_cost(1000, model) == pytest.approx(vt._DEFAULT_PRICING["input"])
+    assert vt.routing_delta_usd(model, "gpt-4o-mini", 1_000_000) == 0.0
+    # Dated and suffixed ids of a catalog model still match it.
+    assert vt.estimate_cost(1000, "gpt-4-0613") == pytest.approx(0.03)
+    assert vt.estimate_cost(1000, "claude-sonnet-4.6") == pytest.approx(0.003)
+
+
+def test_gemini_flash_input_rates_match_bundled_google_table(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    monkeypatch.setenv("ENTROLY_PRICING_FILE", str(tmp_path / "missing.json"))
+    vt.reset_pricing_cache()
+    table = json.loads(
+        (Path(vt.__file__).parent / "data" / "google_pricing.json").read_text("utf-8")
+    )["models"]
+    for model in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+        per_million = float(table[f"gemini:{model}"]["input_per_million"])
+        assert vt.estimate_cost(1_000_000, model) == pytest.approx(per_million)
+
+
 def test_alias_maps_to_canonical_rate():
     assert vt.estimate_cost(1000, "claude-3-opus") == pytest.approx(0.015)
 

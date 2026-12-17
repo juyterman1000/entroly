@@ -25,6 +25,7 @@ import json
 import logging
 import math
 import os
+import re
 import tempfile
 import threading
 import time
@@ -86,7 +87,11 @@ _MODEL_PRICING: dict[str, dict[str, float]] = {
     "claude-3-5-haiku": {"input": 0.0008, "output": 0.004},
     # Google
     "gemini-2.5-pro": {"input": 0.00125, "output": 0.005},
-    "gemini-2.5-flash": {"input": 0.000075, "output": 0.0003},
+    # Input rates for the 2.5 Flash rows match entroly/data/google_pricing.json.
+    # That table has no output column; Flash-Lite's output is billed at its
+    # input rate here (estimate_cost's fallback) rather than guessed.
+    "gemini-2.5-flash": {"input": 0.0003, "output": 0.0003},
+    "gemini-2.5-flash-lite": {"input": 0.0001},
     "gemini-2.0-flash": {"input": 0.0001, "output": 0.0004},
     "gemini-1.5-pro": {"input": 0.00125, "output": 0.005},
     "gemini-1.5-flash": {"input": 0.000075, "output": 0.0003},
@@ -196,7 +201,22 @@ def _normalise_model(model: str) -> str:
         if normalized.startswith(alias):
             normalized = canonical + normalized[len(alias):]
             break
+    if normalized.startswith("claude-"):
+        # Routers spell versions with dots (claude-sonnet-4.6); the catalog
+        # uses hyphens (claude-sonnet-4-6).
+        normalized = re.sub(r"(?<=\d)\.(?=\d)", "-", normalized)
     return normalized
+
+
+def _prefix_matches(normalized: str, prefix: str) -> bool:
+    """``prefix`` names ``normalized`` or a dated/suffixed variant of it.
+
+    The prefix must end at a separator, so ``gpt-4`` does not price
+    ``gpt-4.1`` or ``gpt-4.5-preview`` at the GPT-4 rate.
+    """
+    if normalized == prefix:
+        return True
+    return normalized.startswith(prefix) and normalized[len(prefix)] in "-@:"
 
 
 def _has_priced_model(model: str) -> bool:
@@ -206,7 +226,7 @@ def _has_priced_model(model: str) -> bool:
     pricing = _pricing()
     normalized = _normalise_model(model)
     return any(
-        normalized.startswith(prefix)
+        _prefix_matches(normalized, prefix)
         for prefix in pricing.get("models", {})
     )
 
@@ -254,7 +274,7 @@ def estimate_cost(tokens_saved: int, model: str = "", kind: str = "input") -> fl
         m = _normalise_model(model)
         # Longest prefix wins.
         for prefix in sorted(pricing["models"].keys(), key=len, reverse=True):
-            if m.startswith(prefix):
+            if _prefix_matches(m, prefix):
                 rates = pricing["models"][prefix]
                 matched = True
                 break
