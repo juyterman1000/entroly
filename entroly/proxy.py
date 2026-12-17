@@ -6773,6 +6773,10 @@ async def _witness_feedback_route(request: Request) -> JSONResponse:
         if isinstance(feedback, list):
             feedback.append({"verdict": verdict, "note": note, "ts": time.time()})
         proxy._witness_feedback[verdict] += 1
+        witness_flagged = any(
+            isinstance(cert, dict) and cert.get("label") != "grounded"
+            for cert in payload.get("certificates", [])
+        )
     if body.get("train") and body.get("context") and body.get("output"):
         try:
             from .witness_training import WitnessTrainingStore
@@ -6784,7 +6788,9 @@ async def _witness_feedback_route(request: Request) -> JSONResponse:
             train_label = {
                 "false_positive": "false_positive",
                 "false_negative": "false_negative",
-                "correct": "witness_correct",
+                # The witness was right: the response was hallucinated only
+                # if the stored certificate flagged it.
+                "correct": "hallucinated" if witness_flagged else "safe",
                 "ignored": "",
             }.get(verdict, "")
             if train_label:

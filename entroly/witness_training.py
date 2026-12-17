@@ -41,7 +41,6 @@ HALU_LABELS = {
     "tests_failed",
     "command_failed",
     "false_negative",
-    "witness_correct",
 }
 
 
