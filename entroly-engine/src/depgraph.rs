@@ -308,11 +308,13 @@ impl DepGraph {
             else if trimmed.starts_with("import ") {
                 if let Some(brace_start) = trimmed.find('{') {
                     if let Some(brace_end) = trimmed.find('}') {
-                        let inner = &trimmed[brace_start + 1..brace_end];
-                        for name in inner.split(',') {
-                            let clean = name.trim().split(" as ").next().unwrap_or("").trim();
-                            if !clean.is_empty() {
-                                targets.insert(clean.to_string());
+                        if brace_start < brace_end {
+                            let inner = &trimmed[brace_start + 1..brace_end];
+                            for name in inner.split(',') {
+                                let clean = name.trim().split(" as ").next().unwrap_or("").trim();
+                                if !clean.is_empty() {
+                                    targets.insert(clean.to_string());
+                                }
                             }
                         }
                     }
@@ -1324,6 +1326,13 @@ helper()
         let first = r.edge_count();
         r.rebuild(&snapshot);
         assert_eq!(r.edge_count(), first, "rebuild must be idempotent");
+    }
+
+    #[test]
+    fn js_import_with_closing_brace_before_opening_brace_does_not_panic() {
+        DepGraph::extract_import_targets("import a from './b' // fixes }{ edge\n");
+        let mut g = DepGraph::new();
+        g.auto_link("x", "import a from './b' // fixes }{ edge\n");
     }
 
     #[test]
