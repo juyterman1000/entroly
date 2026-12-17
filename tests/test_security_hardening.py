@@ -374,7 +374,7 @@ def test_daemon_startup_index_restores_cwd_after_failure(tmp_path, monkeypatch):
     repo.mkdir()
     monkeypatch.chdir(start)
 
-    def fail_index(_engine):
+    def fail_index(_engine, _project_dir=None):
         raise RuntimeError("index failure")
 
     monkeypatch.setattr("entroly.auto_index.auto_index", fail_index)
@@ -384,6 +384,46 @@ def test_daemon_startup_index_restores_cwd_after_failure(tmp_path, monkeypatch):
     daemon._engine = SimpleNamespace(optimize_context=lambda **_kwargs: None)
     daemon._index_repos()
 
+    assert Path.cwd() == start
+
+
+def test_daemon_concurrent_reindex_never_changes_process_cwd(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    start = tmp_path / "start"
+    start.mkdir()
+    repo_a = tmp_path / "rA"
+    repo_a.mkdir()
+    repo_b = tmp_path / "rB"
+    repo_b.mkdir()
+    monkeypatch.chdir(start)
+
+    seen = []
+
+    def record_index(_engine, project_dir=None, force=False, **_kwargs):
+        seen.append((project_dir, os.getcwd()))
+        time.sleep(0.1)
+        return {}
+
+    monkeypatch.setattr("entroly.auto_index.auto_index", record_index)
+    daemon = EntrolyDaemon.__new__(EntrolyDaemon)
+    daemon.state = SimpleNamespace(
+        repos=[SimpleNamespace(path=str(repo_a)), SimpleNamespace(path=str(repo_b))]
+    )
+    daemon._engine = object()
+    threads = [
+        threading.Thread(target=daemon.reindex_repo, args=(str(repo),))
+        for repo in (repo_a, repo_b)
+    ]
+    threads[0].start()
+    time.sleep(0.03)
+    threads[1].start()
+    for thread in threads:
+        thread.join()
+
+    assert sorted(project_dir for project_dir, _cwd in seen) == [str(repo_a), str(repo_b)]
+    assert {cwd for _project_dir, cwd in seen} == {str(start)}
     assert Path.cwd() == start
 
 
