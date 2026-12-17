@@ -38,6 +38,8 @@ class CompressionResult:
     data: bytes | None = None
     text: str | None = None  # OCR text if extracted
     data_uri: str | None = None
+    original_width: int = 0
+    original_height: int = 0
 
 
 def _has_pillow() -> bool:
@@ -147,6 +149,8 @@ def compress_image(
         data=compressed_data,
         text=extracted_text,
         data_uri=data_uri,
+        original_width=orig_w,
+        original_height=orig_h,
     )
 
 

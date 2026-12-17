@@ -4929,6 +4929,8 @@ def create_mcp_server(
         extract_text: bool = False,
     ) -> str:
         """Compress an image for vision model input, with optional OCR text extraction."""
+        from dataclasses import asdict
+
         from .image_compress import compress_image as _compress, estimate_vision_tokens
         try:
             result = _compress(
@@ -4937,12 +4939,14 @@ def create_mcp_server(
                 quality=quality,
                 extract_text=extract_text,
             )
-            orig_tokens = estimate_vision_tokens(result["original_width"], result["original_height"])
-            new_tokens = estimate_vision_tokens(result["width"], result["height"])
-            result["original_vision_tokens"] = orig_tokens
-            result["vision_tokens"] = new_tokens
-            result["token_savings"] = orig_tokens - new_tokens
-            return json.dumps(result, indent=2)
+            payload = asdict(result)
+            payload.pop("data", None)
+            orig_tokens = estimate_vision_tokens(result.original_width, result.original_height)
+            new_tokens = estimate_vision_tokens(result.width, result.height)
+            payload["original_vision_tokens"] = orig_tokens
+            payload["vision_tokens"] = new_tokens
+            payload["token_savings"] = orig_tokens - new_tokens
+            return json.dumps(payload, indent=2)
         except Exception as e:
             return json.dumps({"error": str(e)})
 
