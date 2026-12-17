@@ -86,6 +86,13 @@ explicit store path, and `ENTROLY_DIR`. Some defaults live under `~/.entroly/`;
 checkpoint creation can fall back to an OS temporary directory. Deleting the
 current project's `.entroly/` is not complete erasure.
 
+When `entroly ingest` walks a directory, it skips files that the project's
+`.gitignore` excludes, as well as conventional credential files (`.env*`,
+`*.pem`, `*.key`, `id_rsa` and similar). If git cannot report which files are
+ignored, it stops instead of reading them. A file named explicitly on the
+command line is still indexed. The project's `.entroly/` directory writes its
+own `.gitignore`, so receipts and indexes stay out of commits.
+
 Recovery data is **not encrypted by Entroly**. Exact recovery retains input;
 a secret detector cannot guarantee that stored originals contain no secrets.
 Keep artifacts as private as their source and inspect them before sharing.

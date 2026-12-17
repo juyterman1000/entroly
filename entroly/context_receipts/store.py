@@ -54,9 +54,25 @@ def latest_pointer_path(start: str | Path | None = None) -> Path:
     return resolve_store(start) / "latest_receipt.txt"
 
 
+def _keep_out_of_git(directory: Path) -> None:
+    """Make the enclosing ``.entroly`` directory ignore itself in git.
+
+    Receipts, indexes and recovery bundles hold source text. Without this, a
+    project that only ever ran `entroly ingest` showed `.entroly/` as untracked
+    and the next `git add -A` committed copies of the indexed files.
+    """
+    from entroly.project_footprint import mark_local_state_dir
+
+    for candidate in (directory, *directory.parents):
+        if candidate.name == ".entroly":
+            mark_local_state_dir(candidate)
+            return
+
+
 def ensure_store(path: Path | None = None) -> Path:
     path = resolve_store() if path is None else Path(path)
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _keep_out_of_git(path)
     return path
 
 
@@ -79,6 +95,7 @@ def write_text(path: str | Path, text: str) -> Path:
     """
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _keep_out_of_git(target.parent)
     if target.is_symlink():
         raise ValueError("refusing to overwrite a symlinked receipt artifact")
     descriptor, name = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)

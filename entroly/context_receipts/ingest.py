@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePath
 
@@ -253,8 +254,87 @@ def _is_supported_document_path(path: Path) -> bool:
     )
 
 
+# Files that hold credentials by convention. They are never indexed from a
+# directory walk, whether or not a .gitignore names them: an index stores the
+# full text of every chunk, so indexing one copies the secret into
+# `.entroly/receipts`.
+SECRET_FILENAMES = frozenset({
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+    "id_dsa",
+    "id_ecdsa",
+    "id_ed25519",
+    "id_rsa",
+})
+SECRET_SUFFIXES = (".key", ".p12", ".pem", ".pfx")
+
+
+def _is_secret_filename(name: str) -> bool:
+    lowered = name.lower()
+    return (
+        lowered in SECRET_FILENAMES
+        or lowered == ".env"
+        or lowered.startswith(".env.")
+        or lowered.endswith(SECRET_SUFFIXES)
+    )
+
+
+class IgnoredFileCheckError(ValueError):
+    """Git owns the directory but could not say which files it ignores."""
+
+
+def _git_ignored(root: Path, paths: list[Path]) -> set[Path]:
+    """Return the members of ``paths`` that git ignores under ``root``.
+
+    A directory walk used to index every supported file, including files the
+    project's .gitignore keeps out of history -- a `secrets/prod.py` was copied
+    verbatim into `.entroly/receipts/index.json`. Outside a repository nothing
+    is ignored. Inside one, a git failure raises rather than indexing
+    everything, because the safe default is to read less, not more.
+    """
+    if not paths:
+        return set()
+    try:
+        probe = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return set()  # git is not installed: there is no .gitignore to apply
+    if probe.returncode != 0 or probe.stdout.strip() != "true":
+        return set()
+    payload = b"\0".join(os.fsencode(str(p.resolve())) for p in paths) + b"\0"
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "check-ignore", "-z", "--stdin"],
+            input=payload,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise IgnoredFileCheckError(
+            f"could not ask git which files under {root} are ignored: {exc}"
+        ) from exc
+    if result.returncode not in (0, 1):  # 1: nothing is ignored
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        raise IgnoredFileCheckError(
+            f"could not ask git which files under {root} are ignored: {detail}"
+        )
+    return {
+        Path(os.fsdecode(entry)).resolve()
+        for entry in result.stdout.split(b"\0")
+        if entry
+    }
+
+
 def _discover_supported_paths(root: Path) -> list[Path]:
     if root.is_file():
+        # Naming one file is an explicit request; honor it.
         return [root] if _is_supported_document_path(root) else []
 
     paths: list[Path] = []
@@ -262,10 +342,13 @@ def _discover_supported_paths(root: Path) -> list[Path]:
         dirnames[:] = sorted(d for d in dirnames if not _is_skipped_directory(d))
         current_path = Path(current_root)
         for filename in sorted(filenames):
+            if _is_secret_filename(filename):
+                continue
             candidate = current_path / filename
             if _is_supported_document_path(candidate):
                 paths.append(candidate)
-    return paths
+    ignored = _git_ignored(root, paths)
+    return [p for p in paths if p.resolve() not in ignored]
 
 
 def supported_documents_hint() -> str:
