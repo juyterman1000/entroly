@@ -214,6 +214,58 @@ def test_read_guard_tools(tool, tool_input, guarded):
     assert (_guard(payload) is not None) is guarded
 
 
+def _bash(command: object, host: str = "codex") -> bool:
+    payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}}
+    return _guard(payload, host) is not None
+
+
+# Codex turns every match into a hard deny, so a command that only names a
+# credential file (writes it, leaves it out, mentions it in a message) must pass.
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo .env >> .gitignore",
+        "cp .env.example .env",
+        'git commit -m "remove leaked credentials"',
+        "grep -rn TODO --exclude=.env .",
+        "openssl genrsa -out server.key 2048",
+        "touch .env",
+        "rm -f id_rsa",
+        "chmod 600 ~/.ssh/id_rsa",
+        "printf 'KEY=x\\n' > .env",
+        "rg TODO -g '!.env'",
+        "curl -o server.pem https://example.com/ca",
+        "echo done >&2 && ls",
+        ["bash", "-lc", "echo .env >> .gitignore"],
+        ["git", "commit", "-m", "rotate credentials"],
+    ],
+)
+def test_read_guard_lets_commands_that_do_not_read_credentials_through(command):
+    assert not _bash(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cp .env .env.bak",
+        "openssl rsa -in server.key -noout",
+        "cat < .env",
+        "FOO=1 sudo cat .npmrc",
+        "bash -c 'cat .env'",
+        'docker exec app sh -c "cat .env"',
+        'cat "my dir/.env"',
+        "git diff .env",
+        "source .env",
+        "x=1; cat .env",
+        "cat $(echo .env)",
+        "cat <<EOF\n.env\nEOF",
+        ["bash", "-lc", "cat .env | head"],
+    ],
+)
+def test_read_guard_still_stops_commands_that_read_credentials(command):
+    assert _bash(command)
+
+
 def test_read_guard_opt_out_and_bad_input_stay_silent():
     assert _guard(_read("/p/.env"), env={"ENTROLY_ALLOW_CREDENTIAL_READS": "1"}) is None
     assert _guard("not json") is None
