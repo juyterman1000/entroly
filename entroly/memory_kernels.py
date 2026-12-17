@@ -21,7 +21,9 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Deque, Iterable
 
-from .memory import MemoryOS
+from .memory import _INJECTION_PATTERNS, MemoryOS
+
+_INJECTION_KINDS = frozenset(kind for kind, _pattern, _severity in _INJECTION_PATTERNS)
 
 
 def _fnv1a64(data: bytes) -> int:
@@ -151,7 +153,7 @@ class ComplianceKernel:
     def check_message(self, sender_id: int, receiver_id: int, content: str) -> dict[str, object]:
         findings = MemoryOS(default_budget=1).scan_safety(content).findings
         pii_types = sorted({f.kind for f in findings})
-        if self.injection_blocking and any(f.kind == "prompt_injection" for f in findings):
+        if self.injection_blocking and any(f.kind in _INJECTION_KINDS for f in findings):
             self.total_blocked_injection += 1
             self._append_audit(sender_id, receiver_id, "injection_blocked", pii_types)
             return {"allowed": False, "reason": "injection_detected", "pii_types": pii_types}
