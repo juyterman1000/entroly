@@ -1200,7 +1200,7 @@ fn marginal_density_selection_plan(
     closure_cache: &HashMap<String, (Vec<String>, Vec<String>)>,
     positive_scores: &HashMap<String, f64>,
     token_budget: usize,
-) -> SelectionPlan {
+) -> Option<SelectionPlan> {
     let mut selected_ids = Vec::<String>::new();
     let mut selected_set = HashSet::<String>::new();
     let mut selected_roots = HashSet::<String>::new();
@@ -1303,6 +1303,9 @@ fn marginal_density_selection_plan(
         closure_cache,
         positive_scores,
     };
+    // Replaying the roots in rank order re-runs the redundancy check against a
+    // different partial selection, so it can reject a root the greedy kept.
+    // The caller then falls back to the rank-order plan.
     materialize_selection_plan(
         &selected_roots,
         positive_roots,
@@ -1311,7 +1314,6 @@ fn marginal_density_selection_plan(
         "marginal_density_atomic_greedy",
         false,
     )
-    .expect("marginal-density greedy plan must remain feasible")
 }
 
 fn fractional_relaxed_upper_bound(
@@ -1461,10 +1463,11 @@ fn select_context(
             &positive_scores,
             token_budget,
         );
-        let selected = if selection_plan_is_better(&density_plan, &rank_plan) {
-            density_plan
-        } else {
-            rank_plan.clone()
+        let selected = match density_plan {
+            Some(density_plan) if selection_plan_is_better(&density_plan, &rank_plan) => {
+                density_plan
+            }
+            _ => rank_plan.clone(),
         };
         SelectionPlan {
             selected_ids: selected.selected_ids,
@@ -2383,6 +2386,38 @@ mod tests {
             resolved: true,
             warning: None,
         }
+    }
+
+    #[test]
+    fn marginal_density_replay_conflict_falls_back_to_rank_plan() {
+        let definition = "\"Widget Thing\" means lorem ipsum dolor amet consectetur adipiscing elit sed tempor incididunt labore magna aliqua";
+        let mut documents = vec![
+            ("aa/def.md".to_string(), format!("{definition}\n")),
+            ("bb/dup.md".to_string(), format!("{definition} zebra\n")),
+            (
+                "cc/main.md".to_string(),
+                format!(
+                    "zebra quokka the widget thing is used here {}\n",
+                    (0..10)
+                        .map(|i| format!("w{i}"))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                ),
+            ),
+        ];
+        for i in 0..13 {
+            documents.push((
+                format!("dd/f{i}.md"),
+                format!("quokka uniq{i}a uniq{i}b uniq{i}c\n"),
+            ));
+        }
+        let index = ingest_documents(documents, 360, 32);
+        let receipt = build_receipt(&index, "zebra quokka", 100_000).expect("receipt");
+        assert!(!receipt.selected_context.is_empty());
+        assert!(receipt
+            .selected_context
+            .iter()
+            .any(|chunk| chunk.source_path == "cc/main.md"));
     }
 
     #[test]
