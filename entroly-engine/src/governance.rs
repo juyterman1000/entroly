@@ -286,6 +286,10 @@ impl AgentIdentity {
         if self.payload.scopes.contains("admin") {
             return true;
         }
+        let Some(scope) = normalize_scope(scope) else {
+            return false;
+        };
+        let scope = scope.as_str();
         if self.payload.scopes.contains(scope) {
             return true;
         }
@@ -297,7 +301,7 @@ impl AgentIdentity {
         // path-prefix check
         for s in &self.payload.scopes {
             let (s_action, _, s_path) = partition_scope(s);
-            if s_action == action && !s_path.is_empty() && path.starts_with(s_path) {
+            if s_action == action && !s_path.is_empty() && scope_path_covers(s_path, path) {
                 return true;
             }
         }
@@ -387,9 +391,16 @@ impl GovernancePolicy {
     }
 
     /// Check if a resource path is denied by this policy.
+    ///
+    /// Paths are normalised first (empty and `.` segments dropped); a path
+    /// with a `..` segment is always denied.
     pub fn path_is_denied(&self, path: &str) -> bool {
-        let lower = path.to_lowercase();
+        let Some(normalized) = normalize_policy_path(path) else {
+            return true;
+        };
+        let lower = normalized.to_lowercase();
         for prefix in &self.denied_path_prefixes {
+            let prefix = normalize_policy_path(prefix).unwrap_or_else(|| prefix.clone());
             if lower.starts_with(&prefix.to_lowercase()) {
                 return true;
             }
@@ -407,6 +418,10 @@ impl GovernancePolicy {
         if self.allowed_scopes.contains("admin") {
             return true;
         }
+        let Some(scope) = normalize_scope(scope) else {
+            return false;
+        };
+        let scope = scope.as_str();
         if self.allowed_scopes.contains(scope) {
             return true;
         }
@@ -416,7 +431,7 @@ impl GovernancePolicy {
         }
         for allowed in &self.allowed_scopes {
             let (a_action, _, a_path) = partition_scope(allowed);
-            if a_action == action && !a_path.is_empty() && path.starts_with(a_path) {
+            if a_action == action && !a_path.is_empty() && scope_path_covers(a_path, path) {
                 return true;
             }
         }
@@ -1243,6 +1258,53 @@ fn partition_scope(scope: &str) -> (&str, &str, &str) {
     }
 }
 
+/// Normalise a resource or scope path before prefix checks: drop empty and
+/// `.` segments, keeping a leading and a trailing `/`. Returns `None` when any
+/// segment (split on `/` or `\`) is `..`, since such a path could escape the
+/// prefix it is checked against.
+fn normalize_policy_path(path: &str) -> Option<String> {
+    if path.is_empty() {
+        return Some(String::new());
+    }
+    if path.split(['/', '\\']).any(|segment| segment == "..") {
+        return None;
+    }
+    let mut out = path
+        .split('/')
+        .filter(|segment| !segment.is_empty() && *segment != ".")
+        .collect::<Vec<_>>()
+        .join("/");
+    if out.is_empty() {
+        return Some(if path.starts_with('/') { "/" } else { "." }.to_string());
+    }
+    if path.starts_with('/') {
+        out.insert(0, '/');
+    }
+    if path.ends_with('/') {
+        out.push('/');
+    }
+    Some(out)
+}
+
+/// Normalise the path part of an `action:path` scope.
+fn normalize_scope(scope: &str) -> Option<String> {
+    let (action, sep, path) = partition_scope(scope);
+    if path.is_empty() {
+        return Some(scope.to_string());
+    }
+    normalize_policy_path(path).map(|path| format!("{action}{sep}{path}"))
+}
+
+/// Whether a granted scope path covers a (normalised) requested path. A
+/// granted `./` (normalised to `.`) covers every relative path.
+fn scope_path_covers(granted: &str, requested: &str) -> bool {
+    match normalize_policy_path(granted) {
+        Some(granted) if granted == "." => !requested.starts_with('/'),
+        Some(granted) => requested.starts_with(&granted),
+        None => false,
+    }
+}
+
 /// Validate a scope string: must match `action` or `action:path`.
 fn validate_scope(scope: &str) -> Result<(), GovernanceError> {
     const VALID_ACTIONS: &[&str] = &["read", "write", "execute", "deploy", "admin", "review", "approve"];
@@ -1401,6 +1463,32 @@ mod tests {
             let eval = evaluate_policy(&identity, "read", resource, RiskLevel::Low, &policy);
             assert!(!eval.allowed, "{resource} should be denied");
         }
+    }
+
+    #[test]
+    fn dot_segments_cannot_bypass_scopes_or_deny_list() {
+        let identity = make_identity("claude-code", &["write:src/"]);
+        let mut policy = developer_policy();
+        policy.allowed_scopes = BTreeSet::from(["write:src/".into()]);
+        policy.denied_path_prefixes = vec!["secrets/".into()];
+        let check = |scope: &str, resource: &str| {
+            evaluate_policy(&identity, scope, resource, RiskLevel::Low, &policy).allowed
+        };
+        assert!(check("write:src/a.py", "src/a.py"));
+        assert!(check("write:./src/a.py", "./src/a.py"));
+        assert!(!check("write:secrets/k", "secrets/k"));
+        assert!(!check("write:src/../secrets/k", "src/../secrets/k"));
+        assert!(!check("write:src/a.py", "./secrets/k"));
+        assert!(!check("write:src/a.py", "src/../secrets/k"));
+        assert!(!check("write:src/../secrets/k", ""));
+        assert!(!identity.has_scope("write:src/../secrets/k"));
+        assert!(!policy.scope_is_allowed("write:src/../secrets/k"));
+        assert!(policy.path_is_denied("src\\..\\secrets\\k"));
+        assert!(policy.path_is_denied("secrets//k"));
+        assert!(!policy.path_is_denied("src/secrets/k"));
+        let root = make_identity("claude-code", &["write:./"]);
+        assert!(root.has_scope("write:./src/a.py"));
+        assert!(root.has_scope("write:src/a.py"));
     }
 
     #[test]
