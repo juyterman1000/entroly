@@ -268,11 +268,13 @@ class WorkContextSnapshotStore:
             try:
                 if os.name == "posix":
                     os.fchmod(fd, 0o600)
-                with os.fdopen(fd, "wb", closefd=True) as handle:
+                handle = os.fdopen(fd, "wb", closefd=True)
+                # The file object owns the descriptor now; never close it twice.
+                fd = -1
+                with handle:
                     handle.write(raw)
                     handle.flush()
                     os.fsync(handle.fileno())
-                fd = -1
                 if target.exists() or target.is_symlink():
                     existing = self._read_path_unlocked(target, digest)
                     if self._canonical_bytes(existing) != raw:
