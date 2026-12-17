@@ -19,6 +19,30 @@ from entroly.context_receipts.ingest import read_documents_from_path
 from entroly.secret_guard import is_secret_filename, redact_secrets
 
 CANARY = "SECRETCANARY"
+
+
+def _files_holding(root: Path, needle: str, skip: Path | None = None) -> list[str]:
+    """Files under root whose bytes -- decompressed when gzip or zlib -- hold needle.
+
+    Persisted indexes are gzip files, which a plain text scan cannot see into.
+    """
+    import gzip
+    import zlib
+
+    found = []
+    for path in root.rglob("*"):
+        if not path.is_file() or (skip is not None and skip in path.parents):
+            continue
+        data = path.read_bytes()
+        blobs = [data]
+        for decode in (gzip.decompress, zlib.decompress):
+            try:
+                blobs.append(decode(data))
+            except Exception:
+                pass
+        if any(needle.encode() in blob for blob in blobs):
+            found.append(str(path.relative_to(root)))
+    return found
 SECRETS = {
     "anthropic_key": 'K = "sk-ant-api03-' + CANARY + 'abcdefghijklmnopqrstuvwxyz0123"',
     "openai_key": 'K = "sk-proj-' + CANARY + 'abcdefghijklmnopqrstuvwxyz0123456789"',
@@ -147,9 +171,7 @@ def test_prompt_hook_never_injects_secrets(tmp_path, monkeypatch):
         state_dir=tmp_path / "state",
     )
     assert CANARY not in out["hookSpecificOutput"]["additionalContext"]
-    for path in tmp_path.rglob("*"):
-        if path.is_file() and path.parent.name != "proj":
-            assert CANARY not in path.read_text(encoding="utf-8", errors="ignore"), path
+    assert _files_holding(tmp_path, CANARY, skip=root) == []
 
 
 @pytest.mark.parametrize(
@@ -199,3 +221,116 @@ def test_redaction_is_idempotent(kind):
     twice, summary = redact_secrets(once)
     assert twice == once
     assert summary.total == 0
+
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "npm_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8",
+        "glpat-" + "SECRETCANARYabcdefghij12",
+        "sk_live_" + "SECRETCANARY12345678",
+        "xai-" + "SECRETCANARY" + "a" * 30,
+        "gsk_" + "SECRETCANARY" + "b" * 30,
+        "AGE-SECRET-KEY-1" + "Q" * 58,
+        "hooks.slack.com/services/T000/B000/" + "SECRETCANARYxyz",
+    ],
+)
+def test_additional_provider_formats(token):
+    redacted, summary = redact_secrets(f'value = "{token}"\n')
+    assert summary.total >= 1
+    assert token not in redacted
+
+
+def test_authorization_headers_and_connection_strings():
+    text = (
+        'headers = {"Authorization": "Bearer SECRETCANARYabc123def456"}\n'
+        "conn = DefaultEndpointsProtocol=https;AccountName=x;AccountKey="
+        + "A" * 20 + "SECRETCANARY" + "B" * 56 + "==;\n"
+        'doc = "use a Bearer token in the header"\n'
+    )
+    redacted, summary = redact_secrets(text)
+    assert CANARY not in redacted
+    assert "use a Bearer token in the header" in redacted
+    assert dict(summary.counts) == {"authorization_header": 1, "azure_account_key": 1}
+
+
+def test_crlf_env_lines_are_redacted():
+    redacted, _ = redact_secrets("DB_PASSWORD=Sup3rS3cretValue\r\nOTHER=1\r\n")
+    assert redacted == "DB_PASSWORD=[REDACTED:credential_literal]\r\nOTHER=1\r\n"
+
+
+def test_redact_files_in_place_keeps_mode_and_untouched_files(tmp_path):
+    from entroly.secret_guard import redact_files_in_place
+
+    leaky = tmp_path / "beliefs" / "client.md"
+    clean = tmp_path / "beliefs" / "other.md"
+    leaky.parent.mkdir()
+    leaky.write_text(SECRETS["anthropic_key"] + "\n", encoding="utf-8")
+    clean.write_text("def retry(limit=5)\n", encoding="utf-8")
+    leaky.chmod(0o640)
+    before = clean.stat().st_mtime_ns
+    assert redact_files_in_place(tmp_path / "beliefs") == 1
+    assert CANARY not in leaky.read_text(encoding="utf-8")
+    assert (leaky.stat().st_mode & 0o777) == 0o640
+    assert clean.stat().st_mtime_ns == before
+
+
+def test_python_belief_compiler_never_writes_secrets(tmp_path):
+    from entroly.belief_compiler import BeliefCompiler
+    from entroly.vault import VaultConfig, VaultManager
+
+    project = tmp_path / "proj"
+    project.mkdir()
+    (project / "client.py").write_text(
+        'def connect(api_key="sk-ant-api03-' + CANARY + 'abcdefghijklmnop0123"):\n'
+        '    """Open a connection."""\n    return api_key\n',
+        encoding="utf-8",
+    )
+    (project / ".env").write_text("TOKEN=" + CANARY + "xyz12345\n", encoding="utf-8")
+    vault = VaultManager(VaultConfig(base_path=str(tmp_path / "vault")))
+    BeliefCompiler(vault).compile_directory(str(project), 50)
+    assert _files_holding(tmp_path / "vault", CANARY) == []
+
+
+def test_select_refuses_an_index_built_before_redaction(tmp_path, monkeypatch, capsys):
+    import argparse
+    import json
+
+    from entroly.cli import cmd_select
+
+    index = tmp_path / "index.json"
+    index.write_text(json.dumps({"schema_version": "1", "documents": [], "chunks": []}), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    args = argparse.Namespace(
+        docs=None, index=str(index), query="anything", budget=100, python=True,
+        receipt=None, report=None, chunk_tokens=360, overlap_tokens=32,
+    )
+    assert cmd_select(args) == 1
+    assert "before Entroly redacted secrets" in capsys.readouterr().err
+
+
+def test_an_index_persisted_before_the_guard_is_purged_on_upgrade(tmp_path, monkeypatch):
+    """Upgrade path: a hook index written by unguarded code is rewritten, not served."""
+    pytest.importorskip("entroly_core")
+    import entroly.secret_guard as guard
+    from entroly.agent_activation import run_hook
+
+    root = _project(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("ENTROLY_NO_DOCKER", "1")
+    payload = {
+        "transcript_path": str(tmp_path / "t.jsonl"),
+        "cwd": str(root),
+        "hook_event_name": "UserPromptSubmit",
+        "prompt": "where is the api key and retry limit configured?",
+    }
+    with monkeypatch.context() as old_code:
+        old_code.setattr(guard, "redact_secrets", lambda text: (text, guard.RedactionSummary()))
+        old_code.setattr(guard, "is_secret_filename", lambda name: False)
+        run_hook({**payload, "session_id": "before"}, host="claude", state_dir=tmp_path / "state")
+    assert _files_holding(tmp_path / "home", CANARY), "setup: unguarded run should persist the secret"
+
+    out = run_hook({**payload, "session_id": "after"}, host="claude", state_dir=tmp_path / "state")
+    assert CANARY not in out["hookSpecificOutput"]["additionalContext"]
+    assert _files_holding(tmp_path / "home", CANARY) == []

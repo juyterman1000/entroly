@@ -12,6 +12,19 @@
           }
         ]
       }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/scripts/entroly-read-guard.mjs\" --host codex",
+            "timeout": 10,
+            "statusMessage": "Checking for credential-file reads"
+          }
+        ]
+      }
     ]
   }
 }

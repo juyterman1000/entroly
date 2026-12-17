@@ -98,11 +98,24 @@ feeds the MCP server and the prompt hook, credential values are replaced with
 `[REDACTED:<kind>]`. That covers known key formats (Anthropic, OpenAI, AWS,
 GitHub, GitLab, Slack, Stripe, Google, Hugging Face, JWTs and private-key
 blocks), passwords in URLs, and quoted or `.env`-style values assigned to names
-ending in `password`, `secret`, `token`, `api_key` and similar. Redaction is
-pattern matching: a secret in a format it does not recognise can pass, so keep
-credentials out of source files. It applies only to what Entroly reads and
-hands to agents; an agent can still open a file itself with its own tools.
-Recovery of a redacted span returns the redacted text.
+ending in `password`, `secret`, `token`, `api_key` and similar. The same rules apply to the belief
+summaries Entroly compiles into the vault, and to the Node runtime that the
+agent plugins use. Redaction is pattern matching: a secret in a format it does
+not recognise can pass, so keep credentials out of source files. Recovery of a
+redacted span returns the redacted text.
+
+An index or summary written by an earlier version may hold credentials. The
+prompt hook and the MCP server rebuild theirs the first time they run after an
+upgrade. `entroly select` refuses a Context Receipt index built before
+redaction and asks you to run `entroly ingest` again; receipts written earlier
+stay in `.entroly/receipts` until you delete them.
+
+The Claude Code and Codex plugins also guard an agent's own reads. Before the
+agent opens one of the credential files above with a read, search or shell
+command, Claude Code asks you to approve it and Codex blocks it, because Codex
+cannot ask yet. Set `ENTROLY_ALLOW_CREDENTIAL_READS=1` to turn the guard off.
+The guard sees file names in tool arguments only: a repository-wide search
+that matches inside such a file is not caught.
 
 Recovery data is **not encrypted by Entroly**. Exact recovery retains input;
 a secret detector cannot guarantee that stored originals contain no secrets.

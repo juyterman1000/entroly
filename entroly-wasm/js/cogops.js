@@ -11,6 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('crypto');
 const { VaultManager, parseFrontmatter, extractSources, extractBody, safeFilename, nowISO, SOURCE_EXTS } = require('./vault');
+const { isSecretFilename, redactSecrets } = require('./secret_guard');
 
 // ── Intent Classification ───────────────────────────────────────────
 
@@ -213,7 +214,9 @@ class BeliefCompiler {
       try {
         const safePath = resolveFileWithin(directory, fp);
         if (!safePath) continue;
-        const content = fs.readFileSync(safePath, 'utf-8');
+        if (isSecretFilename(fp)) continue;
+        // Signatures and docstrings become vault beliefs agents read.
+        const content = redactSecrets(fs.readFileSync(safePath, 'utf-8')).text;
         const ext = path.extname(fp).slice(1);
         const entities = extractEntities(content, ext);
         const relPath = path.relative(directory, fp).replace(/\\/g, '/');
@@ -478,7 +481,7 @@ function compileDocs(vault, directory, maxFiles = 50) {
       try {
         const safePath = resolveFileWithin(root, full);
         if (!safePath) continue;
-        const content = fs.readFileSync(safePath, 'utf-8');
+        const content = redactSecrets(fs.readFileSync(safePath, 'utf-8')).text;
         const entity = `doc/${e.name.replace(/\.md$/i, '').toLowerCase()}`;
         vault.writeBelief({
           claim_id: randomUUID(),

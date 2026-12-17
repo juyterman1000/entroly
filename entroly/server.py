@@ -3450,7 +3450,13 @@ def create_mcp_server(
             return _project_path_error(directory)
         target = str(target_path)
         if _COGOPS_RUST:
-            return json.dumps(_cogops.compile_beliefs(target, max_files), indent=2)
+            compiled = _cogops.compile_beliefs(target, max_files)
+            # The native compiler reads sources and writes beliefs itself, so
+            # its output is redacted after the fact; see secret_guard.
+            from .secret_guard import redact_files_in_place
+
+            redact_files_in_place(os.path.join(_vault_base, "beliefs"))
+            return json.dumps(compiled, indent=2)
         result = _py_compiler.compile_directory(target, max_files)
         return json.dumps({
             "status": "compiled", "files_processed": result.files_processed,

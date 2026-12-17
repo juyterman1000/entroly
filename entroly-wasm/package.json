@@ -21,6 +21,7 @@
     "js/server.js",
     "js/config.js",
     "js/auto_index.js",
+    "js/secret_guard.js",
     "js/checkpoint.js",
     "js/autotune.js",
     "js/vault.js",
