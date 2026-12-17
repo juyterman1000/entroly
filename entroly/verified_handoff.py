@@ -212,7 +212,7 @@ def handoff(
     if analyzer is None:
         analyzer = WitnessAnalyzer(use_stave=True)
 
-    result = analyzer.analyze(output, evidence)
+    result = analyzer.analyze(evidence, output)
     verified_claims: list[VerifiedClaim] = []
     blocked_texts: list[str] = []
 
@@ -221,10 +221,10 @@ def handoff(
             cert.label == "unsupported" and mode == "strict"
         )
         claim = VerifiedClaim(
-            text=cert.claim if hasattr(cert, "claim") else str(cert),
+            text=cert.claim_text,
             label=cert.label,
             confidence=1.0 - cert.risk,
-            evidence_snippet=cert.proof_steps[0].evidence[:120] if cert.proof_steps else "",
+            evidence_snippet=cert.proof_path[0].evidence[:120] if cert.proof_path else "",
             passed=not is_blocked,
             blocked=is_blocked,
         )

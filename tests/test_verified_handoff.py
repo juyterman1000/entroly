@@ -10,24 +10,24 @@ from entroly.verified_handoff import chain_handoff, handoff, receive
 
 @dataclass
 class _Cert:
-    claim: str
+    claim_text: str
     label: str
     risk: float = 0.1
-    proof_steps: list[object] | None = None
+    proof_path: list[object] | None = None
 
 
 class _Analyzer:
     def __init__(self, certificates: list[_Cert] | None = None):
         self.certificates = certificates or [
             _Cert(
-                claim="auth uses bcrypt",
+                claim_text="auth uses bcrypt",
                 label="grounded",
-                proof_steps=[SimpleNamespace(evidence="auth.py uses bcrypt")],
+                proof_path=[SimpleNamespace(evidence="auth.py uses bcrypt")],
             )
         ]
 
-    def analyze(self, output: str, evidence: str):
-        del output, evidence
+    def analyze(self, context: str, output: str):
+        del context, output
         return SimpleNamespace(certificates=self.certificates, summary_score=0.9)
 
 
@@ -92,3 +92,20 @@ def test_chain_handoff_produces_independently_sealed_bundles():
     assert bundles[1].upstream_bundle_ids == [bundles[0].bundle_id]
     assert receive(bundles[0])
     assert receive(bundles[1])
+
+
+def test_handoff_with_real_witness_blocks_contradicted_output_claim():
+    from entroly.witness import WitnessAnalyzer
+
+    evidence = "The auth module uses bcrypt to hash passwords. Tokens are signed JWTs with a 15 minute expiry."
+    output = (
+        "The auth module stores passwords in plaintext using MD5. "
+        "The service was written in 1997 by Acme Corporation in Berlin."
+    )
+    bundle = handoff(output, evidence, analyzer=WitnessAnalyzer(use_stave=False))
+
+    claim_texts = [claim.text for claim in bundle.claims]
+    assert claim_texts and all(text in output for text in claim_texts)
+    assert "[BLOCKED: contradicted by evidence]" in bundle.verified_context
+    assert "written in 1997" not in bundle.verified_context
+    assert receive(bundle) == bundle.verified_context
