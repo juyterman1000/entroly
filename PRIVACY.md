@@ -93,6 +93,17 @@ ignored, it stops instead of reading them. A file named explicitly on the
 command line is still indexed. The project's `.entroly/` directory writes its
 own `.gitignore`, so receipts and indexes stay out of commits.
 
+Before any project file is indexed, by `entroly ingest` or by the index that
+feeds the MCP server and the prompt hook, credential values are replaced with
+`[REDACTED:<kind>]`. That covers known key formats (Anthropic, OpenAI, AWS,
+GitHub, GitLab, Slack, Stripe, Google, Hugging Face, JWTs and private-key
+blocks), passwords in URLs, and quoted or `.env`-style values assigned to names
+ending in `password`, `secret`, `token`, `api_key` and similar. Redaction is
+pattern matching: a secret in a format it does not recognise can pass, so keep
+credentials out of source files. It applies only to what Entroly reads and
+hands to agents; an agent can still open a file itself with its own tools.
+Recovery of a redacted span returns the redacted text.
+
 Recovery data is **not encrypted by Entroly**. Exact recovery retains input;
 a secret detector cannot guarantee that stored originals contain no secrets.
 Keep artifacts as private as their source and inspect them before sharing.

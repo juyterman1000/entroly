@@ -9,6 +9,7 @@ import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePath
 
+from ..secret_guard import is_secret_filename, redact_secrets
 from .models import (
     SCHEMA_VERSION,
     ContextIndex,
@@ -254,32 +255,6 @@ def _is_supported_document_path(path: Path) -> bool:
     )
 
 
-# Files that hold credentials by convention. They are never indexed from a
-# directory walk, whether or not a .gitignore names them: an index stores the
-# full text of every chunk, so indexing one copies the secret into
-# `.entroly/receipts`.
-SECRET_FILENAMES = frozenset({
-    ".netrc",
-    ".npmrc",
-    ".pypirc",
-    "id_dsa",
-    "id_ecdsa",
-    "id_ed25519",
-    "id_rsa",
-})
-SECRET_SUFFIXES = (".key", ".p12", ".pem", ".pfx")
-
-
-def _is_secret_filename(name: str) -> bool:
-    lowered = name.lower()
-    return (
-        lowered in SECRET_FILENAMES
-        or lowered == ".env"
-        or lowered.startswith(".env.")
-        or lowered.endswith(SECRET_SUFFIXES)
-    )
-
-
 class IgnoredFileCheckError(ValueError):
     """Git owns the directory but could not say which files it ignores."""
 
@@ -342,7 +317,7 @@ def _discover_supported_paths(root: Path) -> list[Path]:
         dirnames[:] = sorted(d for d in dirnames if not _is_skipped_directory(d))
         current_path = Path(current_root)
         for filename in sorted(filenames):
-            if _is_secret_filename(filename):
+            if is_secret_filename(filename):
                 continue
             candidate = current_path / filename
             if _is_supported_document_path(candidate):
@@ -369,9 +344,14 @@ def read_documents_from_path(path: str | Path) -> list[tuple[str, str]]:
         # recover the original. Recovery is a byte contract; do not normalize.
         raw = p.read_bytes()
         try:
-            documents.append((source_path, raw.decode("utf-8")))
+            text = raw.decode("utf-8")
         except UnicodeDecodeError:
-            documents.append((source_path, raw.decode("utf-8", errors="replace")))
+            text = raw.decode("utf-8", errors="replace")
+        # Credentials are replaced before the text is chunked, so neither the
+        # index, the receipts nor anything handed to an agent carries them.
+        # Recovery of a redacted span returns the redacted text, and its source
+        # digest describes that text rather than the file on disk.
+        documents.append((source_path, redact_secrets(text)[0]))
     return documents
 
 
