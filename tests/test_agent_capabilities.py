@@ -102,6 +102,32 @@ def test_shared_memory_search(tmp_path: Path):
     assert "FastAPI" in results[0].content
 
 
+def test_shared_memory_forget_keeps_a_concurrent_write(tmp_path: Path, monkeypatch):
+    import threading
+    import time
+
+    forgetting = SharedMemoryStore(root=tmp_path)
+    writer = SharedMemoryStore(root=tmp_path)
+    victim = forgetting.write("Victim entry about cache invalidation", agent_id="claude")
+    load = forgetting._load_entries
+
+    def slow_load():
+        entries = load()
+        time.sleep(0.3)
+        return entries
+
+    monkeypatch.setattr(forgetting, "_load_entries", slow_load)
+    result = {}
+    worker = threading.Thread(target=lambda: result.setdefault("ok", forgetting.forget(victim.entry_id)))
+    worker.start()
+    time.sleep(0.1)
+    kept = writer.write("Unrelated note on tokenizer parsing", agent_id="codex")
+    worker.join()
+
+    assert result["ok"] is True
+    assert [e.entry_id for e in writer.list_entries()] == [kept.entry_id]
+
+
 def test_simhash_deterministic():
     text = "The quick brown fox jumps over the lazy dog"
     h1 = _compute_simhash(text)

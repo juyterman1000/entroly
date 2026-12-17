@@ -243,11 +243,13 @@ class SharedMemoryStore:
 
     def forget(self, entry_id: str) -> bool:
         """Remove an entry by ID. Returns True if found and removed."""
-        entries = self._load_entries()
-        remaining = [e for e in entries if e.entry_id != entry_id]
-        if len(remaining) == len(entries):
-            return False
-        self._write_entries(remaining)
+        # Hold the lock across read and rewrite so a concurrent write is not lost.
+        with _FileLock(self._lock_path):
+            entries = self._load_entries()
+            remaining = [e for e in entries if e.entry_id != entry_id]
+            if len(remaining) == len(entries):
+                return False
+            self._rewrite_log(remaining)
         return True
 
     def stats(self) -> dict:
@@ -289,9 +291,13 @@ class SharedMemoryStore:
 
     def _write_entries(self, entries: list[SharedEntry]) -> None:
         with _FileLock(self._lock_path):
-            with open(self._log_path, "w", encoding="utf-8") as f:
-                for e in entries:
-                    f.write(json.dumps(e.to_dict(), ensure_ascii=False) + "\n")
+            self._rewrite_log(entries)
+
+    def _rewrite_log(self, entries: list[SharedEntry]) -> None:
+        """Rewrite the log. The caller must hold the store lock."""
+        with open(self._log_path, "w", encoding="utf-8") as f:
+            for e in entries:
+                f.write(json.dumps(e.to_dict(), ensure_ascii=False) + "\n")
 
     def _find_duplicate(
         self, content_hash: str, simhash: int,
