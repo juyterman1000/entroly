@@ -390,12 +390,12 @@ impl GovernancePolicy {
     pub fn path_is_denied(&self, path: &str) -> bool {
         let lower = path.to_lowercase();
         for prefix in &self.denied_path_prefixes {
-            if lower.starts_with(prefix.as_str()) {
+            if lower.starts_with(&prefix.to_lowercase()) {
                 return true;
             }
         }
         for pattern in &self.denied_path_patterns {
-            if glob_match(pattern, &lower) {
+            if glob_match(&pattern.to_lowercase(), &lower) {
                 return true;
             }
         }
@@ -1384,6 +1384,23 @@ mod tests {
         let policy = developer_policy();
         let eval = evaluate_policy(&identity, "read", "certs/server.pem", RiskLevel::Low, &policy);
         assert!(!eval.allowed);
+    }
+
+    #[test]
+    fn deny_list_entries_match_case_insensitively() {
+        let identity = make_identity("claude-code", &["read", "write"]);
+        let mut policy = developer_policy();
+        policy.denied_path_prefixes = vec!["Secrets/".into()];
+        policy.denied_path_patterns = vec!["*.PEM".into()];
+        for resource in [
+            "Secrets/prod.key",
+            "secrets/prod.key",
+            "certs/server.PEM",
+            "certs/server.pem",
+        ] {
+            let eval = evaluate_policy(&identity, "read", resource, RiskLevel::Low, &policy);
+            assert!(!eval.allowed, "{resource} should be denied");
+        }
     }
 
     #[test]
