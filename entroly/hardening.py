@@ -386,6 +386,10 @@ _FENCE_OPEN = (
 )
 _FENCE_CLOSE = "\n</entroly:retrieved-context>"
 
+# Any ``<entroly:...>`` / ``</entroly:...>`` tag inside the content could close
+# the fence early and place the rest outside the data region.
+_FENCE_TAG = re.compile(r"<(?=\s*/?\s*entroly:)", re.IGNORECASE)
+
 
 def sanitize_injected_context(
     context_text: str,
@@ -425,6 +429,12 @@ def sanitize_injected_context(
             if label not in seen:
                 matches.append(label)
                 seen.add(label)
+
+    if _FENCE_TAG.search(cleaned):
+        matches.append("fence_escape")
+        seen.add("fence_escape")
+        if fence:
+            cleaned = _FENCE_TAG.sub("&lt;", cleaned)
 
     # ── ACF extended scanning ──
     # Complements the above patterns with base64-encoded payload detection
