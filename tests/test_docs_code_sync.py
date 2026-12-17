@@ -257,3 +257,94 @@ def test_current_tree_respects_external_name_policy() -> None:
 
     assert completed.returncode == 0, completed.stderr or completed.stdout
     assert "external-name policy check passed" in completed.stdout
+
+
+HTML_DOC_FILES = sorted((ROOT / "docs").glob("*.html"))
+_PRE_RE = re.compile(r"<pre[^>]*>(.*?)</pre>", re.DOTALL)
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _html_pre_lines(path: Path) -> list[str]:
+    import html
+
+    text = path.read_text(encoding="utf-8", errors="replace")
+    lines: list[str] = []
+    for block in _PRE_RE.findall(text):
+        lines.extend(html.unescape(_TAG_RE.sub("", block)).splitlines())
+    return lines
+
+
+def _registered_mcp_tools() -> set[str]:
+    from entroly.server import create_mcp_server
+
+    server, _engine = create_mcp_server()
+    return set(server._tool_manager._tools)
+
+
+def test_html_doc_entroly_imports_resolve() -> None:
+    """Python samples in the HTML guides must import real names."""
+    broken: list[str] = []
+    checked = 0
+    for path in HTML_DOC_FILES:
+        for line in _html_pre_lines(path):
+            match = _IMPORT_RE.match(line)
+            if not match:
+                continue
+            module = importlib.import_module(match.group(1))
+            for symbol in (value.strip() for value in match.group(2).split(",")):
+                checked += 1
+                if not hasattr(module, symbol):
+                    broken.append(f"{path.name}: from {match.group(1)} import {symbol}")
+    assert checked, "expected documented entroly imports in the HTML guides"
+    assert not broken, "\n".join(broken)
+
+
+def test_html_doc_role_commands_parse() -> None:
+    import shlex
+
+    import entroly.cli as cli
+    from entroly.cli_parser import build_cli_parser
+
+    parser = build_cli_parser(
+        version="test",
+        wrap_agent_names=cli._wrap_agent_names,
+        reason_options=cli._EXIT_REASON_OPTIONS,
+        benefit_options=cli._EXIT_BENEFIT_OPTIONS,
+        surface_options=cli._EXIT_SURFACE_OPTIONS,
+        duration_options=cli._EXIT_DURATION_OPTIONS,
+    )
+    commands = [
+        (path.name, line.strip())
+        for path in HTML_DOC_FILES
+        for line in _html_pre_lines(path)
+        if re.match(r"\s*entroly role\b", line)
+    ]
+    assert commands
+    for doc, command in commands:
+        argv = shlex.split(command, comments=True)[1:]
+        try:
+            args = parser.parse_args(argv)
+        except SystemExit as exc:  # argparse error
+            raise AssertionError(f"{doc}: `{command}` does not parse") from exc
+        assert args.role_action == "apply" or args.preset, f"{doc}: {command}"
+
+
+def test_html_doc_mcp_tool_names_are_registered() -> None:
+    """Tool names shown as MCP tools in the HTML guides must exist."""
+    documented: dict[str, str] = {}
+    guide = ROOT / "docs" / "mcp-server-guide.html"
+    tool_table = (
+        guide.read_text(encoding="utf-8")
+        .split("<h2>MCP Tools Provided by Entroly</h2>", 1)[1]
+        .split("</table>", 1)[0]
+    )
+    for name in re.findall(r"<tr><td><code>(\w+)</code></td>", tool_table):
+        documented[name] = guide.name
+    for path in HTML_DOC_FILES:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for name in re.findall(r"<code>(\w+)</code> MCP tool", text):
+            documented[name] = path.name
+    assert documented
+    registered = _registered_mcp_tools()
+    unknown = {name: doc for name, doc in documented.items() if name not in registered}
+    assert not unknown, unknown
