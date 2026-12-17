@@ -123,6 +123,17 @@ def test_memory_os_redacts_secrets_when_requested() -> None:
     assert "dev@example.com" not in ctx.selected[0].content
 
 
+def test_memory_os_redaction_of_overlapping_findings_keeps_surrounding_text() -> None:
+    key = "sk-ant-api03-" + "A" * 40
+    text = f"use key {key} then restart the billing worker on host alpha"
+    result = MemoryOS().scan_safety(text, policy="redact")
+
+    assert {f.kind for f in result.findings} >= {"openai_key", "anthropic_key"}
+    assert result.redacted_content == (
+        "use key [ANTHROPIC_KEY_REDACTED] then restart the billing worker on host alpha"
+    )
+
+
 def test_memory_os_capacity_evicts_weak_non_semantic_memory() -> None:
     mem = MemoryOS(max_entries=2, max_tokens=10_000)
     mem.remember("weak temporary note", agent_id="coder", importance=0.1, tier="working")
