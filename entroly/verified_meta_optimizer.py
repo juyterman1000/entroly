@@ -167,10 +167,10 @@ class BregmanOperatorSpec:
             raise ValueError(f"invalid step_op: {self.step_op!r}")
         if self.plasticity_op not in PLASTICITY_OPS:
             raise ValueError(f"invalid plasticity_op: {self.plasticity_op!r}")
-        if not (0.0 < math.isfinite(self.eta_base) and self.eta_base <= ETA_MAX):
+        if not (math.isfinite(self.eta_base) and 0.0 < self.eta_base <= ETA_MAX):
             raise ValueError(f"eta_base must be finite in (0, {ETA_MAX}]")
         if not (
-            0.0 < math.isfinite(self.eta_floor) and self.eta_floor <= self.eta_base
+            math.isfinite(self.eta_floor) and 0.0 < self.eta_floor <= self.eta_base
         ):
             raise ValueError("eta_floor must be finite in (0, eta_base]")
 
