@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from entroly.tokens import tokenizer_is_exact
+
 pytest.importorskip(
     "tiktoken",
     reason="model recovery artifacts freeze the optional o200k benchmark tokenizer",
@@ -21,6 +23,12 @@ from benchmarks.model_recovery import (
 ROOT = Path(__file__).resolve().parents[1]
 
 
+requires_o200k = pytest.mark.skipif(
+    not tokenizer_is_exact(),
+    reason="needs the o200k_base encoding cached locally; it cannot be downloaded offline",
+)
+
+
 def _protocol() -> dict:
     # The frozen protocol is embedded in the retained result artifact; the
     # standalone v5 protocol was removed during the public-repo cleanup.
@@ -32,6 +40,7 @@ def _protocol() -> dict:
     return report["protocol"]
 
 
+@requires_o200k
 def test_fixture_generation_is_deterministic_and_phase_separated() -> None:
     protocol = _protocol()
     development = build_fixtures(protocol, "development")
@@ -56,6 +65,7 @@ def test_limitations_name_the_actual_model() -> None:
     assert "7B/32K" not in " ".join(limitations)
 
 
+@requires_o200k
 def test_verifier_rejects_payload_tampering() -> None:
     report = json.loads(
         (
