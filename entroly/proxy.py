@@ -5400,7 +5400,10 @@ class PromptCompilerProxy:
             try:
                 client = await self._ensure_client()
                 response = await client.post(url, json=body, headers=headers)
-                self._breaker.record_success()
+                # 5xx/429 are failures, counted once by the transport wrapper;
+                # resetting here kept the breaker from ever opening.
+                if response.status_code < 500 and response.status_code != 429:
+                    self._breaker.record_success()
             except (httpx.TimeoutException, httpx.ConnectError) as e:
                 self._breaker.record_failure()
                 if attempts < SERVER_ERROR_MAX_RETRIES:
