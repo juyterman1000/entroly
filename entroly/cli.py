@@ -1356,25 +1356,43 @@ def cmd_benchmark(args):
     baseline = min(total, 32_000)
     budget = getattr(args, "budget", 4096)
     compare_baseline = getattr(args, "compare_baseline", False)
-    print(f"  Codebase: {total:,} total tokens  |  Naive baseline: {baseline:,} tokens (32K dump or repo total)\n")
+    baseline_kind = "32K dump" if baseline == 32_000 else "whole repository"
+    print(f"  Codebase: {total:,} total tokens  |  Naive baseline: {baseline:,} tokens ({baseline_kind})\n")
     if compare_baseline:
         print(f"  {C.GRAY}Comparing current selector output against the deterministic 32K baseline.{C.RESET}\n")
     print(f"  {'Query':<45} {'Baseline':>9} {'Entroly':>8} {'Saved':>6}")
     print(f"  {'-'*45} {'-'*9} {'-'*8} {'-'*6}")
 
+    # A query that selects nothing is a miss, not a 100% saving: the agent
+    # would get no context at all. It used to be booked at 100%, so a repo
+    # where two of three queries found nothing reported a 97% "reduction".
     total_saved = 0
+    answered = 0
     for q in queries:
         engine.advance_turn()
         opt = engine.optimize_context(token_budget=budget, query=q)
         selected = opt.get("selected_fragments", []) or opt.get("selected", [])
         used = sum(f.get("token_count", 0) for f in selected)
+        if used <= 0:
+            print(f"  {q:<45} {baseline:>9,} {used:>7,} {'miss':>6}")
+            continue
         saved = max(baseline - used, 0)
         pct = (saved * 100) // max(baseline, 1)
         total_saved += saved
+        answered += 1
         print(f"  {q:<45} {baseline:>9,} {used:>7,} {pct:>5}%")
 
-    avg_pct = (total_saved * 100) // max(baseline * len(queries), 1)
-    print(f"\n  {C.GREEN}{C.BOLD}Average reduction vs. 32K dump: {avg_pct}%{C.RESET}")
+    baseline_label = "32K dump" if baseline == 32_000 else f"whole repository ({baseline:,} tokens)"
+    if answered:
+        avg_pct = (total_saved * 100) // max(baseline * answered, 1)
+        misses = len(queries) - answered
+        miss_note = f"; {misses} quer{'y' if misses == 1 else 'ies'} selected nothing" if misses else ""
+        print(
+            f"\n  {C.GREEN}{C.BOLD}Average reduction vs. {baseline_label}: {avg_pct}%{C.RESET}"
+            f" {C.GRAY}(over {answered} of {len(queries)} queries{miss_note}){C.RESET}"
+        )
+    else:
+        print(f"\n  {C.YELLOW}No query selected any context; there is no reduction to report.{C.RESET}")
     print(f"  {C.GRAY}Budget: {budget:,} tokens. Selector picks whole fragments; no byte-truncation.{C.RESET}\n")
 
 
