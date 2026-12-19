@@ -1807,6 +1807,9 @@ class EntrolyEngine:
                 fp_result.get("selected_fragments", fp_result.get("selected", [])),
                 query=query, token_budget=token_budget,
             )
+            # A recorded recipe is not a QCCR selection; an older QCCR
+            # explanation must not describe it.
+            self._last_qccr_explanation = None
             return fp_result
 
         # Query refinement: expand vague queries using in-memory file context.
@@ -2311,7 +2314,51 @@ class EntrolyEngine:
             result.get("selected_fragments", result.get("selected", [])),
             query=query, token_budget=token_budget,
         )
+        self._remember_selection_for_explain(result, refined_query or query, token_budget)
         return result
+
+    def _remember_selection_for_explain(
+        self, result: dict[str, Any], query: str, token_budget: int
+    ) -> None:
+        """Keep what ``explain_selection`` reports for a QCCR selection.
+
+        QCCR selects in Python and never runs the native optimizer, so the
+        native explainer answered "No optimization has been run yet" right
+        after an optimize_context call returned twelve fragments (seen through
+        Claude Code). Only what QCCR actually decided is recorded here.
+        """
+        if result.get("selector") != "qccr":
+            self._last_qccr_explanation = None
+            return
+        selected = result.get("selected_fragments", result.get("selected", []))
+        included = []
+        for fragment in selected if isinstance(selected, list) else []:
+            if not isinstance(fragment, dict):
+                continue
+            included.append(
+                {
+                    "source": fragment.get("source"),
+                    "token_count": fragment.get("token_count"),
+                    "relevance": fragment.get(
+                        "relevance", fragment.get("relevance_score")
+                    ),
+                    "excerpt": bool(fragment.get("excerpt")),
+                }
+            )
+        self._last_qccr_explanation = {
+            "selector": "qccr",
+            "query": query,
+            "token_budget": token_budget,
+            "tokens_used": result.get("tokens_used"),
+            "candidates": result.get("total_fragments"),
+            "included": included,
+            "note": (
+                "QCCR ranks by query relevance in Python; the native per-fragment "
+                "scoring dimensions (recency, frequency, entropy, feedback) are not "
+                "computed on this path."
+            ),
+        }
+
     def set_crystallization_callback(self, fn: Any) -> None:
         """Register a callback fired when a query cluster crystallizes.
 
@@ -3020,6 +3067,9 @@ class EntrolyEngine:
 
     def explain_selection(self) -> dict[str, Any]:
         """Explain why each fragment was included or excluded."""
+        qccr = getattr(self, "_last_qccr_explanation", None)
+        if qccr:
+            return copy.deepcopy(qccr)
         if self._use_rust:
             result = self._rust.explain_selection()
             return dict(result)
