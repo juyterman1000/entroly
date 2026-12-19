@@ -658,8 +658,8 @@ commands. Review generated agent configuration before enabling it.
 <br>
 Local selection and deterministic verification run on your machine. A configured
 cloud provider receives the request, including selected code and prompts. Optional
-WITNESS NLI can send evidence and claims to OpenAI. Product telemetry is off by
-default but can upload allowlisted events after consent and endpoint configuration.
+WITNESS NLI can send evidence and claims to OpenAI. Entroly has no product
+telemetry, usage collector, or federation.
 Package repair is also opt-in. Read [Privacy](PRIVACY.md) before enabling a network
 feature and [recovery-data security](docs/recovery-data-security.md) before sharing
 receipts or diagnostic bundles.

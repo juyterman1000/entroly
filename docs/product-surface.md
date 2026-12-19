@@ -290,7 +290,7 @@ Entroly's self-improvement surfaces are deliberately guarded. They adapt from ev
 | `EbbiforgeWorldModelAdapter` | Optionally uses Ebbiforge's Rust autoregressive dynamics while retaining Entroly's verified reward and promotion gates |
 | `RewardCrystallizer` | Turns statistically repeated wins into candidate reusable skills |
 | `SkillEngine` | Synthesizes skills; retains code/test/evaluator-bound benchmark evidence; requires caller-held-out validation before promotion |
-| `EvolutionDaemon` | Orchestrates structural synthesis, idle dreaming, archetype-aware evolution, and optional federation |
+| `EvolutionDaemon` | Orchestrates structural synthesis, idle dreaming, and archetype-aware evolution |
 | `PromotionGate` | Provides shadow policy evaluation and rollback checks for callers that supply outcomes. |
 | `ValueTracker` | Classifies provider-bound, local-only, and legacy evidence so optional evolution is funded only by provider-classified cost avoidance |
 | `ArchetypeOptimizer` | Detects project shape and loads project-appropriate weight priors |
@@ -326,7 +326,6 @@ Safety boundaries:
   [skill promotion evidence](skill-promotion-evidence.md) for the local trust
   boundary and revalidation behavior.
 - Rollback is available when post-promotion repair/retry/success metrics regress.
-- Federation is opt-in.
 
 The verified model-based path is documented in
 [Verified dreaming](verified-dreaming.md). It is experimental and opt-in via

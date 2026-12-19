@@ -13,7 +13,7 @@ availability, or safety policy.
   In cloud proxy mode, the selected prompt content is sent to that provider.
 - Do not silently substitute models by default. `ENTROLY_RAVS_ROUTER=1` is
   required before RAVS can route a request to a cheaper model.
-- Do not enable federation, cloud NLI, escalation, or external webhooks without
+- Do not enable cloud NLI, escalation, or external webhooks without
   explicit user configuration.
 - Keep provider-owned generation controls pass-through. The proxy must not
   rewrite `temperature`, `thinking`, `reasoning_effort`, `top_p`, or equivalent
@@ -40,7 +40,7 @@ availability, or safety policy.
   without NLI, PRISM learning, autotune, and MCP context serving.
 - Cloud provider paths: proxy forwarding to configured LLM APIs; optional
   `--witness-nli` OpenAI entailment checks; user-configured integration
-  webhooks; optional federation transport when enabled.
+  webhooks.
 - Privacy guardrails: no Entroly-owned backend, no analytics SDKs, local storage
   in `.entroly/`, secret redaction for internal logs.
 
@@ -57,8 +57,7 @@ token-count endpoint. See `docs/limitations.md`.
 1. Run `entroly doctor --privacy`.
 2. Run provider-shape tests for OpenAI, Anthropic, Gemini, OpenRouter, and any
    documented BYOK wrapper touched by the change.
-3. Confirm `ENTROLY_RAVS_ROUTER`, `ENTROLY_FEDERATION`, and
-   `ENTROLY_WITNESS_NLI` remain opt-in.
+3. Confirm `ENTROLY_RAVS_ROUTER` and `ENTROLY_WITNESS_NLI` remain opt-in.
 4. Confirm privacy/docs copy says "no Entroly phone-home" rather than "all data
    never leaves your machine" when cloud proxy mode is supported.
 5. Re-check official provider docs before adding a new wrapper or base-URL path.

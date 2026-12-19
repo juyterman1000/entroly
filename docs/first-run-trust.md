@@ -97,11 +97,9 @@ once-daily PyPI update notice can opt in with
 Configuration dry runs show only Entroly's proposed merge or removal and never
 echo unrelated editor preferences or account metadata.
 
-Pseudonymous product-health telemetry is off by default. Operators can inspect the
-complete allowlist with `entroly telemetry preview` before consenting. It never
-contains prompts, code, paths, model data, exact token/cost amounts, or exception
-details; `entroly telemetry off` withdraws consent and purges local telemetry
-state. See [Privacy-Safe Product Health Telemetry](telemetry-privacy.md).
+Entroly has no product telemetry, usage collector, uninstall survey, or
+federation. `entroly telemetry` only reports that and deletes telemetry files an
+earlier release may have left locally. See [Privacy](../PRIVACY.md).
 
 Expected behavior:
 

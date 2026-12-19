@@ -52,7 +52,7 @@ CONTACTED: dict[str, str] = {
     "api.githubcopilot.com": "Cloud LLM proxy",
     "githubcopilot.com": "Cloud LLM proxy",
     "ghe.com": "Cloud LLM proxy",
-    "api.github.com": "Federation",
+    "api.github.com": "Cloud LLM proxy",
     "api.telegram.org": "Notifications",
     "pypi.org": "Update check",
     "ghcr.io": "Container image",
@@ -68,10 +68,6 @@ MENTIONED: dict[str, str] = {
     "github.com": (
         "generated agent-skill template content and documentation links written "
         "into files on disk, never requested"
-    ),
-    "juyterman1000.github.io": (
-        "default `public_origin` of the self-hosted collector application, which "
-        "is the receiving side and does not originate requests"
     ),
 }
 

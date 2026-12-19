@@ -10,7 +10,7 @@ Entroly is a token-saving proxy + context compression engine for AI
 coding agents. Two main layers:
 
 - **Python orchestration** (`entroly/`): MCP server, HTTP proxy, CLI,
-  flow orchestration, vault, RAVS, federation.
+  flow orchestration, vault, RAVS.
 - **Rust computation core** (`entroly-core/`): submodular knapsack,
   Shannon entropy, BM25, SimHash dedup, dependency graph, SAST.
 

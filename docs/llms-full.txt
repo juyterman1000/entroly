@@ -61,7 +61,7 @@ Measured savings and quality vary by repository, query, budget, provider, pricin
 - Public MemoryOS exposes working, episodic, and semantic memory tiers.
 - Recall uses task relevance, retention, importance, tier, recall history, and token budget rather than an unbounded nearest-neighbor dump.
 - Consolidation can promote important memory while weak memories decay; persistence and safety scanning are public shipped surfaces.
-- Pollination/federation and deeper native memory primitives have separate internal/experimental maturity labels.
+- Pollination and deeper native memory primitives have separate internal/experimental maturity labels.
 
 ## Hallucination Reduction And Verification
 

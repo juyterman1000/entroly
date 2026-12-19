@@ -8,7 +8,6 @@ One process that owns all state and manages all workers:
   - MCP server (:9379 or stdio)
   - Repo file watcher
   - Local learning loop
-  - Optional federation worker
 
 Backward compatible: existing `entroly proxy`, `entroly serve`,
 `entroly dashboard` commands continue to work standalone.
@@ -100,10 +99,6 @@ class EntrolyDaemonState:
     dream_cycles: int = 0
     dream_improvements: int = 0
 
-    # Federation
-    federation_enabled: bool = False
-    federation_mode: str = "off"  # off | preview | anonymous | full
-
     def to_dict(self) -> dict:
         """JSON-serializable snapshot."""
         d = {
@@ -129,10 +124,6 @@ class EntrolyDaemonState:
                 "last_dream_at": self.last_dream_at,
                 "dream_cycles": self.dream_cycles,
                 "dream_improvements": self.dream_improvements,
-            },
-            "federation": {
-                "enabled": self.federation_enabled,
-                "mode": self.federation_mode,
             },
         }
         return d
@@ -168,10 +159,6 @@ class EntrolyDaemon:
         self.state.dashboard.port = dashboard_port
         self.state.mcp.port = mcp_port
         self.state.quality_mode = quality
-        self.state.federation_enabled = os.environ.get("ENTROLY_FEDERATION", "0") == "1"
-        self.state.federation_mode = (
-            "anonymous" if self.state.federation_enabled else "off"
-        )
 
         self._host = host
         self._enable_proxy = enable_proxy
@@ -948,17 +935,6 @@ class EntrolyDaemon:
         self._learning_last_wake_at = time.time()
         self._learning_last_wake_reason = reason
         self._learning_wake.set()
-
-    def set_federation_enabled(self, enabled: bool) -> None:
-        """Reflect startup federation state; live reconfiguration is unsupported."""
-        active = os.environ.get("ENTROLY_FEDERATION", "0") == "1"
-        self.state.federation_enabled = active
-        self.state.federation_mode = "anonymous" if active else "off"
-        if enabled != active:
-            desired = "with ENTROLY_FEDERATION=1" if enabled else "without ENTROLY_FEDERATION=1"
-            raise RuntimeError(
-                f"Live federation changes are unsupported; restart the daemon {desired}"
-            )
 
     def get_learning_weights(self) -> dict:
         """Get current PRISM 5D weights + OnlinePrism state.

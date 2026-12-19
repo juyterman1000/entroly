@@ -126,29 +126,6 @@ class EvolutionDaemon:
         except Exception as e:
             logger.debug("EvolutionDaemon: archetype detection skipped: %s", e)
 
-        # ── Pillar 5: Federated Learning ────────────────────────────
-        # Opt-in: off by default. Enable via ENTROLY_FEDERATION=1.
-        self._federation = None
-        self._github_transport = None
-        try:
-            from .federation import FederationClient, GitHubTransport
-            self._federation = FederationClient(
-                data_dir=data_dir or ".entroly",
-            )
-            if self._federation.enabled:
-                logger.info("EvolutionDaemon: federation enabled")
-                # GitHub transport for global P2P (zero-cost)
-                self._github_transport = GitHubTransport()
-                # On startup: sync remote contributions then merge
-                if self._archetype:
-                    try:
-                        self._github_transport.sync_to_local(self._federation)
-                    except Exception:
-                        pass  # Network errors are non-fatal
-                    self._federation.merge_global(self._archetype)
-        except Exception as e:
-            logger.debug("EvolutionDaemon: federation init skipped: %s", e)
-
         # ── Pillar 3: Dreaming Loop ─────────────────────────────────
         # Verified model-based ranking remains opt-in while it accumulates
         # release evidence. Even when enabled, synthetic transitions only
@@ -263,7 +240,6 @@ class EvolutionDaemon:
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
         self._cooldowns: dict[str, float] = {}  # entity_key -> last_attempt_time
-        self._federation_cycle_counter = 0
         self._stats = {
             "structural_successes": 0,
             "structural_failures": 0,
@@ -272,8 +248,6 @@ class EvolutionDaemon:
             "skills_promoted": 0,
             "skills_pruned": 0,
             "dream_cycles": 0,
-            "federation_contributions": 0,
-            "federation_merges": 0,
             "archetype": self._archetype_info.label if self._archetype_info else None,
             "archetype_confidence": self._archetype_info.confidence if self._archetype_info else 0.0,
             "verified_dreaming": self._verified_dream_status,
@@ -399,48 +373,6 @@ class EvolutionDaemon:
                         )
                     except Exception as e:
                         logger.debug("EvolutionDaemon: archetype feedback error: %s", e)
-
-                # ── Phase 4: Federation (Pillar 5) ─────────────────────
-                # Contribute improved weights + periodically merge global
-                self._federation_cycle_counter += 1
-                if self._federation and self._federation.enabled and self._archetype:
-                    try:
-                        # Contribute after each dream improvement
-                        if dream_result.get("improvements", 0) > 0:
-                            if self._federation.contribute(self._archetype):
-                                self._stats["federation_contributions"] += 1
-                                results["federation_contributed"] = True
-                                # Push to GitHub for global reach
-                                if self._github_transport and self._github_transport.can_write:
-                                    try:
-                                        packet = self._federation.prepare_contribution(
-                                            self._archetype.current_archetype(),
-                                            self._archetype.current_weights(),
-                                            self._archetype.stats().get("strategy_table", {}).get(
-                                                self._archetype.current_archetype(), {}
-                                            ).get("sample_count", 0),
-                                            self._archetype.stats().get("strategy_table", {}).get(
-                                                self._archetype.current_archetype(), {}
-                                            ).get("confidence", 0),
-                                        )
-                                        if packet:
-                                            self._github_transport.push(packet)
-                                    except Exception:
-                                        pass  # GitHub push is best-effort
-
-                        # Merge global every 10 dream cycles
-                        if self._federation_cycle_counter % 10 == 0:
-                            # Sync from GitHub first
-                            if self._github_transport:
-                                try:
-                                    self._github_transport.sync_to_local(self._federation)
-                                except Exception:
-                                    pass  # Network errors are non-fatal
-                            if self._federation.merge_global(self._archetype):
-                                self._stats["federation_merges"] += 1
-                                results["federation_merged"] = True
-                    except Exception as e:
-                        logger.debug("EvolutionDaemon: federation error: %s", e)
 
         return results
 

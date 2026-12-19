@@ -41,11 +41,3 @@ def test_cogops_smoke_output_cannot_report_failure_with_exit_zero(tmp_path: Path
     assert "FAIL:" not in combined, combined
 
 
-def test_federation_crossagent_smoke_fails_closed(tmp_path: Path) -> None:
-    result = _run("tests/test_federation_crossagent.py", tmp_path)
-    combined = result.stdout + "\n" + result.stderr
-
-    assert result.returncode == 0, combined
-    assert "ALL TESTS PASSED" in combined, combined
-    assert "[FAIL]" not in combined, combined
-    assert "need attention" not in combined, combined

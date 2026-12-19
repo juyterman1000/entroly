@@ -1,8 +1,7 @@
 """Air-gap mode: a hard, checkable no-outbound guarantee.
 
 Entroly is local-first by design — ranking, receipts, verification, and
-diagnostics never require a remote call, and federation is opt-in and off by
-default. Air-gap mode turns that design property into an *enforced, testable*
+diagnostics need no remote call. Air-gap mode turns that design property into an *enforced, testable*
 guarantee for regulated and offline deployments:
 
     ENTROLY_AIR_GAP=1

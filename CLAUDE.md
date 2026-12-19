@@ -197,8 +197,6 @@ Query -> Query Refiner -> Epistemic Router -> Rust CogOps Engine
 
 Monitors failed queries -> clusters by entity -> synthesizes skill SOPs (`skill_engine.py`) -> benchmarks (`benchmark_harness.py`) -> promotes (fitness >= 0.7) or prunes (fitness <= 0.3). Spend-gated: learning cost must be covered by projected savings.
 
-Federation (`federation.py`) shares anonymized learned patterns across all instances via GitHub — no servers, no cloud cost.
-
 ## Codebase Graph
 
 Treat the package as a directed import graph before reading files. Rebuild it
