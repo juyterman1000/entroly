@@ -164,7 +164,7 @@ def test_proxy_health_uses_capability_and_validates_service_identity(monkeypatch
 
     monkeypatch.setenv("ENTROLY_PROXY_PORT", "9446")
     monkeypatch.setenv("ENTROLY_PROXY_ACCESS_TOKEN", "t" * 48)
-    monkeypatch.setattr(container_health.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(container_health, "open_local", urlopen)
 
     assert container_health._proxy_healthy()
     assert observed == {
@@ -189,8 +189,8 @@ def test_proxy_health_rejects_wrong_service_and_invalid_port(monkeypatch) -> Non
 
     monkeypatch.setenv("ENTROLY_PROXY_PORT", "9377")
     monkeypatch.setattr(
-        container_health.urllib.request,
-        "urlopen",
+        container_health,
+        "open_local",
         lambda *_args, **_kwargs: Response(),
     )
     assert not container_health._proxy_healthy()

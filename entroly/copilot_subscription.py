@@ -27,6 +27,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .local_http import open_local
+
 _DEFAULT_API_ORIGIN = "https://api.githubcopilot.com"
 _PUBLIC_USER_INFO_URL = "https://api.github.com/copilot_internal/user"
 _ALLOWED_WIRE_APIS = frozenset({"completions", "responses"})
@@ -330,7 +332,7 @@ def _port_is_occupied(port: int) -> bool:
 def _healthy_proxy(url: str) -> bool:
     request = urllib.request.Request(url, headers={"Accept": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=0.4) as response:
+        with open_local(request, timeout=0.4) as response:
             payload = json.loads(response.read())
         return (
             response.status == 200

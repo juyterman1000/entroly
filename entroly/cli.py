@@ -149,7 +149,9 @@ def _is_entroly_service_running(url: str, expected_service: str) -> bool:
     """Return whether *url* exposes the expected Entroly health identity."""
     try:
         import urllib.request
-        with urllib.request.urlopen(url, timeout=2) as resp:
+        from entroly.local_http import open_local
+
+        with open_local(url, timeout=2) as resp:
             data = json.loads(resp.read())
         return resp.status == 200 and data.get("status") == "ok" and data.get("service") == expected_service
     except Exception:
@@ -1411,7 +1413,9 @@ def cmd_status(args):
     try:
         if not proxy_running:
             raise RuntimeError("proxy not running")
-        resp = urllib.request.urlopen(f"http://127.0.0.1:{port}/stats", timeout=2)
+        from entroly.local_http import open_local
+
+        resp = open_local(f"http://127.0.0.1:{port}/stats", timeout=2)
         stats = json.loads(resp.read())
         total = stats.get("requests_total", 0)
         opt = stats.get("requests_optimized", 0)
@@ -1428,7 +1432,9 @@ def cmd_status(args):
 
     # Show engine stats (resonance, coverage, consolidation) if available
     try:
-        resp = urllib.request.urlopen(f"http://127.0.0.1:{port}/engine-stats", timeout=2)
+        from entroly.local_http import open_local
+
+        resp = open_local(f"http://127.0.0.1:{port}/engine-stats", timeout=2)
         engine_stats = json.loads(resp.read())
         resonance = engine_stats.get("resonance", {})
         consolidation = engine_stats.get("consolidation", {})
@@ -2516,7 +2522,9 @@ def _proxy_request_count(port: int) -> int | None:
     """
     import urllib.request
     try:
-        with urllib.request.urlopen(
+        from entroly.local_http import open_local
+
+        with open_local(
             f"http://127.0.0.1:{port}/stats", timeout=2
         ) as r:
             return int(json.loads(r.read()).get("requests_total", 0))
@@ -2885,7 +2893,9 @@ def cmd_learn(args):
     port = args.port or 9377
 
     try:
-        resp = urllib.request.urlopen(f"http://127.0.0.1:{port}/stats", timeout=2)
+        from entroly.local_http import open_local
+
+        resp = open_local(f"http://127.0.0.1:{port}/stats", timeout=2)
         stats = json.loads(resp.read())
         feedback = stats.get("implicit_feedback", {})
     except Exception:
@@ -4918,7 +4928,9 @@ def cmd_digest(args):
     stats = None
     try:
         import urllib.request
-        resp = urllib.request.urlopen(f"http://localhost:{port}/stats", timeout=2)
+        from entroly.local_http import open_local
+
+        resp = open_local(f"http://localhost:{port}/stats", timeout=2)
         if resp.status == 200:
             stats = json.loads(resp.read())
     except Exception:

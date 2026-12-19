@@ -191,7 +191,9 @@ def _routing_status(argv: list[str]) -> None:
     url = f"http://127.0.0.1:{args.port}/routing-authority"
     request = urllib.request.Request(url, headers={"Accept": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=3) as response:
+        from .local_http import open_local
+
+        with open_local(request, timeout=3) as response:
             payload = json.loads(response.read())
     except (OSError, urllib.error.URLError, json.JSONDecodeError) as exc:
         raise ValueError(
