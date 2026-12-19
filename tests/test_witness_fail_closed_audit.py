@@ -348,3 +348,18 @@ def test_the_antonym_gate_does_not_fire_on_a_true_entailment(evidence, _contradi
         f"verbatim restatement was labelled {certificates[0].label!r}; the "
         "antonym gate is firing on an entailment"
     )
+
+
+def test_verify_response_with_no_context_is_unverified_not_contradicted(monkeypatch, tmp_path):
+    """With nothing to check against, a true claim came back "contradicted".
+
+    Every number in the claim read as absent from the (empty) context, which
+    the feature model scores as disagreement: risk 1.0 for "MAX_RETRIES = 5".
+    """
+    report = _call_verify_response(
+        monkeypatch, tmp_path, response="Retries are in src/payments.py with MAX_RETRIES = 5."
+    )
+    assert report["verdict"] == "unverified", report
+    assert report["witness"]["status"] == "unavailable"
+    assert "nothing to check" in report["witness"]["reason"]
+    assert "contradicted" not in json.dumps(report)

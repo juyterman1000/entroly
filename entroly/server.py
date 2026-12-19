@@ -4091,6 +4091,16 @@ def create_mcp_server(
 
         # 1. WITNESS: proof-carrying groundedness (the validated signal)
         try:
+            if not (context or prompt).strip():
+                # With no evidence, every number in a claim reads as "absent
+                # from the context", which the feature model scores as active
+                # disagreement: a true statement came back "contradicted" with
+                # risk 1.0. Nothing can be contradicted by an empty context, so
+                # the check does not run and the verdict is "unverified".
+                raise ValueError(
+                    "no context or prompt was given, so there is nothing to check "
+                    "the claims against"
+                )
             from .witness import WitnessAnalyzer
             analyzer = WitnessAnalyzer()
             witness_result = analyzer.analyze(context or prompt, response)
