@@ -5,9 +5,11 @@ from __future__ import annotations
 import logging
 import os
 import re
+import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePath
 
+from ..secret_guard import is_secret_filename, redact_secrets
 from .models import (
     SCHEMA_VERSION,
     ContextIndex,
@@ -253,8 +255,100 @@ def _is_supported_document_path(path: Path) -> bool:
     )
 
 
+class IgnoredFileCheckError(ValueError):
+    """Git owns the directory but could not say which files it ignores."""
+
+
+def _enclosing_git_marker(root: Path) -> Path | None:
+    """Return the nearest repository ``.git`` at or above ``root``, without running git.
+
+    Asking git is the only way to learn its ignore rules, but git can refuse
+    (an unsafe-ownership check) or be missing. Looking for ``.git`` on disk tells
+    "this is a repository whose rules are unknown" apart from "no repository".
+    """
+    try:
+        start = root.resolve()
+    except OSError:
+        start = root.absolute()
+    for candidate in (start, *start.parents):
+        marker = candidate / ".git"
+        try:
+            if marker.is_dir() and (marker / "HEAD").is_file():
+                return marker  # a repository's own .git directory
+            if marker.is_file() and marker.read_text(encoding="utf-8", errors="replace").startswith("gitdir:"):
+                return marker  # a worktree or submodule pointing at its repository
+        except OSError:
+            return marker  # present but unreadable: treat it as a repository
+    return None
+
+
+def _git_ignored(root: Path, paths: list[Path]) -> set[Path]:
+    """Return the members of ``paths`` that git ignores under ``root``.
+
+    A directory walk used to index every supported file, including files the
+    project's .gitignore keeps out of history -- a `secrets/prod.py` was copied
+    verbatim into `.entroly/receipts/index.json`. Outside a repository nothing
+    is ignored. Inside one, a git failure raises rather than indexing
+    everything, because the safe default is to read less, not more.
+    """
+    if not paths:
+        return set()
+    owner = _enclosing_git_marker(root)
+    try:
+        probe = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        if owner is None:
+            return set()  # no repository and no git: there is no .gitignore to apply
+        # A repository is here, but git cannot run, so its ignore rules are unknown.
+        raise IgnoredFileCheckError(
+            f"{owner} marks a git repository, but git could not run to say which "
+            f"files under {root} are ignored: {exc}"
+        ) from exc
+    if probe.returncode != 0 or probe.stdout.strip() != "true":
+        if owner is None:
+            return set()
+        # Git refused a repository it can see (for example "dubious ownership"),
+        # which is not the same as "no repository": read nothing rather than
+        # everything the .gitignore would have kept out.
+        detail = (probe.stderr or "").strip().splitlines()
+        raise IgnoredFileCheckError(
+            f"{owner} marks a git repository, but git would not report which files "
+            f"under {root} are ignored" + (f": {detail[0]}" if detail else "")
+        )
+    payload = b"\0".join(os.fsencode(str(p.resolve())) for p in paths) + b"\0"
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "check-ignore", "-z", "--stdin"],
+            input=payload,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise IgnoredFileCheckError(
+            f"could not ask git which files under {root} are ignored: {exc}"
+        ) from exc
+    if result.returncode not in (0, 1):  # 1: nothing is ignored
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        raise IgnoredFileCheckError(
+            f"could not ask git which files under {root} are ignored: {detail}"
+        )
+    return {
+        Path(os.fsdecode(entry)).resolve()
+        for entry in result.stdout.split(b"\0")
+        if entry
+    }
+
+
 def _discover_supported_paths(root: Path) -> list[Path]:
     if root.is_file():
+        # Naming one file is an explicit request; honor it.
         return [root] if _is_supported_document_path(root) else []
 
     paths: list[Path] = []
@@ -262,10 +356,13 @@ def _discover_supported_paths(root: Path) -> list[Path]:
         dirnames[:] = sorted(d for d in dirnames if not _is_skipped_directory(d))
         current_path = Path(current_root)
         for filename in sorted(filenames):
+            if is_secret_filename(filename):
+                continue
             candidate = current_path / filename
             if _is_supported_document_path(candidate):
                 paths.append(candidate)
-    return paths
+    ignored = _git_ignored(root, paths)
+    return [p for p in paths if p.resolve() not in ignored]
 
 
 def supported_documents_hint() -> str:
@@ -286,9 +383,14 @@ def read_documents_from_path(path: str | Path) -> list[tuple[str, str]]:
         # recover the original. Recovery is a byte contract; do not normalize.
         raw = p.read_bytes()
         try:
-            documents.append((source_path, raw.decode("utf-8")))
+            text = raw.decode("utf-8")
         except UnicodeDecodeError:
-            documents.append((source_path, raw.decode("utf-8", errors="replace")))
+            text = raw.decode("utf-8", errors="replace")
+        # Credentials are replaced before the text is chunked, so neither the
+        # index, the receipts nor anything handed to an agent carries them.
+        # Recovery of a redacted span returns the redacted text, and its source
+        # digest describes that text rather than the file on disk.
+        documents.append((source_path, redact_secrets(text)[0]))
     return documents
 
 

@@ -74,7 +74,6 @@ def scenario_capability_contract() -> ScenarioResult:
         "schipc",
         "compliance_gate",
         "pollination",
-        "federation",
         "receipts_witness",
     }
     passed = required.issubset(layers) and layers["memory_os"] == "active"

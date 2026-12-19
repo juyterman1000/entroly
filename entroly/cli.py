@@ -24,7 +24,7 @@ Commands:
     entroly status      Check if server/proxy is running
     entroly config      Show current configuration
     entroly clean       Clear cached state (checkpoints, index, pull cache)
-    entroly telemetry   Manage the local telemetry preference
+    entroly telemetry   Report that product telemetry was removed
     entroly uninstall   Guided uninstall with optional structured exit feedback
     entroly demo        Before/after demo showing token savings
     entroly doctor      Diagnose common issues
@@ -1495,92 +1495,28 @@ def cmd_config(args):
 
 
 def cmd_telemetry(args):
-    """Manage explicit-consent, content-blind product health telemetry."""
-    from entroly.product_telemetry import (
-        disable_and_purge,
-        enable,
-        flush,
-        preview,
+    """Report that product telemetry was removed and delete leftover local state."""
+    from entroly.telemetry_retired import (
+        RETIRED_MESSAGE,
+        purge_local_telemetry_state,
         status,
     )
 
-    action = getattr(args, "action", "status")
-    json_output = bool(getattr(args, "json_output", False))
-    if action == "on":
-        report = enable(
-            endpoint=getattr(args, "endpoint", None),
-            error_events=not bool(getattr(args, "no_error_events", False)),
-        )
-        if json_output:
-            print(json.dumps({"status": report, "schema": preview()}, sort_keys=True))
-            return 0
-        print(f"  {C.GREEN}Pseudonymous product-health telemetry enabled by explicit consent.{C.RESET}")
-        print(
-            f"  {C.GRAY}Collected: coarse surface/command outcomes, duration and token-"
-            f"reduction buckets, release, OS family, and Python major.minor.{C.RESET}"
-        )
-        print(
-            f"  {C.GRAY}Never collected: prompts, code, paths, filenames, model data, "
-            f"exact token/cost amounts, error messages, tracebacks, hostnames, usernames, "
-            f"credentials, or IPs.{C.RESET}"
-        )
-        if report["upload_configured"]:
-            print(f"  {C.GRAY}Collector: {report['endpoint_origin']}{C.RESET}")
-        else:
-            print(
-                f"  {C.YELLOW}No collector endpoint is configured; events remain in the "
-                f"bounded local queue and nothing is uploaded.{C.RESET}"
-            )
-        print(f"  {C.GRAY}Withdraw consent and delete local telemetry: entroly telemetry off{C.RESET}")
-        return 0
-    if action == "off":
-        report = disable_and_purge()
-        if json_output:
-            print(json.dumps(report, sort_keys=True))
-            return 0
-        print(f"  {C.GREEN}Telemetry disabled; local queue and pseudonymous identity purged.{C.RESET}")
-        if report["remote_deletion"] == "deleted":
-            print(f"  {C.GREEN}Previously uploaded events for recent monthly pseudonyms were deleted.{C.RESET}")
-        elif report["remote_deletion"] in {"error", "blocked"}:
-            print(
-                f"  {C.YELLOW}Remote deletion could not be confirmed; collector retention "
-                f"will expire uploaded aggregates automatically.{C.RESET}"
-            )
-        return 0
-    if action == "preview":
-        print(json.dumps(preview(), indent=2, sort_keys=True))
-        return 0
-    if action == "flush":
-        report = flush(force=True)
-        if json_output:
-            print(json.dumps(report, sort_keys=True))
-        else:
-            print(f"  Telemetry flush: {report['status']} ({report.get('sent', 0)} sent)")
-        return 0 if report["status"] not in {"error", "batch_too_large"} else 1
-
-    report = status()
-    if json_output:
+    removed = purge_local_telemetry_state()
+    report = dict(status())
+    report["purged_local_files"] = removed
+    if bool(getattr(args, "json_output", False)):
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0
-    label = f"{C.GREEN}enabled{C.RESET}" if report["enabled"] else f"{C.GRAY}disabled (default){C.RESET}"
-    print(f"  Pseudonymous product-health telemetry: {label}")
-    print(f"  Upload configured: {report['upload_configured']}")
-    print(f"  Queued events: {report['queued_events']}")
-    print(f"  Local retention: {report['local_retention_days']} days")
-    if report.get("endpoint_origin"):
-        print(f"  Collector: {report['endpoint_origin']}")
-    print(f"  {C.GRAY}Inspect the complete schema: entroly telemetry preview{C.RESET}")
+    print(f"  {RETIRED_MESSAGE}")
+    if removed:
+        print(f"  {C.GRAY}Deleted leftover local telemetry files: {', '.join(removed)}{C.RESET}")
     return 0
 
 
 def is_telemetry_enabled() -> bool:
-    """Check if opt-in telemetry is enabled. Always False by default."""
-    try:
-        from entroly.product_telemetry import is_enabled
-
-        return is_enabled()
-    except Exception:
-        return False
+    """Product telemetry was removed; this is always False."""
+    return False
 
 
 def cmd_clean(args):
@@ -4816,10 +4752,9 @@ def cmd_doctor(args):
         print(f"\n{C.CYAN}{C.BOLD}  Privacy Audit{C.RESET}\n")
         print(f"  {C.GRAY}Scanning Entroly source for external network calls...{C.RESET}\n")
         print("  Limited source/configuration checks, not a network audit or privacy certification.")
-        from . import product_telemetry, self_heal
+        from . import self_heal
 
-        telemetry_status = product_telemetry.status()
-        print(f"  Product telemetry uploads configured: {telemetry_status['upload_configured']}")
+        print("  Product telemetry: removed (nothing is collected or uploaded)")
         print(f"  Automatic native package repair enabled: {self_heal.automatic_allowed()}")
         print("  Optional providers and integrations can transmit data; see PRIVACY.md.")
 
@@ -4890,14 +4825,10 @@ def cmd_doctor(args):
         else:
             print(f"  {C.RED}x{C.RESET} Hallucination modules with external calls: {halu_external}")
 
-        # 4. Check federation is OFF by default
+        # 4. Federation was removed; nothing shares learned weights.
         privacy_total += 1
-        fed_default = os.environ.get("ENTROLY_FEDERATION", "0")
-        if fed_default != "1":
-            print(f"  {C.GREEN}+{C.RESET} Federation is OFF by default (ENTROLY_FEDERATION={fed_default})")
-            privacy_passed += 1
-        else:
-            print(f"  {C.YELLOW}!{C.RESET} Federation is ON (ENTROLY_FEDERATION=1) — DP-noised weights may be shared")
+        print(f"  {C.GREEN}+{C.RESET} Federation removed: learned weights never leave this machine")
+        privacy_passed += 1
 
         # 4b. Check RAVS model routing is opt-in
         privacy_total += 1
@@ -5536,8 +5467,12 @@ def cmd_ingest(args):
         overlap_tokens=args.overlap_tokens,
         prefer_rust=not args.python,
     )
+    from entroly.secret_guard import REDACTION_POLICY
+
     out = Path(args.out) if args.out else default_index_path()
-    write_json(out, index)
+    # Stamped so `entroly select` can refuse an index built before secret
+    # redaction (or under older rules) instead of serving what it captured.
+    write_json(out, {**index, "redaction_policy": REDACTION_POLICY})
     print(f"  {C.GREEN}Indexed {len(index['documents'])} document(s), {len(index['chunks'])} chunk(s).{C.RESET}")
     print(f"  Index: {out}")
 
@@ -5577,6 +5512,16 @@ def cmd_select(args):
             )
             return 1
         index = read_json(index_path)
+        from entroly.secret_guard import REDACTION_POLICY
+
+        if index.get("redaction_policy") != REDACTION_POLICY:
+            print(
+                f"  {C.RED}The Context Receipt index at {index_path} was built before Entroly "
+                f"redacted secrets, so it may contain credentials.{C.RESET} Rebuild it with "
+                "`entroly ingest <path>`; delete `.entroly/receipts` to remove older receipts too.",
+                file=sys.stderr,
+            )
+            return 1
 
     receipt = select_from_index(
         index,
@@ -6400,169 +6345,11 @@ def cmd_feedback(args):
     print(f"  {C.GRAY}Entroly will adjust future context selections based on this signal.{C.RESET}\n")
 
 
-_EXIT_REASON_OPTIONS = (
-    ("no_observed_benefit", "I did not observe enough benefit"),
-    ("install_problem", "Installation or upgrade problem"),
-    ("runtime_error", "Runtime errors or crashes"),
-    ("performance_problem", "Too slow or resource intensive"),
-    ("quality_problem", "Output quality or missing context"),
-    ("hard_to_use", "Setup or workflow was too difficult"),
-    ("integration_missing", "My tool or integration was missing"),
-    ("privacy_concern", "Privacy or security concern"),
-    ("cost_concern", "Cost concern"),
-    ("switched_tool", "Switched to another approach"),
-    ("temporary_trial", "Trial complete or temporary removal"),
-    ("other", "Another structured reason"),
-    ("prefer_not_to_say", "Prefer not to say"),
-)
-_EXIT_BENEFIT_OPTIONS = (
-    ("yes", "Yes, I observed useful token reduction"),
-    ("no", "No, I did not observe useful token reduction"),
-    ("unsure", "Unsure"),
-    ("not_measured", "I did not measure it"),
-)
-_EXIT_SURFACE_OPTIONS = (
-    ("cli", "CLI"),
-    ("mcp", "MCP server"),
-    ("compression_mcp", "Compression MCP"),
-    ("repository_mcp", "Repository intelligence MCP"),
-    ("proxy", "Provider proxy"),
-    ("sdk_compress", "Python SDK compression"),
-    ("sdk_messages", "Python SDK message compression"),
-    ("other", "Other or not started"),
-)
-_EXIT_DURATION_OPTIONS = (
-    ("not_started", "I could not get started"),
-    ("lt_1d", "Less than one day"),
-    ("1_7d", "1 to 7 days"),
-    ("8_30d", "8 to 30 days"),
-    ("31_90d", "31 to 90 days"),
-    ("gt_90d", "More than 90 days"),
-    ("unknown", "Unsure"),
-)
-
-
-def _prompt_exit_option(
-    title: str,
-    options: tuple[tuple[str, str], ...],
-    *,
-    default: str,
-) -> str:
-    print(f"\n  {C.BOLD}{title}{C.RESET}")
-    for index, (_value, label) in enumerate(options, 1):
-        print(f"    {index:>2}. {label}")
-    while True:
-        try:
-            raw = input(f"  Select 1-{len(options)} (Enter to skip): ").strip()
-        except (EOFError, KeyboardInterrupt):
-            print()
-            return default
-        if not raw:
-            return default
-        try:
-            selected = int(raw)
-        except ValueError:
-            selected = 0
-        if 1 <= selected <= len(options):
-            return options[selected - 1][0]
-        print(f"  {C.YELLOW}Please enter a number from 1 to {len(options)}.{C.RESET}")
-
-
-def _confirm_exit_feedback(destination: str) -> bool:
-    try:
-        answer = input(
-            f"\n  Send this one-time structured response to {destination}? [y/N]: "
-        ).strip().casefold()
-    except (EOFError, KeyboardInterrupt):
-        print()
-        return False
-    return answer in {"y", "yes"}
-
-
 def cmd_uninstall(args):
-    """Guided Python uninstall with an optional content-blind exit survey."""
-    from urllib.parse import urlsplit
-
-    from entroly.product_telemetry import (
-        disable_and_purge,
-        resolve_exit_feedback_endpoint,
-        submit_exit_feedback,
-        validate_endpoint,
-    )
-
-    explicit_endpoint = getattr(args, "endpoint", None)
-    if explicit_endpoint:
-        try:
-            explicit_endpoint = validate_endpoint(explicit_endpoint)
-        except ValueError as error:
-            print(f"  {C.RED}Invalid feedback endpoint:{C.RESET} {error}", file=sys.stderr)
-            return 2
+    """Uninstall locally without a survey or feedback collection."""
+    from entroly.telemetry_retired import purge_local_telemetry_state
 
     dry_run = bool(getattr(args, "dry_run", False))
-    feedback_only = bool(getattr(args, "feedback_only", False))
-    skip_feedback = bool(getattr(args, "skip_feedback", False))
-    interactive = bool(getattr(sys.stdin, "isatty", lambda: False)())
-    reason = getattr(args, "reason", None)
-    benefit = getattr(args, "benefit", None)
-    surface = getattr(args, "surface", None)
-    duration = getattr(args, "duration", None)
-
-    if not skip_feedback:
-        print(f"\n{C.CYAN}{C.BOLD}  Entroly exit survey (optional){C.RESET}")
-        print(
-            f"  {C.GRAY}No free text is requested. The response contains only four "
-            f"choices plus release, OS family, Python major.minor, UTC day, and a "
-            f"rotating or one-event pseudonym.{C.RESET}"
-        )
-        if interactive:
-            reason = reason or _prompt_exit_option(
-                "Why are you uninstalling?",
-                _EXIT_REASON_OPTIONS,
-                default="prefer_not_to_say",
-            )
-            benefit = benefit or _prompt_exit_option(
-                "Did Entroly provide useful token reduction?",
-                _EXIT_BENEFIT_OPTIONS,
-                default="not_measured",
-            )
-            surface = surface or _prompt_exit_option(
-                "What was your primary Entroly surface?",
-                _EXIT_SURFACE_OPTIONS,
-                default="other",
-            )
-            duration = duration or _prompt_exit_option(
-                "How long did you use Entroly?",
-                _EXIT_DURATION_OPTIONS,
-                default="unknown",
-            )
-        elif not all((reason, benefit, surface, duration)):
-            print(
-                f"  {C.GRAY}Non-interactive session: no survey response collected. "
-                f"Supply all structured flags or use --skip-feedback.{C.RESET}"
-            )
-
-    complete_feedback = bool(
-        not skip_feedback and all((reason, benefit, surface, duration))
-    )
-    endpoint = resolve_exit_feedback_endpoint(explicit_endpoint)
-    send_feedback = bool(getattr(args, "send_feedback", False))
-    destination = "no collector configured"
-    if endpoint:
-        parsed = urlsplit(endpoint)
-        destination = f"{parsed.scheme}://{parsed.netloc}"
-
-    if complete_feedback:
-        fields = {
-            "reason": reason,
-            "benefit_outcome": benefit,
-            "primary_surface": surface,
-            "use_duration_bucket": duration,
-        }
-        print(f"\n  Structured response: {json.dumps(fields, sort_keys=True)}")
-        print(f"  Destination: {destination}")
-        if interactive and not send_feedback and endpoint and not dry_run:
-            send_feedback = _confirm_exit_feedback(destination)
-
     uninstall_command = [sys.executable, "-m", "pip", "uninstall", "entroly"]
     if bool(getattr(args, "yes", False)):
         uninstall_command.append("-y")
@@ -6571,58 +6358,18 @@ def cmd_uninstall(args):
     # left behind fail on every later tool call with a hook error.
     from entroly.ravs.hooks import capture_registration_path
 
-    hook_settings = None if feedback_only else capture_registration_path()
-    if feedback_only:
-        print("\n  Feedback-only mode: the package will not be uninstalled.")
-    else:
-        print(f"\n  Uninstall command: {subprocess.list2cmdline(uninstall_command)}")
+    hook_settings = capture_registration_path()
+    print(f"\n  Uninstall command: {subprocess.list2cmdline(uninstall_command)}")
     if dry_run:
         if hook_settings is not None:
             print(
                 f"  Would also remove the RAVS capture hooks from {hook_settings}: "
                 "they run the entroly executable pip is about to delete."
             )
-        print(f"  {C.GRAY}Dry run: feedback was not sent and nothing was uninstalled.{C.RESET}")
+        print(f"  {C.GRAY}Dry run: nothing was uninstalled.{C.RESET}")
         return 0
 
-    delete_remote = bool(getattr(args, "delete_remote_telemetry", False))
-    if delete_remote:
-        deletion = disable_and_purge(delete_remote=True)
-        if deletion.get("remote_deletion") not in {"deleted", "not_configured"}:
-            print(
-                f"  {C.YELLOW}Previously uploaded telemetry deletion could not be "
-                f"confirmed; collector retention still applies.{C.RESET}"
-            )
-
-    if send_feedback and complete_feedback:
-        report = submit_exit_feedback(
-            reason=str(reason),
-            benefit_outcome=str(benefit),
-            primary_surface=str(surface),
-            use_duration_bucket=str(duration),
-            endpoint=endpoint,
-        )
-        if report["status"] == "sent":
-            print(f"  {C.GREEN}One structured exit response sent.{C.RESET}")
-        elif report["status"] == "not_configured":
-            print(f"  {C.YELLOW}Feedback not sent: no collector is configured.{C.RESET}")
-        else:
-            print(
-                f"  {C.YELLOW}Feedback not sent ({report['status']}); uninstall will "
-                f"continue and no response was queued locally.{C.RESET}"
-            )
-    elif send_feedback and not complete_feedback:
-        print(f"  {C.YELLOW}Feedback not sent: all structured fields are required.{C.RESET}")
-    else:
-        print(f"  {C.GRAY}No exit feedback was sent.{C.RESET}")
-
-    if not delete_remote:
-        # Reinstallation must require fresh consent. Historical aggregates age
-        # out under collector retention unless the user requested deletion.
-        disable_and_purge(delete_remote=False)
-
-    if feedback_only:
-        return 0
+    purge_local_telemetry_state()
 
     if hook_settings is not None:
         from entroly.ravs.hooks import uninstall_claude_code
@@ -7371,10 +7118,6 @@ def main():
     parser = build_cli_parser(
         version=__version__,
         wrap_agent_names=_wrap_agent_names,
-        reason_options=_EXIT_REASON_OPTIONS,
-        benefit_options=_EXIT_BENEFIT_OPTIONS,
-        surface_options=_EXIT_SURFACE_OPTIONS,
-        duration_options=_EXIT_DURATION_OPTIONS,
     )
     args = parser.parse_args()
 
@@ -7491,9 +7234,6 @@ def main():
     }
 
     handler = _dispatch.get(args.command)
-    telemetry_started = __import__("time").monotonic()
-    telemetry_error: BaseException | None = None
-    telemetry_result = "success"
     rc = 0
     if handler:
         try:
@@ -7507,31 +7247,12 @@ def main():
         except KeyboardInterrupt:
             print(f"\n  {C.GRAY}Interrupted.{C.RESET}")
             rc = 130
-            telemetry_result = "interrupted"
         except Exception as e:
             print(f"\n  {C.RED}Error:{C.RESET} {e}", file=sys.stderr)
             rc = 1
-            telemetry_result = "error"
-            telemetry_error = e
     else:
         parser.print_help()
 
-    if rc not in {0, 130}:
-        telemetry_result = "error"
-    if handler and args.command != "learning-history":
-        try:
-            from entroly.product_telemetry import capture_cli_result, flush
-
-            capture_cli_result(
-                args.command,
-                result=telemetry_result,
-                elapsed_seconds=__import__("time").monotonic() - telemetry_started,
-                error=telemetry_error,
-            )
-            flush()
-        except Exception:
-            # Product-health telemetry can never change a command result.
-            pass
 
     # Flush and terminate immediately.
     #

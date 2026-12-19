@@ -23,15 +23,12 @@ USER_HOOK = {"matcher": "Edit", "hooks": [{"type": "command", "command": "fmt"}]
 
 @pytest.fixture()
 def home(tmp_path, monkeypatch) -> Path:
-    import entroly.product_telemetry as product_telemetry
-
     home = tmp_path / "home"
     (home / ".claude").mkdir(parents=True)
     project = tmp_path / "project"
     project.mkdir()
     monkeypatch.setattr("pathlib.Path.home", staticmethod(lambda: home))
     monkeypatch.chdir(project)
-    monkeypatch.setattr(product_telemetry, "disable_and_purge", lambda **_: {})
     (home / ".claude" / "settings.json").write_text(
         json.dumps({"model": "opus", "hooks": {"PostToolUse": [USER_HOOK]}}),
         encoding="utf-8",
@@ -42,10 +39,7 @@ def home(tmp_path, monkeypatch) -> Path:
 
 def _args(**overrides):
     values = {
-        "reason": None, "benefit": None, "surface": None, "duration": None,
-        "send_feedback": False, "endpoint": None, "skip_feedback": True,
-        "delete_remote_telemetry": False, "dry_run": False,
-        "feedback_only": False, "yes": True,
+        "dry_run": False, "yes": True,
     }
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -85,23 +79,8 @@ def test_dry_run_names_the_hooks_and_changes_nothing(home, monkeypatch, capsys) 
     assert str(home / ".claude" / "settings.json") in output
 
 
-def test_feedback_only_leaves_the_hooks_alone(home, monkeypatch) -> None:
-    before = (home / ".claude" / "settings.json").read_bytes()
-    monkeypatch.setattr(
-        cli.subprocess, "run",
-        lambda *_a, **_k: pytest.fail("feedback-only must not invoke pip"),
-    )
-
-    assert cli.cmd_uninstall(_args(feedback_only=True)) == 0
-
-    assert (home / ".claude" / "settings.json").read_bytes() == before
-
-
 def test_no_hooks_means_no_hook_message(tmp_path, monkeypatch, capsys) -> None:
-    import entroly.product_telemetry as product_telemetry
-
     monkeypatch.setattr("pathlib.Path.home", staticmethod(lambda: tmp_path / "empty-home"))
-    monkeypatch.setattr(product_telemetry, "disable_and_purge", lambda **_: {})
     monkeypatch.setattr(
         cli.subprocess, "run", lambda command, check: SimpleNamespace(returncode=0)
     )

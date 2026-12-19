@@ -124,15 +124,11 @@ def test_structured_cli_dispatch_skips_intro_and_update_checks(
     """Fresh automation must not create welcome state or poll for updates."""
     import sys
 
-    from entroly import product_telemetry
-
     marker = tmp_path / ".welcome_shown"
     monkeypatch.setattr(cli, "_ENTROLY_DIR", tmp_path)
     monkeypatch.setattr(cli, "_FIRST_RUN_MARKER", marker)
     monkeypatch.setenv("ENTROLY_ENABLE_UPDATE_CHECK", "1")
     monkeypatch.setattr(sys, "argv", ["entroly", *argv])
-    monkeypatch.setattr(product_telemetry, "capture_cli_result", lambda *a, **k: None)
-    monkeypatch.setattr(product_telemetry, "flush", lambda: None)
 
     def unexpected_update():
         pytest.fail("structured output invoked the startup update check")

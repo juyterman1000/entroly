@@ -144,7 +144,8 @@ def recovery_path(receipt_id: str, store_dir: str | Path | None = None) -> Path:
     if not isinstance(receipt_id, str) or not re.fullmatch(r"cr_[A-Za-z0-9_-]+", receipt_id):
         raise ValueError("invalid receipt identity for recovery")
     base = Path(store_dir) if store_dir is not None else _store.resolve_store()
-    base.mkdir(parents=True, exist_ok=True)
+    base.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _store._keep_out_of_git(base)
     candidate = base / f"{receipt_id}{RECOVERY_SUFFIX}"
     if candidate.is_symlink() or candidate.resolve().parent != base.resolve():
         raise ValueError("recovery artifact must remain in the declared store")

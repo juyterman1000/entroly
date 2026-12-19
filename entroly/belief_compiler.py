@@ -575,7 +575,13 @@ class BeliefCompiler:
         all_modules: dict[str, ModuleMap] = {}
         for fpath in file_paths:
             try:
-                content = fpath.read_text(encoding="utf-8", errors="replace")
+                from .secret_guard import is_secret_filename, redact_secrets
+
+                if is_secret_filename(fpath.name):
+                    continue
+                # Signatures and docstrings become vault beliefs that agents
+                # read; a credential default argument must not travel with them.
+                content = redact_secrets(fpath.read_text(encoding="utf-8", errors="replace"))[0]
                 rel = str(fpath.relative_to(root))
 
                 entities = extract_entities(content, rel)

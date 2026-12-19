@@ -427,18 +427,13 @@ def test_daemon_concurrent_reindex_never_changes_process_cwd(tmp_path, monkeypat
     assert Path.cwd() == start
 
 
-def test_daemon_federation_state_requires_restart(monkeypatch):
-    monkeypatch.delenv("ENTROLY_FEDERATION", raising=False)
-    daemon = EntrolyDaemon(enable_proxy=False, enable_mcp=False)
-    assert daemon.state.federation_enabled is False
-    with pytest.raises(RuntimeError, match="restart the daemon"):
-        daemon.set_federation_enabled(True)
-
+def test_federation_capability_is_absent(monkeypatch):
+    import importlib.util
     monkeypatch.setenv("ENTROLY_FEDERATION", "1")
     daemon = EntrolyDaemon(enable_proxy=False, enable_mcp=False)
-    assert daemon.state.federation_enabled is True
-    with pytest.raises(RuntimeError, match="restart the daemon"):
-        daemon.set_federation_enabled(False)
+    assert importlib.util.find_spec("entroly.federation") is None
+    assert "federation" not in daemon.state.to_dict()
+    assert not hasattr(daemon, "set_federation_enabled")
 
 
 def test_python_executor_rejects_resource_heavy_expressions():

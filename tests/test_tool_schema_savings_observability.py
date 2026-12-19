@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import sys
 from types import SimpleNamespace
 
 from entroly import proxy_traffic_session as attribution
-from entroly import proxy_value_otel as otel
 from entroly import proxy_value_projection as projection
 from entroly.proxy_traffic_receipt import (
     _TrafficRequestContext,
@@ -160,33 +158,3 @@ def test_prometheus_total_partitions_compression_and_schema_components(monkeypat
     assert "entroly_proxy_tool_schema_tokens_saved_total 140" in text
 
 
-def test_otel_emits_aggregate_and_component_counters(monkeypatch) -> None:
-    created: dict[str, SimpleNamespace] = {}
-
-    class Instrument:
-        def __init__(self, name: str):
-            self.name = name
-            self.values: list[int | float] = []
-
-        def add(self, value, attributes=None):
-            self.values.append(value)
-
-    class Meter:
-        def create_counter(self, name: str, **kwargs):
-            created[name] = Instrument(name)
-            return created[name]
-
-        def create_up_down_counter(self, name: str, **kwargs):
-            created[name] = Instrument(name)
-            return created[name]
-
-    fake_metrics = SimpleNamespace(get_meter=lambda name: Meter())
-    monkeypatch.setitem(sys.modules, "opentelemetry", SimpleNamespace(metrics=fake_metrics))
-    monkeypatch.setattr(otel, "_INSTRUMENTS", None)
-    otel._SEEN.clear()
-
-    otel.emit_value_otel("receipt-components", _rows())
-
-    assert created["entroly.proxy.tokens.saved"].values == [600]
-    assert created["entroly.proxy.tokens.compression_saved"].values == [460]
-    assert created["entroly.proxy.tokens.tool_schema_saved"].values == [140]

@@ -117,10 +117,6 @@ def mcp_server():
         cwd=scratch,
         env={
             **os.environ,
-            # This fixture verifies the local stdio protocol. Inheriting an
-            # opt-in federation setting can add unrelated startup work and
-            # make requests depend on external state.
-            "ENTROLY_FEDERATION": "0",
             "ENTROLY_NO_DOCKER": "1",
             # A scratch cwd otherwise resolves a different installed checkout.
             "PYTHONPATH": str(Path(__file__).resolve().parents[1]),

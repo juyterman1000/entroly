@@ -3450,7 +3450,13 @@ def create_mcp_server(
             return _project_path_error(directory)
         target = str(target_path)
         if _COGOPS_RUST:
-            return json.dumps(_cogops.compile_beliefs(target, max_files), indent=2)
+            compiled = _cogops.compile_beliefs(target, max_files)
+            # The native compiler reads sources and writes beliefs itself, so
+            # its output is redacted after the fact; see secret_guard.
+            from .secret_guard import redact_files_in_place
+
+            redact_files_in_place(os.path.join(_vault_base, "beliefs"))
+            return json.dumps(compiled, indent=2)
         result = _py_compiler.compile_directory(target, max_files)
         return json.dumps({
             "status": "compiled", "files_processed": result.files_processed,
@@ -5461,42 +5467,22 @@ def main():
     # the pure-Python fallback's initial project indexing pass.
     _start_background_services(engine)
 
-    try:
-        from .product_telemetry import capture_surface_started, flush_async
-
-        if capture_surface_started("mcp"):
-            flush_async()
-    except Exception:
-        pass
-
     # Multi-client support: SSE transport enables multiple IDE connections
     transport = os.environ.get("ENTROLY_MCP_TRANSPORT", "stdio")
-    try:
-        if "--sse" in sys.argv or transport == "sse":
-            sse_port = int(os.environ.get("ENTROLY_MCP_PORT", "9379"))
-            logger.info(f"MCP server running on SSE transport at port {sse_port}")
-            logger.info("Multiple clients can connect simultaneously")
-            # Set port on the FastMCP settings before running
-            mcp.settings.port = sse_port
-            try:
-                mcp.run(transport="sse")
-            except TypeError:
-                # Older MCP SDK may not support transport kwarg
-                logger.warning("SSE transport not supported by this MCP SDK version, falling back to stdio")
-                mcp.run()
-        else:
-            mcp.run()
-    except (KeyboardInterrupt, SystemExit):
-        raise
-    except BaseException as exc:
+    if "--sse" in sys.argv or transport == "sse":
+        sse_port = int(os.environ.get("ENTROLY_MCP_PORT", "9379"))
+        logger.info(f"MCP server running on SSE transport at port {sse_port}")
+        logger.info("Multiple clients can connect simultaneously")
+        # Set port on the FastMCP settings before running
+        mcp.settings.port = sse_port
         try:
-            from .product_telemetry import capture_surface_error, flush
-
-            capture_surface_error("mcp", exc)
-            flush()
-        except Exception:
-            pass
-        raise
+            mcp.run(transport="sse")
+        except TypeError:
+            # Older MCP SDK may not support transport kwarg
+            logger.warning("SSE transport not supported by this MCP SDK version, falling back to stdio")
+            mcp.run()
+    else:
+        mcp.run()
 
 
 if __name__ == "__main__":
