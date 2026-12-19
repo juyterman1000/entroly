@@ -221,6 +221,35 @@ def test_smart_read_wires_exact_full_diff_and_line_ranges(tmp_path, monkeypatch)
     assert refreshed == source
 
 
+def test_smart_read_keeps_credentials_out_of_agent_context(tmp_path, monkeypatch) -> None:
+    """smart_read is how an agent reads a file through Entroly.
+
+    It returned .env whole and DB_PASSWORD values verbatim, at every
+    resolution, while indexing, the prompt hook and receipts redact them.
+    """
+    from entroly.server import create_mcp_server
+
+    (tmp_path / ".env").write_text("OPENAI_API_KEY=sk-proj-" + "A" * 40 + "\n", encoding="utf-8")
+    (tmp_path / "pay.py").write_text(
+        'MAX_RETRIES = 5\nDB_PASSWORD = "X9K2M4P7Q1Z8"\n\ndef charge():\n    return MAX_RETRIES\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ENTROLY_SOURCE", str(tmp_path))
+    monkeypatch.setenv("ENTROLY_DIR", str(tmp_path / "state"))
+    mcp, _ = create_mcp_server(allowed_tools={"smart_read"})
+    smart_read = mcp._tool_manager._tools["smart_read"].fn
+
+    refused = json.loads(smart_read(".env", SimpleNamespace(session=object(), client_id="a")))
+    assert refused["reason"] == "credential_file"
+    assert "sk-proj-" not in json.dumps(refused)
+
+    for kwargs in ({"resolution": "full"}, {"line_start": 1, "line_end": 2}, {"query": "password"}):
+        out = smart_read("pay.py", SimpleNamespace(session=object(), client_id="b"), **kwargs)
+        assert "X9K2M4P7Q1Z8" not in out, kwargs
+        if "query" not in kwargs:  # automatic resolution may omit module constants
+            assert "DB_PASSWORD" in out, kwargs
+
+
 def test_skip_is_rejected_rather_than_returning_an_empty_document() -> None:
     with pytest.raises(ValueError, match="full/medium/diff/structure/low"):
         resolve(SOURCE, query="", budget=1000, resolution="skip")
