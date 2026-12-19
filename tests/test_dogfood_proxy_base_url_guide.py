@@ -63,5 +63,8 @@ def test_proxy_banner_describes_what_the_default_mode_does() -> None:
     assert "no repository context is added" in off
     assert "ENTROLY_CONTEXT_INJECTION" in off
     assert "optimized" not in off
+    # Read tool output and source are protected by the proxy's tool policy, so
+    # the banner must not promise they are compressed.
+    assert "file reads and source code pass through whole" in off
     assert "requests that declare no tools" in cli._proxy_injection_summary("chat")
     assert "each new user question" in cli._proxy_injection_summary("always")

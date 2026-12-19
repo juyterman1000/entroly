@@ -3084,8 +3084,10 @@ def _proxy_injection_summary(mode: str) -> str:
             "bulky tool output is compressed."
         )
     return (
-        "Requests are forwarded with bulky tool output compressed; no repository "
-        "context is added (ENTROLY_CONTEXT_INJECTION=chat or always adds it)."
+        "Requests are forwarded with bulky tool output compressed behind a "
+        "recovery marker; file reads and source code pass through whole, and no "
+        "repository context is added (ENTROLY_CONTEXT_INJECTION=chat or always "
+        "adds it)."
     )
 
 
