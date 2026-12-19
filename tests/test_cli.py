@@ -68,6 +68,45 @@ def test_optimize_coverage_outputs_the_budgeted_fragments(
         assert "full unbudgeted file contents" not in emitted
 
 
+@pytest.mark.parametrize("name", ["billing.py", ".env"])
+def test_optimize_snapshot_rereads_from_disk_through_the_secret_guard(
+    tmp_path, monkeypatch, capsys, name
+):
+    """A fragment ending in "..." is re-read from disk for the snapshot.
+
+    The snapshot is made for agent prompts, and the raw re-read put whatever
+    the file held into it, credential values included.
+    """
+    from argparse import ArgumentParser
+
+    from entroly.cli_parser_core import _add_core_commands
+
+    source = tmp_path / name
+    source.write_text('API_TOKEN = "Rt5Yu7Io9Pa1Sd3Fg"\ndef settle(): ...\n', encoding="utf-8")
+    fragments = [{"source": str(source), "fragment_id": "a", "content": "def settle(): ...", "token_count": 5}]
+    engine = SimpleNamespace(
+        _use_rust=True,
+        _rust=SimpleNamespace(export_fragments=lambda: fragments),
+        advance_turn=lambda: None,
+    )
+    monkeypatch.setattr("entroly.server.EntrolyEngine", lambda: engine)
+    monkeypatch.setattr("entroly.auto_index.auto_index", lambda _engine: {"status": "skipped", "existing_fragments": 1})
+    monkeypatch.setattr(cli, "_resolve_entroly_dir", lambda: tmp_path / ".entroly")
+    monkeypatch.setitem(
+        sys.modules,
+        "entroly.dopt_selector",
+        SimpleNamespace(select=lambda candidates, **_kw: candidates, _approx_tokens=len),
+    )
+    parser = ArgumentParser()
+    _add_core_commands(parser.add_subparsers())
+    args = parser.parse_args(["optimize", "--task", "settle", "--selector", "dopt", "--quiet"])
+    cli.cmd_optimize(args)
+    emitted = capsys.readouterr().out
+    assert "Rt5Yu7Io9Pa1Sd3Fg" not in emitted
+    if name == "billing.py":
+        assert 'API_TOKEN = "[REDACTED:credential_literal]"' in emitted
+
+
 class _HealthHandler(BaseHTTPRequestHandler):
     payload = b'{"status":"ok"}'
 

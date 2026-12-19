@@ -5428,10 +5428,19 @@ def cmd_optimize(args):
                 resolved = Path(file_path)
                 if not resolved.is_absolute():
                     resolved = Path.cwd() / resolved
-                try:
-                    content = resolved.read_text(encoding="utf-8", errors="replace")
-                except Exception:
-                    pass  # keep truncated preview as fallback
+                # This snapshot is made for agent prompts, so a re-read from
+                # disk passes the same guard as indexing: never a credential
+                # file, and credential values redacted. The raw read sent
+                # whatever the file held whenever its text ended in "...".
+                from entroly.secret_guard import is_secret_filename, redact_secrets
+
+                if not is_secret_filename(resolved.name):
+                    try:
+                        content = redact_secrets(
+                            resolved.read_text(encoding="utf-8", errors="replace")
+                        )[0]
+                    except Exception:
+                        pass  # keep truncated preview as fallback
             # Detect language from file extension
             ext = source.rsplit(".", 1)[-1] if "." in source else ""
             lang_map = {
