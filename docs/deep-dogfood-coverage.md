@@ -30,7 +30,7 @@ failure is either repaired or explicitly classified with evidence.
 | Trust, verification, and security | `verification-security`, Bandit, dependency audit |
 | Exact recovery and receipts | installed MCP entrypoint, `sdk-receipts-compression`, persistence gate |
 | Provider and gateway controls | `proxy-provider-gateway`, single-binary proxy CI |
-| Learning and self-improvement | `learning-world-model`, standalone CogOps/federation contracts |
+| Learning and self-improvement | `learning-world-model`, standalone CogOps contracts |
 | Multimodal intake | `multimodal-image-planning` |
 | Runtime and packaging | Python 3.10/3.12/3.14 entrypoints, public PyPI, Node/WASM/OpenClaw |
 | Integrations and discovery | `integrations-discovery`, agent integration contracts |

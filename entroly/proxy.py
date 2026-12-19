@@ -2189,13 +2189,6 @@ class PromptCompilerProxy:
                     if event.pricing_source.startswith("unpriced:"):
                         self._usage_unpriced += 1
                 self._debit_session_budget(event)
-                if self.config.provider_usage_otel:
-                    from .provider_usage_otel import emit_provider_usage
-
-                    operation = "generate_content" if provider == "gemini" else "chat"
-                    if path.endswith("/completions") and not path.endswith("/chat/completions"):
-                        operation = "text_completion"
-                    emit_provider_usage(event, operation=operation)
 
         if not inserted:
             return
@@ -3094,35 +3087,6 @@ class PromptCompilerProxy:
                             source="proxy",
                             tokens_added=_added,
                         )
-                        from .product_telemetry import (
-                            capture_optimization_outcome,
-                            capture_savings_contribution,
-                            flush_async,
-                        )
-                        from .value_tracker import _has_priced_model, estimate_cost
-
-                        priced_model = _saved > 0 and _has_priced_model(_model)
-                        coarse_captured = capture_optimization_outcome(
-                            "proxy",
-                            before_tokens=original_tokens,
-                            after_tokens=optimized_tokens,
-                            measurement_scope="provider_bound_estimate",
-                            cost_evidence=(
-                                "modeled_positive"
-                                if priced_model
-                                else "not_available"
-                            ),
-                        )
-                        savings_captured = capture_savings_contribution(
-                            provider_tokens_saved=_saved,
-                            modeled_cost_avoided_usd=(
-                                estimate_cost(_saved, _model, kind="input")
-                                if priced_model
-                                else 0.0
-                            ),
-                        )
-                        if coarse_captured or savings_captured:
-                            flush_async()
                     except Exception:
                         pass  # Never block a request for tracking
 

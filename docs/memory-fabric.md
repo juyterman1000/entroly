@@ -10,7 +10,6 @@ It exists because Entroly now has several memory technologies:
 - SCHIPC for inter-agent memory traffic control,
 - ComplianceGate for unsafe memory traffic,
 - Pollination for learned agent lesson sharing,
-- Federation for privacy-preserving shared learning,
 - Context Receipts and WITNESS for audit and verification.
 
 The Fabric turns those into one product story:
@@ -64,7 +63,6 @@ fabric = MemoryFabric.load(".entroly/memory.json")
 | SCHIPC | Native export or built-in Python fallback | Suppresses redundant inter-agent messages before token explosion |
 | ComplianceGate | Native export or built-in Python fallback | Sensitive-content, injection and rate checks for memory traffic |
 | Pollination | Native export or built-in Python fallback | Learned agent lesson sharing and experience packs |
-| Federation | Optional / explicit | Differentially private archetype-weight sharing |
 | Context Receipts + WITNESS | Active | Audit what was selected/omitted and verify generated answers against evidence |
 
 ## Why this is different from a memory store
@@ -216,6 +214,6 @@ Every Entroly memory layer is fully productized and benchmarked against every pe
 ## Next integration milestones
 
 1. Add the four PyO3 export lines in `entroly-core/src/lib.rs`.
-2. Add public examples for SCHIPC, ComplianceGate, Pollination, and Federation using real native classes.
+2. Add public examples for SCHIPC, ComplianceGate, and Pollination using real native classes.
 3. Run an external benchmark comparing Memory Fabric against simple vector memory, Mem0/Zep-style memory, and graph-memory systems.
 4. Add a real model-output benchmark: recall -> context receipt -> answer -> WITNESS verification.

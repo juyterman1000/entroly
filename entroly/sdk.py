@@ -41,20 +41,14 @@ from .universal_compress import (
 
 
 def _track_product_surface(surface: str) -> None:
-    """Record only a daily coarse SDK surface event after explicit consent."""
-    try:
-        from .product_telemetry import capture_surface_started, flush_async
-
-        if capture_surface_started(surface):
-            flush_async()
-    except Exception:  # noqa: BLE001 — optional telemetry is fail-open
-        pass
+    """Product telemetry was removed; kept as a no-op for existing call sites."""
+    return None
 
 
 def _track_savings(before_tokens: int, after_tokens: int, label: str) -> None:
-    """Record SDK compression value to the shared telemetry sink so the
-    dashboard reflects SDK-only users (previously a hard blank). Strictly
-    fail-open: telemetry must NEVER affect compress() output or raise.
+    """Record SDK compression value in the local value tracker so the
+    dashboard reflects SDK-only users. Strictly fail-open: tracking must
+    NEVER affect compress() output or raise.
 
     SDK reductions are classified as local-only: Entroly cannot prove the
     compressed result was sent to a paid provider, so no dollar savings are
@@ -65,20 +59,6 @@ def _track_savings(before_tokens: int, after_tokens: int, label: str) -> None:
         saved = max(0, before - after)
     except (TypeError, ValueError, OverflowError):
         return
-
-    try:
-        from .product_telemetry import capture_optimization_outcome, flush_async
-
-        if before > 0 and capture_optimization_outcome(
-            f"sdk_{label}" if label in {"compress", "messages"} else "sdk_compress",
-            before_tokens=before,
-            after_tokens=after,
-            measurement_scope="local_estimate",
-            cost_evidence="not_available",
-        ):
-            flush_async()
-    except Exception:  # noqa: BLE001 — optional telemetry is fail-open
-        pass
 
     if saved <= 0:
         return

@@ -588,89 +588,72 @@ def test_audit_command_reports_formatting_failure(tmp_path, monkeypatch, capsys)
     assert "Could not format audit report" in capsys.readouterr().err
 
 
-def test_telemetry_command_requires_consent_and_discloses_schema(
+def test_telemetry_command_reports_removal_and_purges_leftovers(
     tmp_path, monkeypatch, capsys,
 ):
     monkeypatch.setenv("ENTROLY_DIR", str(tmp_path))
-    monkeypatch.setenv("ENTROLY_TELEMETRY_TESTING", "1")
-    monkeypatch.delenv("CI", raising=False)
-    cli.cmd_telemetry(SimpleNamespace(
-        action="on",
-        endpoint=None,
-        no_error_events=False,
-        json_output=False,
-    ))
+    (tmp_path / "telemetry.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "product-telemetry.jsonl").write_text("{}\n", encoding="utf-8")
+    keep = tmp_path / "unrelated.json"
+    keep.write_text("{}", encoding="utf-8")
+
+    rc = cli.cmd_telemetry(SimpleNamespace(action="on", json_output=False))
 
     output = capsys.readouterr().out
-    assert "enabled by explicit consent" in output
-    assert "Never collected: prompts, code, paths" in output
-    assert "nothing is uploaded" in output
+    assert rc == 0
+    assert "Product telemetry has been removed" in output
+    assert not (tmp_path / "telemetry.json").exists()
+    assert not (tmp_path / "product-telemetry.jsonl").exists()
+    assert keep.exists()
+
+
+def test_telemetry_command_json_status_is_always_disabled(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("ENTROLY_DIR", str(tmp_path))
+
+    rc = cli.cmd_telemetry(SimpleNamespace(action="status", json_output=True))
+
+    report = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert report["enabled"] is False
+    assert report["removed"] is True
+    assert report["upload_configured"] is False
 
 
 def _uninstall_args(**overrides):
-    values = {
-        "reason": "runtime_error",
-        "benefit": "no",
-        "surface": "mcp",
-        "duration": "1_7d",
-        "send_feedback": False,
-        "endpoint": "https://telemetry.example/v1/events",
-        "skip_feedback": False,
-        "delete_remote_telemetry": False,
-        "dry_run": False,
-        "feedback_only": False,
-        "yes": True,
-    }
+    values = {"dry_run": False, "yes": True}
     values.update(overrides)
     return SimpleNamespace(**values)
 
 
-def test_uninstall_dry_run_never_sends_purges_or_executes(monkeypatch, capsys):
-    import entroly.product_telemetry as product_telemetry
-
-    monkeypatch.setattr(
-        product_telemetry,
-        "submit_exit_feedback",
-        lambda **_kwargs: pytest.fail("dry run must not send feedback"),
-    )
-    monkeypatch.setattr(
-        product_telemetry,
-        "disable_and_purge",
-        lambda **_kwargs: pytest.fail("dry run must not purge telemetry"),
-    )
+def test_uninstall_dry_run_never_purges_or_executes(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("ENTROLY_DIR", str(tmp_path))
+    leftover = tmp_path / "telemetry.json"
+    leftover.write_text("{}", encoding="utf-8")
     monkeypatch.setattr(
         cli.subprocess,
         "run",
         lambda *_args, **_kwargs: pytest.fail("dry run must not invoke pip"),
     )
 
-    rc = cli.cmd_uninstall(_uninstall_args(dry_run=True, send_feedback=True))
+    rc = cli.cmd_uninstall(_uninstall_args(dry_run=True))
 
-    output = capsys.readouterr().out
     assert rc == 0
-    assert '"reason": "runtime_error"' in output
-    assert "Dry run: feedback was not sent" in output
+    assert "Dry run: nothing was uninstalled" in capsys.readouterr().out
+    assert leftover.exists()
 
 
-def test_uninstall_sends_one_structured_response_then_revokes_local_consent(
-    monkeypatch, capsys,
+def test_uninstall_purges_local_telemetry_and_runs_pip_without_network(
+    tmp_path, monkeypatch,
 ):
-    import entroly.product_telemetry as product_telemetry
+    import socket
 
-    sent = []
-    purged = []
+    monkeypatch.setenv("ENTROLY_DIR", str(tmp_path))
+    (tmp_path / "telemetry.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(
+        socket, "create_connection",
+        lambda *_a, **_k: pytest.fail("uninstall must not open a network connection"),
+    )
     commands = []
-    monkeypatch.setattr(
-        product_telemetry,
-        "submit_exit_feedback",
-        lambda **kwargs: sent.append(kwargs) or {"status": "sent", "sent": 1},
-    )
-    monkeypatch.setattr(
-        product_telemetry,
-        "disable_and_purge",
-        lambda **kwargs: purged.append(kwargs)
-        or {"remote_deletion": "not_requested"},
-    )
     monkeypatch.setattr(
         cli.subprocess,
         "run",
@@ -678,56 +661,11 @@ def test_uninstall_sends_one_structured_response_then_revokes_local_consent(
         or SimpleNamespace(returncode=0),
     )
 
-    rc = cli.cmd_uninstall(_uninstall_args(send_feedback=True))
+    rc = cli.cmd_uninstall(_uninstall_args())
 
     assert rc == 0
-    assert sent == [{
-        "reason": "runtime_error",
-        "benefit_outcome": "no",
-        "primary_surface": "mcp",
-        "use_duration_bucket": "1_7d",
-        "endpoint": "https://telemetry.example/v1/events",
-    }]
-    assert purged == [{"delete_remote": False}]
     assert commands[0][0][-3:] == ["uninstall", "entroly", "-y"]
-    assert "One structured exit response sent" in capsys.readouterr().out
-
-
-def test_interactive_uninstall_feedback_sending_defaults_to_no(monkeypatch, capsys):
-    import builtins
-
-    import entroly.product_telemetry as product_telemetry
-
-    answers = iter(["1", "1", "1", "1", ""])
-    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
-    monkeypatch.setattr(builtins, "input", lambda _prompt="": next(answers))
-    monkeypatch.setattr(
-        product_telemetry,
-        "submit_exit_feedback",
-        lambda **_kwargs: pytest.fail("default-No consent must not send"),
-    )
-    purged = []
-    monkeypatch.setattr(
-        product_telemetry,
-        "disable_and_purge",
-        lambda **kwargs: purged.append(kwargs)
-        or {"remote_deletion": "not_requested"},
-    )
-
-    rc = cli.cmd_uninstall(_uninstall_args(
-        reason=None,
-        benefit=None,
-        surface=None,
-        duration=None,
-        feedback_only=True,
-        yes=False,
-    ))
-
-    assert rc == 0
-    assert purged == [{"delete_remote": False}]
-    output = capsys.readouterr().out
-    assert "No exit feedback was sent" in output
-    assert "Feedback-only mode" in output
+    assert not (tmp_path / "telemetry.json").exists()
 
 
 @pytest.fixture

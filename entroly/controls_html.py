@@ -117,9 +117,6 @@ color:var(--rose);font-size:13px;line-height:1.45;}
 .control-error.show{display:block;}
 @keyframes flash{0%{background:rgba(102,126,234,0.15)}100%{background:transparent}}
 .flash{animation:flash 1.5s ease-out;}
-/* Federation warning */
-.fed-warn{padding:12px 16px;background:rgba(251,191,36,0.06);border:1px solid rgba(251,191,36,0.15);
-border-radius:10px;font-size:12px;color:var(--amber);line-height:1.5;margin-bottom:12px;}
 @media(max-width:900px){.grid,.grid3{grid-template-columns:1fr;}.main{padding:16px;}}
 </style>
 </head>
@@ -202,17 +199,6 @@ border-radius:10px;font-size:12px;color:var(--amber);line-height:1.5;margin-bott
   </div></div>
 </div></div>
 
-<!-- Federation -->
-<div class="section">
-<div class="section-title">Federation</div>
-<div class="card"><div class="card-h"><h3>&#127760; Global Learning Network</h3><span class="badge b-amber" id="fedBadge">OFF</span></div>
-<div class="card-b">
-  <div class="fed-warn">&#128274; Federation is <b>off by default</b>. No code, prompts, or symbols are ever uploaded.
-  When enabled, only aggregate weight/strategy statistics are shared anonymously.</div>
-  <div class="toggle-row"><div><div class="toggle-label">Enable Federation</div>
-  <div class="toggle-sub">Opt-in to anonymous global learning</div></div>
-  <label class="toggle"><input type="checkbox" id="fedToggle" onchange="toggleFed(this)"><span class="slider"></span></label></div>
-</div></div></div>
 
 <!-- Context -->
 <div class="section">
@@ -263,7 +249,6 @@ async function ctrlPost(url,body={},msg='Done'){
 function toggleOpt(el){ctrlPost(el.checked?'/api/control/optimization/enable':'/api/control/optimization/pause',{},el.checked?'Optimization enabled':'Optimization paused');}
 function toggleBypass(el){ctrlPost('/api/control/bypass',{enabled:el.checked},el.checked?'Bypass mode ON — requests forwarded raw':'Bypass mode OFF');}
 function toggleLearn(el){ctrlPost('/api/control/learning/enable',{enabled:el.checked},el.checked?'Local learning enabled — weights will adapt from feedback':'Local learning paused — weights frozen');}
-function toggleFed(el){if(el.checked)ctrlPost('/api/control/federation/enable',{},'Federation enabled');else ctrlPost('/api/control/federation/disable',{},'Federation disabled');}
 function setQuality(m){document.querySelectorAll('.quality-opt').forEach(b=>b.classList.toggle('active',b.dataset.q===m));
 ctrlPost('/api/control/quality',{mode:m},'Quality set to '+m);}
 async function runAutotune(){toast('Running autotune...');await ctrlPost('/api/control/learning/autotune',{},'Autotune triggered — weights will update on next proxy request');document.getElementById('weightsPanel').classList.add('flash');setTimeout(()=>document.getElementById('weightsPanel').classList.remove('flash'),1600);}
@@ -317,9 +302,6 @@ async function refresh(){
     document.getElementById('bypassToggle').checked=s.optimization.bypass;
     document.getElementById('qualBadge').textContent=s.optimization.quality;
     document.querySelectorAll('.quality-opt').forEach(b=>b.classList.toggle('active',b.dataset.q===s.optimization.quality));
-    document.getElementById('fedToggle').checked=s.federation.enabled;
-    document.getElementById('fedBadge').textContent=s.federation.enabled?s.federation.mode.toUpperCase():'OFF';
-    document.getElementById('fedBadge').className='badge '+(s.federation.enabled?'b-green':'b-amber');
     // Enrich repo data with live engine stats via /api/metrics
     let repos=s.repos||[];
     try{const mr=await fetch('/api/metrics');const md=await mr.json();

@@ -5,7 +5,7 @@ An authenticated HTTPS API selects query-relevant context using the published
 checkpoints and recovery; this endpoint provides bounded, stateless selection.
 
 No cluster, Helm, Argo CD, database, paid AI inference or custom domain is needed.
-The existing community-savings Worker is independent and is not changed here.
+The former community-savings collector source and deployment workflow have been removed.
 
 ## Run and verify
 

@@ -92,7 +92,7 @@ def test_memory_fabric_reports_layer_capabilities() -> None:
     assert layers["schipc"].status == "available"
     assert layers["compliance_gate"].status == "available"
     assert layers["pollination"].status == "available"
-    assert "federation" in layers
+    assert "federation" not in layers
     assert "receipts_witness" in layers
 
 
