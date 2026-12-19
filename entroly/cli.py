@@ -1242,10 +1242,9 @@ def cmd_proxy(args):
   {C.GREEN}{C.BOLD}Proxy live at http://{config.host}:{config.port}{C.RESET}
   {C.GREEN}{C.BOLD}Dashboard at http://localhost:{dashboard_port}{C.RESET}
 
-  {C.BOLD}To use:{C.RESET} Set your AI tool's API base URL to:
-    {C.CYAN}http://localhost:{config.port}/v1{C.RESET}
+{_proxy_base_url_guide(config.port)}
 
-  {C.GRAY}Every LLM request is intercepted -> optimized -> forwarded.{C.RESET}
+  {C.GRAY}{_proxy_injection_summary(config.context_injection)}{C.RESET}
   {C.GRAY}Live pipeline latency: http://localhost:{dashboard_port} — or `entroly status`.{C.RESET}
   {C.GRAY}File watcher active — new/modified files auto-indexed every 120s.{C.RESET}
   {C.GRAY}Press Ctrl+C to stop.{C.RESET}
@@ -3046,6 +3045,30 @@ def _recommend_quality(project: dict, file_count: int) -> str:
         return "quality" if file_count > 500 else "balanced"
 
     return "balanced"
+
+
+def _proxy_injection_summary(mode: str) -> str:
+    """One line on what the proxy does to a request, by context-injection mode.
+
+    The banner said "Every LLM request is intercepted -> optimized ->
+    forwarded" in every mode, but repository context is opt-in and off by
+    default (docs/compression-proxy.md): a default proxy forwards a request
+    with tool output compressed and nothing added.
+    """
+    if mode == "always":
+        return (
+            "Repository context is added to each new user question; "
+            "bulky tool output is compressed."
+        )
+    if mode == "chat":
+        return (
+            "Repository context is added to requests that declare no tools; "
+            "bulky tool output is compressed."
+        )
+    return (
+        "Requests are forwarded with bulky tool output compressed; no repository "
+        "context is added (ENTROLY_CONTEXT_INJECTION=chat or always adds it)."
+    )
 
 
 def _proxy_base_url_guide(port: int) -> str:
