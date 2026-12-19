@@ -44,7 +44,7 @@ Deterministic compression and preregistered string-evidence retention on 4 gener
 
 ```bash
 python -m benchmarks.compression_gauntlet run \
-  --External Baseline A-python /path/to/External Baseline A-0.31.0-venv/bin/python \
+  --external_adapter-python /path/to/external_adapter-0.31.0-venv/bin/python \
   --require-comparator \
   --runs 3 --warmups 1 \
   --output benchmarks/results/compression_gauntlet.json \

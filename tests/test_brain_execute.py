@@ -97,6 +97,15 @@ def test_a_slow_script_is_stopped_and_says_so(enabled, workspace) -> None:
     assert result.meta.get("timed_out") is True
 
 
+def test_a_timed_out_script_keeps_what_it_printed(enabled, workspace) -> None:
+    code = "import sys, time\nprint('partial before timeout')\nsys.stdout.flush()\ntime.sleep(30)\n"
+    result = brain_execute(code, workspace=workspace, timeout_s=1)
+
+    assert result.ok is False
+    assert result.meta.get("timed_out") is True
+    assert "partial before timeout" in result.stdout
+
+
 def test_oversized_output_is_capped_and_reports_the_cap(enabled, workspace) -> None:
     """A silent prefix would read as the whole answer."""
     result = brain_execute("print('x' * 100_000)", workspace=workspace, max_output_bytes=512)

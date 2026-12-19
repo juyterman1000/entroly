@@ -175,3 +175,21 @@ def test_route_order_is_independent_of_line_endings(tmp_path: Path) -> None:
 
     assert observed["lf"] == observed["crlf"]
     assert observed["lf"] == ["/v1/users/:name", "/v1/users/{user_id}"]
+
+
+def test_route_source_span_follows_ast_lines_past_a_form_feed(tmp_path: Path) -> None:
+    source = (
+        "from fastapi import FastAPI\n"
+        "# page\x0cbreak\n"
+        "app = FastAPI()\n"
+        "\n"
+        '@app.get("/items")\n'
+        "def items():\n"
+        "    return []\n"
+    )
+    _write(tmp_path, "api.py", source)
+    index = build_repository_index(tmp_path)
+    payload = build_verified_routes(tmp_path, index, index_digest="sha256:test")
+    span = payload["routes"][0]["source"]
+    raw = source.encode("utf-8")
+    assert raw[span["start_byte"]:span["end_byte"]].startswith(b'app.get("/items")')

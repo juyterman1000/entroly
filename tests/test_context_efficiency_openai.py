@@ -5,6 +5,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from entroly.tokens import tokenizer_is_exact
 from jsonschema import Draft202012Validator
 
 from benchmarks.context_efficiency_baseline import build_head_tail_manifest
@@ -35,6 +37,12 @@ class _FakeCompletions:
         if isinstance(response, Exception):
             raise response
         return response
+
+
+requires_o200k = pytest.mark.skipif(
+    not tokenizer_is_exact(),
+    reason="needs the o200k_base encoding cached locally; it cannot be downloaded offline",
+)
 
 
 def _response(answer: str, request_id: str, prompt_tokens: int):
@@ -263,6 +271,7 @@ def test_self_hosted_provider_records_zero_api_fee_without_claiming_zero_compute
     assert all(trial.billed_cost_usd == 0.0 for trial in trials)
 
 
+@requires_o200k
 def test_frozen_algorithmic_baseline_joins_the_same_paired_matrix(tmp_path):
     tiktoken = pytest.importorskip("tiktoken")
 
@@ -322,6 +331,7 @@ def test_frozen_algorithmic_baseline_joins_the_same_paired_matrix(tmp_path):
     assert baseline.manifest_sha256 in trials[0].experiment_config
 
 
+@requires_o200k
 def test_frozen_baseline_rejects_source_or_output_tampering(tmp_path):
     tiktoken = pytest.importorskip("tiktoken")
 

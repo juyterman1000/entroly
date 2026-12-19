@@ -61,7 +61,7 @@ from dominating a pooled timing result.
 ```powershell
 python -m benchmarks.compression_latency run `
   --phase holdout `
-  --External Baseline A-python C:\path\to\External Baseline A-0.31.0\Scripts\python.exe `
+  --external_adapter-python C:\path\to\baseline-venv\Scripts\python.exe `
   --output benchmarks/results/compression_latency_holdout.json
 
 python -m benchmarks.compression_latency verify `

@@ -191,3 +191,38 @@ def test_snapshot_fails_closed_on_surrogateescaped_source_bytes(tmp_path: Path) 
         store.put_json(context)
 
     assert list(store.context_dir.glob("*.json")) == []
+
+
+def test_snapshot_write_failure_keeps_the_real_error_and_cleans_up(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import errno
+
+    import entroly.work_context_snapshot_store as module
+
+    store = _store(tmp_path)
+    real_fdopen = os.fdopen
+
+    class _FullDisk:
+        def __init__(self, handle):
+            self._handle = handle
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self._handle.close()
+            return False
+
+        def write(self, _data):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(
+        module.os, "fdopen", lambda fd, *args, **kwargs: _FullDisk(real_fdopen(fd, *args, **kwargs))
+    )
+    with pytest.raises(OSError) as caught:
+        store.put_json(_context())
+    monkeypatch.undo()
+
+    assert caught.value.errno == errno.ENOSPC
+    assert list(store.context_dir.glob(".context-*.tmp")) == []

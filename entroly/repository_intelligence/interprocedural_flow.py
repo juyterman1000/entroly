@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Mapping
 
-from .models import CallEdge, RepositoryIndex, Symbol, UnresolvedCall
+from .models import CallEdge, RepositoryIndex, Symbol, UnresolvedCall, python_line_offsets
 
 INTERPROCEDURAL_FLOW_SCHEMA_VERSION = "entroly.verified-interprocedural-flow.v1"
 
@@ -99,11 +99,7 @@ class _SourceCache:
             self.values[path] = None
             self.status[path] = "parse-failed"
             return None
-        offsets = [0]
-        running = 0
-        for line in text.splitlines(keepends=True):
-            running += len(line.encode("utf-8", errors="surrogateescape"))
-            offsets.append(running)
+        offsets = python_line_offsets(text)
         parents = {
             child: parent
             for parent in ast.walk(tree)

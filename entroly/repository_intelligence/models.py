@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Mapping
@@ -126,6 +127,29 @@ class TestCandidate:
             "score": round(self.score, 6),
             "reasons": list(self.reasons),
         }
+
+
+_PYTHON_NEWLINE = re.compile(rb"\r\n|\r|\n")
+
+
+def python_line_offsets(source: str | bytes) -> list[int]:
+    """Byte offset of each line start, with lines numbered the way ``ast`` does.
+
+    ``offsets[n - 1]`` is where line ``n`` starts and the last entry is the end
+    of the source. Only LF, CRLF and CR end a line: ``str.splitlines`` also
+    breaks on form feed, \\x0b, \\x1c-\\x1e, U+0085, U+2028 and U+2029, which would
+    shift every offset after such a character away from ast's line numbers.
+    """
+    raw = (
+        source.encode("utf-8", errors="surrogateescape")
+        if isinstance(source, str)
+        else source
+    )
+    offsets = [0]
+    offsets.extend(match.end() for match in _PYTHON_NEWLINE.finditer(raw))
+    if offsets[-1] != len(raw):
+        offsets.append(len(raw))
+    return offsets
 
 
 def normalize_relative(path: str | os.PathLike[str]) -> str:

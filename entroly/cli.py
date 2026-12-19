@@ -4673,7 +4673,7 @@ def cmd_doctor(args):
         try:
             with open(tuning_path) as f:
                 tc = json.load(f)
-            defaults = {"recency": 0.30, "frequency": 0.25, "semantic": 0.25, "entropy": 0.20}
+            defaults = {"recency": 0.30, "frequency": 0.25, "semantic_sim": 0.25, "entropy": 0.20}
             weights = tc.get("weights", defaults)
             drift = sum(abs(weights.get(k, v) - v) for k, v in defaults.items())
             if drift < 0.1:
@@ -5005,7 +5005,7 @@ def cmd_migrate(args):
             # Ensure all required sections exist
             changed = False
             if "weights" not in tc:
-                tc["weights"] = {"recency": 0.30, "frequency": 0.25, "semantic": 0.25, "entropy": 0.20}
+                tc["weights"] = {"recency": 0.30, "frequency": 0.25, "semantic_sim": 0.25, "entropy": 0.20}
                 changed = True
             if "decay" not in tc:
                 tc["decay"] = {"half_life": 15, "min_relevance": 0.05}
@@ -5058,31 +5058,31 @@ def cmd_role(args):
     roles = {
         "frontend": {
             "description": "Frontend developer (React, Vue, CSS)",
-            "weights": {"recency": 0.25, "frequency": 0.30, "semantic": 0.30, "entropy": 0.15},
+            "weights": {"recency": 0.25, "frequency": 0.30, "semantic_sim": 0.30, "entropy": 0.15},
             "note": "Component reuse is a repetition pattern — frequency captures it; "
                     "semantic similarity finds the right component class at retrieval.",
         },
         "backend": {
             "description": "Backend developer (API, database, services)",
-            "weights": {"recency": 0.30, "frequency": 0.20, "semantic": 0.25, "entropy": 0.25},
+            "weights": {"recency": 0.30, "frequency": 0.20, "semantic_sim": 0.25, "entropy": 0.25},
             "note": "Backend work spans heterogeneous subsystems (HTTP, DB, auth, queues); "
                     "entropy diversifies selection across them rather than collapsing into one.",
         },
         "sre": {
             "description": "SRE / DevOps (infra, CI/CD, monitoring)",
-            "weights": {"recency": 0.35, "frequency": 0.15, "semantic": 0.20, "entropy": 0.30},
+            "weights": {"recency": 0.35, "frequency": 0.15, "semantic_sim": 0.20, "entropy": 0.30},
             "note": "Infra state drifts fast (recency) and configs come from many distinct "
                     "sources — k8s, Terraform, GHA, Dockerfiles — (entropy).",
         },
         "data": {
             "description": "Data engineer / ML (SQL, pipelines, notebooks)",
-            "weights": {"recency": 0.20, "frequency": 0.30, "semantic": 0.30, "entropy": 0.20},
+            "weights": {"recency": 0.20, "frequency": 0.30, "semantic_sim": 0.30, "entropy": 0.20},
             "note": "Pipelines reuse table/column/schema names heavily; frequency picks up "
                     "the repetition, semantic matches the right transform or model.",
         },
         "fullstack": {
             "description": "Full-stack developer (balanced across all areas)",
-            "weights": {"recency": 0.25, "frequency": 0.25, "semantic": 0.25, "entropy": 0.25},
+            "weights": {"recency": 0.25, "frequency": 0.25, "semantic_sim": 0.25, "entropy": 0.25},
             "note": "Uniform priors when workload mix is unknown — maximum-entropy default.",
         },
     }
@@ -5101,7 +5101,7 @@ def cmd_role(args):
             w = info["weights"]
             print(f"  {C.CYAN}{name:12s}{C.RESET} {info['description']}")
             print(f"               R={w['recency']:.2f}  F={w['frequency']:.2f}  "
-                  f"S={w['semantic']:.2f}  E={w['entropy']:.2f}")
+                  f"S={w['semantic_sim']:.2f}  E={w['entropy']:.2f}")
             print(f"               {C.GRAY}{info['note']}{C.RESET}\n")
         print(f"  {C.GRAY}Rationales are information-theoretic starting points, not measurements.{C.RESET}")
         print(f"  {C.GRAY}Run {C.CYAN}entroly autotune{C.GRAY} after applying to calibrate on your codebase.{C.RESET}")
@@ -5124,7 +5124,7 @@ def cmd_role(args):
         print(f"  {C.GREEN}Applied '{name}' role preset:{C.RESET}")
         w = role["weights"]
         print(f"    R={w['recency']:.2f}  F={w['frequency']:.2f}  "
-              f"S={w['semantic']:.2f}  E={w['entropy']:.2f}")
+              f"S={w['semantic_sim']:.2f}  E={w['entropy']:.2f}")
         print(f"    {C.GRAY}Wrote {tuning_path}{C.RESET}")
         print(f"    {C.GRAY}{role['note']}{C.RESET}")
         print(f"    {C.GRAY}Run {C.CYAN}entroly autotune{C.GRAY} to calibrate on your codebase.{C.RESET}\n")

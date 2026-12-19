@@ -36,6 +36,10 @@ def main() -> int:
         return 0
     if os.getenv("ENTROLY_TEST_SECRET"):
         return 19
+    if "--noisy-stderr" in sys.argv:
+        # More than any OS pipe buffer, so an undrained stderr blocks this write.
+        sys.stderr.write("x" * (512 * 1024))
+        sys.stderr.flush()
     root = None
     source_uri = None
     while True:

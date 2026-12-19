@@ -25,11 +25,11 @@ Install the competitor in an isolated environment so its dependencies cannot
 change Entroly's runtime:
 
 ```bash
-python -m venv .venv-External Baseline A
-.venv-External Baseline A/bin/python -m pip install "External Baseline A-ai==0.31.0"
+python -m venv .venv-baseline
+.venv-baseline/bin/python -m pip install "<baseline-package>==0.31.0"
 
 python -m benchmarks.compression_gauntlet run \
-  --External Baseline A-python .venv-External Baseline A/bin/python \
+  --external_adapter-python .venv-baseline/bin/python \
   --require-comparator \
   --runs 5 --warmups 2 \
   --output benchmarks/results/compression_gauntlet.json \
@@ -40,8 +40,8 @@ python -m benchmarks.compression_gauntlet verify \
   benchmarks/results/compression_gauntlet.json
 ```
 
-On Windows, use `.venv-External Baseline A\Scripts\python.exe` for
-`--External Baseline A-python`.
+On Windows, use `.venv-baseline\Scripts\python.exe` for
+`--external_adapter-python`.
 
 ## What this can and cannot prove
 

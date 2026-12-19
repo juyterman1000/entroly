@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from entroly.tokens import tokenizer_is_exact
 from scripts import readme_proof
 
 
@@ -12,7 +13,8 @@ from scripts import readme_proof
             "model-recovery",
             "24/24",
             marks=pytest.mark.skipif(
-                not readme_proof.model_recovery_tokenizer_available(),
+                not readme_proof.model_recovery_tokenizer_available()
+                or not tokenizer_is_exact(),
                 reason="artifact verification requires its frozen o200k tokenizer",
             ),
         ),

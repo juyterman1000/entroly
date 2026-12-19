@@ -749,7 +749,9 @@ fn query_entities(query: &str) -> HashSet<String> {
 /// Faithful port of qccr.py `_split_sentences` (whose regex uses lookbehind the
 /// regex crate can't express): split AFTER `[.!?]`+whitespace (whitespace run
 /// consumed), and after `\n\n` / `;\n` / `}\n` (zero-width). Keep chunks whose
-/// trimmed length >= MIN_SENTENCE_CHARS.
+/// trimmed length >= MIN_SENTENCE_CHARS. Leading blank lines and trailing
+/// whitespace are removed, but the leading indentation of the first line is
+/// kept so code excerpts stay faithful.
 fn split_sentences(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     let n = chars.len();
@@ -778,8 +780,13 @@ fn split_sentences(text: &str) -> Vec<String> {
     }
     chunks
         .into_iter()
-        .map(|s| s.trim().to_string())
-        .filter(|s| s.chars().count() >= MIN_SENTENCE_CHARS)
+        .filter(|s| s.trim().chars().count() >= MIN_SENTENCE_CHARS)
+        .map(|s| {
+            let s = s.trim_end();
+            let first = s.find(|c: char| !c.is_whitespace()).unwrap_or(0);
+            let line_start = s[..first].rfind('\n').map_or(0, |nl| nl + 1);
+            s[line_start..].to_string()
+        })
         .collect()
 }
 
@@ -1379,6 +1386,21 @@ mod tests {
             .expect("structural dependency must survive lexical top-k pressure");
         assert!(target.content.contains("def target("), "{}", target.content);
         assert!(target.content.contains("beta: int"), "{}", target.content);
+    }
+
+    #[test]
+    fn split_sentences_keeps_leading_indentation_of_code_lines() {
+        let text = "def load(path):\n    raw = open(path).read();\n\n    data = json.loads(raw)\n    return data\n";
+        let s = split_sentences(text);
+        assert_eq!(
+            s,
+            vec![
+                "def load(path):\n    raw = open(path).read();".to_string(),
+                "    data = json.loads(raw)\n    return data".to_string(),
+            ]
+        );
+        // Short pieces are still dropped by their trimmed length.
+        assert!(split_sentences("        x = 1;\n").is_empty());
     }
 
     #[test]

@@ -36,7 +36,7 @@ from typing import Any, Callable
 from .adaptive_pruner import EntrolyPruner, FragmentGuard
 from .autotune import ComponentFeedbackBus, DreamingLoop, FeedbackJournal, TaskProfileOptimizer
 from .online_learner import OnlinePrism, compute_implicit_reward, compute_contributions
-from .path_safety import resolve_dir_within, resolve_file_within, resolve_output_within
+from .path_safety import resolve_dir_within, resolve_file_within, resolve_output_within, strip_relative_prefix
 from .cache_aligner import CacheAligner
 from .belief_compiler import BeliefCompiler
 from .change_listener import WorkspaceChangeListener
@@ -2557,13 +2557,13 @@ class EntrolyEngine:
         """
         if not source_paths:
             return
-        wanted = {p.replace("\\", "/").lstrip("./") for p in source_paths if p}
+        wanted = {strip_relative_prefix(p.replace("\\", "/")) for p in source_paths if p}
         if not wanted:
             return
         try:
             promoted: list[str] = []
             for frag in getattr(self, "_fragments", {}).values():
-                src = (getattr(frag, "source", "") or "").replace("\\", "/").lstrip("./")
+                src = strip_relative_prefix((getattr(frag, "source", "") or "").replace("\\", "/"))
                 if src in wanted:
                     promoted.append(frag.id if hasattr(frag, "id") else getattr(frag, "fragment_id", ""))
             promoted = [p for p in promoted if p]

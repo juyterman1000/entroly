@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from entroly.tokens import tokenizer_is_exact
+
 pytest.importorskip("tiktoken", reason="compression frontier requires benchmark extras")
 
 from benchmarks.compression_frontier import (
@@ -20,6 +22,12 @@ from benchmarks.compression_frontier import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+requires_o200k = pytest.mark.skipif(
+    not tokenizer_is_exact(),
+    reason="needs the o200k_base encoding cached locally; it cannot be downloaded offline",
+)
 
 
 def _adapter(system: str, trials: list[Trial], output: str) -> dict[str, object]:
@@ -45,6 +53,7 @@ def _adapter(system: str, trials: list[Trial], output: str) -> dict[str, object]
     }
 
 
+@requires_o200k
 def test_frontier_report_verifier_detects_output_tampering() -> None:
     content = " ".join(["irrelevant context"] * 120) + " gold-answer"
     trials = [
@@ -117,6 +126,7 @@ def test_superiority_gate_requires_every_statistical_and_downstream_guard() -> N
     assert not gate["reasons"]
 
 
+@requires_o200k
 def test_committed_frontier_artifacts_and_public_scope_are_in_sync() -> None:
     result_path = ROOT / "benchmarks" / "results" / "compression_frontier.json"
     report = json.loads(result_path.read_text(encoding="utf-8"))

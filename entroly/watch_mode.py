@@ -160,6 +160,7 @@ def run_watch_loop(
         Suppress progress messages.
     """
     root = Path(root).resolve()
+    output_resolved = Path(output_path).resolve() if output_path else None
 
     def _run_and_write(changed_files: list[str] | None = None) -> None:
         t0 = time.monotonic()
@@ -186,6 +187,12 @@ def run_watch_loop(
     _run_and_write()
 
     def _on_change(changed: list[str]) -> None:
+        # Our own write to output_path is not a change to repack for; reacting
+        # to it would repack forever when the output lives under root.
+        if output_resolved is not None:
+            changed = [p for p in changed if Path(p).resolve() != output_resolved]
+            if not changed:
+                return
         if not quiet:
             n = len(changed)
             label = changed[0] if n == 1 else f"{n} files"

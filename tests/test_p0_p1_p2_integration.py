@@ -115,50 +115,47 @@ class TestP0_ECE_PostResponse:
 class TestP1_WitnessDefaultAudit:
     """Verify WITNESS is ON by default (audit mode) and can be opted out."""
 
-    def test_default_witness_mode_is_audit(self):
+    @staticmethod
+    def _mode(monkeypatch, config, **env):
+        from entroly.proxy import PromptCompilerProxy
+
+        for name in ("ENTROLY_WITNESS", "ENTROLY_WITNESS_MODE"):
+            monkeypatch.delenv(name, raising=False)
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        return PromptCompilerProxy(object(), config())._witness_mode
+
+    def test_default_witness_mode_is_audit(self, monkeypatch):
         """With no env override, WITNESS should default to 'audit'."""
-        # Ensure no override
-        old = os.environ.pop("ENTROLY_WITNESS", None)
-        try:
-            # Simulate the proxy logic
-            witness_mode = ""  # default from config
-            if not witness_mode or witness_mode == "off":
-                if os.environ.get("ENTROLY_WITNESS", "1") == "0":
-                    witness_mode = "off"
-                else:
-                    witness_mode = "audit"
-            assert witness_mode == "audit"
-        finally:
-            if old is not None:
-                os.environ["ENTROLY_WITNESS"] = old
+        from entroly.proxy_config import ProxyConfig
 
-    def test_explicit_disable_via_env(self):
+        assert self._mode(monkeypatch, ProxyConfig) == "audit"
+        assert self._mode(monkeypatch, ProxyConfig.from_env) == "audit"
+
+    def test_explicit_disable_via_env(self, monkeypatch):
         """ENTROLY_WITNESS=0 should disable WITNESS."""
-        old = os.environ.get("ENTROLY_WITNESS")
-        os.environ["ENTROLY_WITNESS"] = "0"
-        try:
-            witness_mode = ""
-            if not witness_mode or witness_mode == "off":
-                if os.environ.get("ENTROLY_WITNESS", "1") == "0":
-                    witness_mode = "off"
-                else:
-                    witness_mode = "audit"
-            assert witness_mode == "off"
-        finally:
-            if old is not None:
-                os.environ["ENTROLY_WITNESS"] = old
-            else:
-                os.environ.pop("ENTROLY_WITNESS", None)
+        from entroly.proxy_config import ProxyConfig
 
-    def test_config_override_takes_precedence(self):
+        assert self._mode(monkeypatch, ProxyConfig, ENTROLY_WITNESS="0") == "off"
+
+    def test_explicit_off_is_honoured(self, monkeypatch):
+        """witness_mode=off (config, env or `--witness off`) must stay off."""
+        from entroly.proxy_config import ProxyConfig
+
+        assert self._mode(
+            monkeypatch, lambda: ProxyConfig(witness_mode="off")
+        ) == "off"
+        assert self._mode(
+            monkeypatch, ProxyConfig.from_env, ENTROLY_WITNESS_MODE="off"
+        ) == "off"
+
+    def test_config_override_takes_precedence(self, monkeypatch):
         """If config explicitly says 'strict', that overrides default."""
-        witness_mode = "strict"  # from config
-        if not witness_mode or witness_mode == "off":
-            if os.environ.get("ENTROLY_WITNESS", "1") == "0":
-                witness_mode = "off"
-            else:
-                witness_mode = "audit"
-        assert witness_mode == "strict"
+        from entroly.proxy_config import ProxyConfig
+
+        assert self._mode(
+            monkeypatch, lambda: ProxyConfig(witness_mode="strict")
+        ) == "strict"
 
 
 # ═══════════════════════════════════════════════════════════════════════

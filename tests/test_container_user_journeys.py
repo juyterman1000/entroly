@@ -280,6 +280,24 @@ def test_base_wheel_declares_every_public_proxy_runtime() -> None:
         assert 'entroly = "entroly.docker_launcher_safe:launch"' in manifest
 
 
+def test_runtime_image_installs_every_base_dependency() -> None:
+    # The image copies entroly/ instead of installing the package, so each
+    # base dependency must appear in its own pip install line.
+    import re
+
+    manifest = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    dependency_block = manifest.split("dependencies = [", 1)[1].split("\n]", 1)[0]
+    declared = re.findall(r'^\s*"([^"]+)",', dependency_block, flags=re.MULTILINE)
+    dockerfile = (ROOT / "deploy" / "Dockerfile.entroly").read_text(encoding="utf-8")
+    runtime = dockerfile.split("FROM python:", 2)[2]
+
+    assert declared
+    for requirement in declared:
+        if requirement.startswith("entroly-core"):
+            continue  # built from source in the builder stage
+        assert f'"{requirement}"' in runtime, requirement
+
+
 def test_dockerfile_uses_truthful_dispatch_and_mode_aware_health() -> None:
     dockerfile = (ROOT / "deploy" / "Dockerfile.entroly").read_text(encoding="utf-8")
 

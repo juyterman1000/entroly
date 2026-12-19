@@ -146,6 +146,14 @@ class MemoryFabric:
     def load(cls, path: str | os.PathLike[str], **kwargs: object) -> "MemoryFabric":
         fabric = cls(**kwargs)
         fabric.memory_os = MemoryOS.load(path)
+        fabric.graph = MemoryGraph()
+        fabric.write_gate = WriteGate(fabric.memory_os)
+        fabric.hybrid_retriever = HybridRetriever(fabric.memory_os, graph=fabric.graph)
+        for entry in list(fabric.memory_os._entries.values()):
+            if entry.entities:
+                if entry.supersedes:
+                    fabric.graph.supersede_memory(entry.supersedes, entry.id)
+                fabric.graph.index_memory(entry.id, list(entry.entities), content=entry.content)
         return fabric
 
     def save(self, path: str | os.PathLike[str]) -> Path:

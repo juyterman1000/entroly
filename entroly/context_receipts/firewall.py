@@ -102,7 +102,7 @@ def _check_fingerprint_closure(
         if not recorded_fp or not text:
             continue
         computed = hashlib.sha256(text.encode("utf-8")).hexdigest()
-        if computed != recorded_fp:
+        if computed != recorded_fp.removeprefix("sha256:"):
             violations.append(FirewallViolation(
                 check="fingerprint_closure",
                 chunk_id=item.get("chunk_id", "unknown"),
@@ -146,11 +146,19 @@ def _check_dependency_closure(
 def _check_source_closure(
     selected: list[dict], source_fps: dict, violations: list[FirewallViolation]
 ) -> None:
+    # Pipeline receipts nest per-document fingerprints under "source_bytes" /
+    # "documents"; flat path -> fingerprint maps are accepted as well.
+    known_sources = source_fps
+    for key in ("source_bytes", "documents"):
+        nested = source_fps.get(key) if isinstance(source_fps, dict) else None
+        if isinstance(nested, dict):
+            known_sources = nested
+            break
     for item in selected:
         if not isinstance(item, dict):
             continue
         source_path = item.get("source_path", "")
-        if source_path and source_path not in source_fps:
+        if source_path and source_path not in known_sources:
             violations.append(FirewallViolation(
                 check="source_closure",
                 chunk_id=item.get("chunk_id", "unknown"),

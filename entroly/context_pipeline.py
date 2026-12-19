@@ -629,7 +629,8 @@ class ContextTransformPipeline:
             )
             return None
         try:
-            line_count = max(1, original.count("\n") + 1)
+            # Count lines the way the store slices them (str.splitlines).
+            line_count = max(1, len(original.splitlines(keepends=True)))
             receipt = {
                 "version": _PIPELINE_VERSION,
                 "scope_sha256": envelope.scope_fingerprint,

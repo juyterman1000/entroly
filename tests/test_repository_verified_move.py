@@ -142,3 +142,35 @@ def test_file_move_refuses_source_changed_after_preview(tmp_path: Path) -> None:
             expected_plan_sha256=plan["receipt"]["plan_sha256"],
             acknowledge_incomplete=True,
         )
+
+
+def test_file_move_rewrites_import_after_a_form_feed(tmp_path: Path) -> None:
+    _write(tmp_path, "old.py", "def execute():\n    return 1\n")
+    _write(
+        tmp_path,
+        "app.py",
+        "# page\x0cbreak\nimport old\n",
+    )
+    service = RepositoryIntelligenceService(tmp_path)
+    summary = service.summary()
+    assert service._index is not None
+    plan = build_verified_file_move_plan(
+        tmp_path,
+        service._index,
+        "old.py",
+        "new.py",
+        index_digest=str(summary["index_digest"]),
+    )
+    assert plan["blockers"] == []
+    assert plan["safe_to_apply"] is True
+    apply_verified_file_move_plan(
+        tmp_path,
+        service._index,
+        plan,
+        index_digest=str(summary["index_digest"]),
+        expected_plan_sha256=plan["receipt"]["plan_sha256"],
+        acknowledge_incomplete=True,
+    )
+    assert (tmp_path / "app.py").read_text(encoding="utf-8") == (
+        "# page\x0cbreak\nimport new as old\n"
+    )

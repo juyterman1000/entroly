@@ -636,3 +636,18 @@ def test_stage2_confirmation_episodes_are_disjoint_from_stage1_selection_episode
     # Without the global offset the same split replays 80 of 120 episodes.
     unsalted = feedback_to_episodes(history[split_idx:], dims, win)
     assert sum((ep.adapt_targets, ep.adapt_noise) in explore_keys for ep in unsalted) == 80
+
+
+@pytest.mark.parametrize(
+    ("eta_base", "eta_floor"),
+    [(-0.5, -1.0), (0.0, 0.0), (0.5, 0.0), (0.5, -0.1), (float("nan"), 0.28)],
+)
+def test_operator_spec_rejects_non_positive_or_non_finite_step_sizes(eta_base, eta_floor):
+    with pytest.raises(ValueError, match="eta_"):
+        BregmanOperatorSpec(eta_base=eta_base, eta_floor=eta_floor).validate()
+
+
+def test_operator_spec_accepts_positive_step_sizes():
+    for eta_base, eta_floor in ((0.8, 0.28), (0.5, 0.5)):
+        spec = BregmanOperatorSpec(eta_base=eta_base, eta_floor=eta_floor)
+        assert spec.validate() is None

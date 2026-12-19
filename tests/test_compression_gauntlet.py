@@ -6,6 +6,8 @@ import os
 
 import pytest
 
+from entroly.tokens import tokenizer_is_exact
+
 pytest.importorskip("tiktoken", reason="compression gauntlet requires benchmark extras")
 
 from benchmarks.compression_gauntlet import (
@@ -18,6 +20,12 @@ from benchmarks.compression_gauntlet import (
     render_svg,
     run_adapter,
     verify_report,
+)
+
+
+requires_o200k = pytest.mark.skipif(
+    not tokenizer_is_exact(),
+    reason="needs the o200k_base encoding cached locally; it cannot be downloaded offline",
 )
 
 
@@ -93,6 +101,7 @@ def test_entroly_adapter_preserves_every_preregistered_needle() -> None:
         )
 
 
+@requires_o200k
 def test_single_participant_is_not_a_competitive_claim() -> None:
     scenarios = build_scenarios()
     adapter = run_adapter("entroly", _payload())
@@ -108,6 +117,7 @@ def test_single_participant_is_not_a_competitive_claim() -> None:
     assert "NO COMPETITIVE CLAIM" in render_markdown(report)
 
 
+@requires_o200k
 def test_evidence_loss_disqualifies_smaller_output() -> None:
     scenarios = build_scenarios()
     entroly = run_adapter("entroly", _payload())
@@ -137,6 +147,7 @@ def test_evidence_loss_disqualifies_smaller_output() -> None:
     assert report["suite_winner"] is None
 
 
+@requires_o200k
 def test_artifact_verifier_rejects_tampered_output() -> None:
     scenarios = build_scenarios()
     adapter = run_adapter("entroly", _payload())
@@ -153,6 +164,7 @@ def test_artifact_verifier_rejects_tampered_output() -> None:
         verify_report(tampered)
 
 
+@requires_o200k
 def test_artifact_verifier_rejects_malformed_historical_entroly_version() -> None:
     scenarios = build_scenarios()
     adapter = run_adapter("entroly", _payload())
@@ -167,6 +179,7 @@ def test_artifact_verifier_rejects_malformed_historical_entroly_version() -> Non
         verify_report(report)
 
 
+@requires_o200k
 def test_generation_gate_rejects_current_implementation_drift() -> None:
     scenarios = build_scenarios()
     adapter = run_adapter("entroly", _payload())
@@ -181,6 +194,7 @@ def test_generation_gate_rejects_current_implementation_drift() -> None:
         verify_report(report, require_current_implementation=True)
 
 
+@requires_o200k
 def test_social_card_keeps_scope_caveat_attached() -> None:
     scenarios = build_scenarios()
     first = run_adapter("entroly", _payload())
@@ -198,6 +212,7 @@ def test_social_card_keeps_scope_caveat_attached() -> None:
     assert "not downstream answer quality or ML superiority" in svg
 
 
+@requires_o200k
 def test_tied_participants_do_not_create_a_winner() -> None:
     scenarios = build_scenarios()
     first = run_adapter("entroly", _payload())

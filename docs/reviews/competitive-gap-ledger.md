@@ -25,7 +25,7 @@ That requires executing both tools on shared workloads, which has not been done.
 | system | source | version | date | license | install | pinned? |
 |---|---|---|---|---|---|---|
 | Entroly | this repo | 1.0.73 | 2026-08-03 | see repo | `pip install entroly` | yes, SHA `0f3d131` |
-| External Baseline A | external-baseline-a | **not stated on the repo landing page** | — | Apache-2.0 | `pip install "External Baseline A-ai[all]"` | **NO — version unpinned** |
+| External Baseline A | external-baseline-a | **not stated on the repo landing page** | — | Apache-2.0 | `pip install "<baseline-package>[all]"` | **NO — version unpinned** |
 | External Baseline B | yvgude/External Baseline B | v3.9.13 | 2026-07-29 | — | Rust binary | tag pinned, SHA not resolved |
 
 §4.1 requires a commit SHA per competitor before final benchmarking. Neither is

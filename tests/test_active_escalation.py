@@ -174,3 +174,184 @@ class TestEscalationIntegration:
         # But cheap models should be
         assert "gpt-4o-mini" in ladder
         assert "gpt-3.5-turbo" in ladder
+
+
+class _FlaggedResult:
+    summary_score = 0.2
+    certificates: list = []
+    n_grounded = 0
+    n_unsupported = 1
+    n_contradicted = 0
+    n_unknown = 0
+    latency_ms = 0.1
+
+    def flagged(self):
+        return ["unsupported"]
+
+    def as_dict(self):
+        return {"summary_score": self.summary_score}
+
+
+class _Rewrite:
+    mode = "strict"
+    changed = False
+    suppressed_count = 0
+    warned_count = 0
+
+    def __init__(self, output):
+        self.output = output
+
+    def as_dict(self):
+        return {"mode": self.mode, "changed": self.changed}
+
+
+class _FlaggingAnalyzer:
+    def analyze(self, _context, _output):
+        return _FlaggedResult()
+
+    def analyze_and_rewrite(self, context, output, mode="audit"):
+        return self.analyze(context, output), _Rewrite(output)
+
+    def nli_usage(self):
+        return {}
+
+
+def _escalating_proxy():
+    from entroly.proxy import PromptCompilerProxy
+    from entroly.proxy_config import ProxyConfig
+
+    proxy = PromptCompilerProxy(object(), ProxyConfig(witness_mode="strict"))
+    proxy._witness_analyzer = _FlaggingAnalyzer()
+    proxy._enable_passive_feedback = False
+    proxy._eicv_enabled = False
+    proxy._ece = None
+    proxy._escalation_mode = "active"
+
+    def _flag_for_escalation(*_args, **_kwargs):
+        return {"would_escalate": True, "fused_risk": 0.9}
+
+    proxy._run_post_response_verification = _flag_for_escalation
+    return proxy
+
+
+def _run_buffered(proxy, body, respond):
+    import asyncio
+
+    import httpx
+
+    async def run():
+        proxy._client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        try:
+            response = await proxy._buffered_witness_stream_response(
+                "https://example.test/v1/chat/completions",
+                {},
+                body,
+                witness_context="q",
+                provider="openai",
+            )
+            return b"".join([chunk async for chunk in response.body_iterator])
+        finally:
+            await proxy._client.aclose()
+
+    return asyncio.run(run())
+
+
+class TestEscalationRequest:
+    """The escalated request sent upstream by the real proxy."""
+
+    def test_internal_keys_are_not_sent_upstream(self):
+        import json
+
+        import httpx
+
+        proxy = _escalating_proxy()
+        requests = []
+
+        def respond(request):
+            payload = json.loads(request.content)
+            requests.append(payload)
+            if any(str(k).startswith("_") for k in payload):
+                return httpx.Response(400, json={"error": "unknown parameter"})
+            chunk = {"choices": [{"index": 0, "delta": {
+                "content": "answer from " + payload["model"]}}]}
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode(),
+            )
+
+        raw = _run_buffered(
+            proxy,
+            {"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "q"}]},
+            respond,
+        )
+
+        assert [r["model"] for r in requests] == ["gpt-4o-mini", "gpt-4o"]
+        assert not [k for k in requests[1] if str(k).startswith("_entroly_")]
+        assert proxy._escalation_actual == 1
+        assert b"answer from gpt-4o\"" in raw
+
+
+class TestProxyEscalationLadder:
+    """The ladder the proxy actually uses, checked against the model registry."""
+
+    def test_current_haiku_models_escalate_to_registry_models(self):
+        import json
+        from pathlib import Path
+
+        from entroly.proxy import PromptCompilerProxy
+        from entroly.proxy_config import ProxyConfig
+
+        registry = json.loads(
+            (Path(__file__).resolve().parents[1] / "entroly" / "models" / "registry.json")
+            .read_text(encoding="utf-8")
+        )
+        aliases = {a for m in registry["models"] for a in m.get("aliases", [])}
+        ladder = PromptCompilerProxy(
+            object(), ProxyConfig(witness_mode="off")
+        )._escalation_ladder
+
+        for model in ("claude-haiku-4-5-20251001", "claude-haiku-5-5"):
+            assert model in aliases
+            assert model in ladder, f"{model} has no escalation path"
+            target, mult = ladder[model]
+            assert target in aliases and target != model
+            assert mult > 1.0
+
+
+class TestEscalationUsesItsOwnVerdict:
+    """A request must not escalate on another request's cascade verdict."""
+
+    def test_stale_shared_verdict_does_not_escalate(self, monkeypatch):
+        import json
+
+        import httpx
+
+        import entroly.escalation as escalation
+
+        proxy = _escalating_proxy()
+        del proxy._run_post_response_verification  # use the real cascade
+        models = []
+
+        def respond(request):
+            models.append(json.loads(request.content)["model"])
+            chunk = {"choices": [{"index": 0, "delta": {
+                "content": "Paris Berlin Tokyo 1999 answer"}}]}
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode(),
+            )
+
+        _run_buffered(proxy, {"model": "gpt-4o-mini", "messages": []}, respond)
+        assert models == ["gpt-4o-mini", "gpt-4o"]
+        assert proxy._cascade_last["would_escalate"]
+
+        def _cascade_fails(*_args, **_kwargs):
+            raise RuntimeError("cascade failure")
+
+        monkeypatch.setattr(escalation, "should_escalate", _cascade_fails)
+        models.clear()
+        _run_buffered(proxy, {"model": "gpt-3.5-turbo", "messages": []}, respond)
+
+        assert models == ["gpt-3.5-turbo"], "escalated on the previous request's verdict"

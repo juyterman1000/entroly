@@ -257,3 +257,146 @@ def test_current_tree_respects_external_name_policy() -> None:
 
     assert completed.returncode == 0, completed.stderr or completed.stdout
     assert "external-name policy check passed" in completed.stdout
+
+
+HTML_DOC_FILES = sorted((ROOT / "docs").glob("*.html"))
+_PRE_RE = re.compile(r"<pre[^>]*>(.*?)</pre>", re.DOTALL)
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _html_pre_lines(path: Path) -> list[str]:
+    import html
+
+    text = path.read_text(encoding="utf-8", errors="replace")
+    lines: list[str] = []
+    for block in _PRE_RE.findall(text):
+        lines.extend(html.unescape(_TAG_RE.sub("", block)).splitlines())
+    return lines
+
+
+def _registered_mcp_tools() -> set[str]:
+    from entroly.server import create_mcp_server
+
+    server, _engine = create_mcp_server()
+    return set(server._tool_manager._tools)
+
+
+def test_html_doc_entroly_imports_resolve() -> None:
+    """Python samples in the HTML guides must import real names."""
+    broken: list[str] = []
+    checked = 0
+    for path in HTML_DOC_FILES:
+        for line in _html_pre_lines(path):
+            match = _IMPORT_RE.match(line)
+            if not match:
+                continue
+            module = importlib.import_module(match.group(1))
+            for symbol in (value.strip() for value in match.group(2).split(",")):
+                checked += 1
+                if not hasattr(module, symbol):
+                    broken.append(f"{path.name}: from {match.group(1)} import {symbol}")
+    assert checked, "expected documented entroly imports in the HTML guides"
+    assert not broken, "\n".join(broken)
+
+
+def test_html_doc_role_commands_parse() -> None:
+    import shlex
+
+    import entroly.cli as cli
+    from entroly.cli_parser import build_cli_parser
+
+    parser = build_cli_parser(
+        version="test",
+        wrap_agent_names=cli._wrap_agent_names,
+    )
+    commands = [
+        (path.name, line.strip())
+        for path in HTML_DOC_FILES
+        for line in _html_pre_lines(path)
+        if re.match(r"\s*entroly role\b", line)
+    ]
+    assert commands
+    for doc, command in commands:
+        argv = shlex.split(command, comments=True)[1:]
+        try:
+            args = parser.parse_args(argv)
+        except SystemExit as exc:  # argparse error
+            raise AssertionError(f"{doc}: `{command}` does not parse") from exc
+        assert args.role_action == "apply" or args.preset, f"{doc}: {command}"
+
+
+def test_html_doc_mcp_tool_names_are_registered() -> None:
+    """Tool names shown as MCP tools in the HTML guides must exist."""
+    documented: dict[str, str] = {}
+    guide = ROOT / "docs" / "mcp-server-guide.html"
+    tool_table = (
+        guide.read_text(encoding="utf-8")
+        .split("<h2>MCP Tools Provided by Entroly</h2>", 1)[1]
+        .split("</table>", 1)[0]
+    )
+    for name in re.findall(r"<tr><td><code>(\w+)</code></td>", tool_table):
+        documented[name] = guide.name
+    for path in HTML_DOC_FILES:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for name in re.findall(r"<code>(\w+)</code> MCP tool", text):
+            documented[name] = path.name
+    assert documented
+    registered = _registered_mcp_tools()
+    unknown = {name: doc for name, doc in documented.items() if name not in registered}
+    assert not unknown, unknown
+
+
+BENCHMARK_COMMAND_DOCS = [
+    ROOT / "docs" / "benchmarks" / "compression-latency.md",
+    ROOT / "docs" / "benchmarks" / "compression-frontier.md",
+    ROOT / "docs" / "benchmarks" / "compression-gauntlet.md",
+    ROOT / "docs" / "benchmarks" / "competitive-evidence-matrix.md",
+    ROOT / "benchmarks" / "results" / "compression_gauntlet.md",
+]
+_BENCH_RUN_RE = re.compile(r"^python -m (benchmarks\.\w+) run\b")
+
+
+class _ParsedOK(Exception):
+    pass
+
+
+def _documented_benchmark_runs() -> list[tuple[str, str, list[str]]]:
+    import shlex
+
+    runs: list[tuple[str, str, list[str]]] = []
+    for path in BENCHMARK_COMMAND_DOCS:
+        text = path.read_text(encoding="utf-8")
+        for block in re.findall(r"```(?:bash|powershell)\n(.*?)```", text, re.DOTALL):
+            # Join bash `\` and PowerShell backtick line continuations.
+            joined = re.sub(r"[ \t]*[\\`]\n[ \t]*", " ", block)
+            for line in joined.splitlines():
+                match = _BENCH_RUN_RE.match(line.strip())
+                if match:
+                    argv = shlex.split(line.replace("\\", "/"))[3:]
+                    runs.append((path.name, match.group(1), argv))
+    return runs
+
+
+def test_documented_benchmark_run_commands_parse(monkeypatch) -> None:
+    """Reproduction commands must pass each harness's own argument parser."""
+    import argparse
+
+    runs = _documented_benchmark_runs()
+    assert len(runs) >= len(BENCHMARK_COMMAND_DOCS)
+    original = argparse.ArgumentParser.parse_args
+
+    def parse_then_stop(self, args=None, namespace=None):
+        original(self, args, namespace)
+        raise _ParsedOK
+
+    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", parse_then_stop)
+    for doc, module_name, argv in runs:
+        module = importlib.import_module(module_name)
+        monkeypatch.setattr(sys, "argv", [module_name, *argv])
+        try:
+            module.main()
+        except _ParsedOK:
+            continue
+        except SystemExit as exc:
+            raise AssertionError(f"{doc}: {module_name} rejects {argv}") from exc
+        raise AssertionError(f"{doc}: {module_name} never parsed its arguments")

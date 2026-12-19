@@ -433,5 +433,20 @@ class TestIntegrationPipeline:
         assert lod._agents["cron_email"].tier == LodTier.DORMANT
 
 
+# ═══════════════════════════════════════════════════════════════════════
+# AgentContext construction
+# ═══════════════════════════════════════════════════════════════════════
+
+@pytest.mark.parametrize("cls_name", ["AgentContext", "MultiAgentContext"])
+def test_agent_context_builds_with_default_config(tmp_path, cls_name):
+    import entroly.context_bridge as bridge
+
+    (tmp_path / "MEMORY.md").write_text("# Memory\nauth uses bcrypt\n", encoding="utf-8")
+    ctx = getattr(bridge, cls_name)(workspace_path=tmp_path, token_budget=4_000, quality="fast")
+
+    assert ctx._config.default_token_budget == 4_000
+    assert ctx.ingest_workspace()["files_ingested"] == 1
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v", "--tb=short"])

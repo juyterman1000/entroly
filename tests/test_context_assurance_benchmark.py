@@ -1,8 +1,15 @@
 import pytest
 
 from benchmarks.context_assurance import run_benchmark, source_digest
+from entroly.tokens import tokenizer_is_exact
+
+requires_o200k = pytest.mark.skipif(
+    not tokenizer_is_exact(),
+    reason="needs the o200k_base encoding cached locally; it cannot be downloaded offline",
+)
 
 
+@requires_o200k
 def test_frozen_local_controls_and_long_turn_instrumentation():
     pytest.importorskip(
         "tiktoken", reason="frozen protocol requires exact o200k_base counting"

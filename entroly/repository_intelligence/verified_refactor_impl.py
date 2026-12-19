@@ -14,7 +14,7 @@ from typing import Iterable, Mapping
 
 from entroly.tree_sitter_support import validate_structural_syntax
 
-from .models import RepositoryIndex, Symbol
+from .models import RepositoryIndex, Symbol, python_line_offsets
 from .parsers import module_name
 from .rename_export_closure import discover_python_export_changes
 from .rename_binding_review import (
@@ -139,11 +139,7 @@ def _python_import_changes(
         tree = ast.parse(text, filename=path, type_comments=True)
     except (SyntaxError, ValueError, MemoryError, RecursionError, UnicodeError):
         return []
-    line_offsets = [0]
-    running = 0
-    for line in text.splitlines(keepends=True):
-        running += len(line.encode("utf-8", errors="surrogateescape"))
-        line_offsets.append(running)
+    line_offsets = python_line_offsets(text)
     target_module = module_name(symbol.path)
     changes: list[dict[str, object]] = []
     for node in ast.walk(tree):
@@ -599,11 +595,7 @@ def build_verified_inline_local_plan(
     if function is None:
         blockers.append({"kind": "unsupported-symbol", "required": "python-function"})
 
-    line_offsets = [0]
-    running = 0
-    for line in text.splitlines(keepends=True):
-        running += len(line.encode("utf-8", errors="surrogateescape"))
-        line_offsets.append(running)
+    line_offsets = python_line_offsets(text)
 
     assignment: ast.Assign | ast.AnnAssign | None = None
     load: ast.Name | None = None
@@ -815,16 +807,10 @@ def _python_top_level_deletion_range(raw: bytes, symbol: Symbol) -> tuple[int, i
         [int(getattr(item, "lineno", symbol.line_start)) for item in decorated]
         or [symbol.line_start]
     )
-    lines = text.splitlines(keepends=True)
-    start = sum(
-        len(item.encode("utf-8", errors="surrogateescape"))
-        for item in lines[: first_line - 1]
-    )
+    offsets = python_line_offsets(text)
+    start = offsets[min(max(first_line - 1, 0), len(offsets) - 1)]
     end_line = int(getattr(node, "end_lineno", symbol.line_end))
-    end = sum(
-        len(item.encode("utf-8", errors="surrogateescape"))
-        for item in lines[:end_line]
-    )
+    end = offsets[min(max(end_line, 0), len(offsets) - 1)]
     while end < len(raw) and raw[end:end + 1] in {b"\r", b"\n"}:
         end += 1
     return start, end

@@ -166,6 +166,41 @@ class SymPyExecutor:
 
 # ── Python Safe Eval Executor ──────────────────────────────────────────
 
+_MAX_POW_RESULT_BITS = 100_000
+
+
+def _bounded_pow(base: Any, exp: Any, *mod: Any) -> Any:
+    """``pow`` that refuses integer results too large to compute quickly.
+
+    Checking only the exponent literal is not enough: ``(9**999)**999`` has
+    small exponents but an enormous result, and computing it hangs the caller.
+    """
+    if (
+        not mod
+        and isinstance(base, int)
+        and isinstance(exp, int)
+        and exp > 0
+        and abs(base) > 1
+        and abs(base).bit_length() * exp > _MAX_POW_RESULT_BITS
+    ):
+        raise ValueError("Result too large")
+    return pow(base, exp, *mod)
+
+
+class _PowToCall(ast.NodeTransformer):
+    """Route ``a ** b`` through the bounded ``pow`` so it is checked at runtime."""
+
+    def visit_BinOp(self, node: ast.BinOp) -> ast.AST:
+        self.generic_visit(node)
+        if isinstance(node.op, ast.Pow):
+            call = ast.Call(
+                func=ast.Name(id="pow", ctx=ast.Load()),
+                args=[node.left, node.right],
+                keywords=[],
+            )
+            return ast.copy_location(call, node)
+        return node
+
 
 class PythonExecutor:
     """Safe evaluation of simple arithmetic expressions.
@@ -179,7 +214,7 @@ class PythonExecutor:
     _SAFE_NAMES: dict[str, Any] = {
         "abs": abs, "round": round, "min": min, "max": max,
         "sum": sum, "len": len, "int": int, "float": float,
-        "pow": pow, "divmod": divmod,
+        "pow": _bounded_pow, "divmod": divmod,
         # Math constants and functions
         "pi": math.pi, "e": math.e, "tau": math.tau,
         "sqrt": math.sqrt, "log": math.log, "log2": math.log2,
@@ -217,6 +252,7 @@ class PythonExecutor:
             # Validate AST first — no calls except allowlisted
             tree = ast.parse(cleaned, mode='eval')
             self._validate_ast(tree)
+            tree = ast.fix_missing_locations(_PowToCall().visit(tree))
 
             result = eval(  # noqa: S307
                 compile(tree, '<ravs>', 'eval'),

@@ -725,6 +725,47 @@ def _extract_text_from_sse(raw_bytes: bytes) -> str:
     return "".join(text_parts)
 
 
+def _sse_has_tool_calls(raw_bytes: bytes) -> bool:
+    """Whether an SSE stream carries tool calls (OpenAI, Anthropic, Gemini).
+
+    The WITNESS re-synthesised stream holds text only, so a stream with tool
+    calls must be served as received.
+    """
+    try:
+        text = raw_bytes.decode("utf-8", errors="replace")
+    except Exception:
+        return False
+    for line in text.split("\n"):
+        line = line.strip()
+        if not line.startswith("data: "):
+            continue
+        try:
+            data = json.loads(line[6:])
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        for choice in data.get("choices") or []:
+            if not isinstance(choice, dict):
+                continue
+            delta = choice.get("delta") or {}
+            if isinstance(delta, dict) and (
+                delta.get("tool_calls") or delta.get("function_call")
+            ):
+                return True
+            if choice.get("finish_reason") in {"tool_calls", "function_call"}:
+                return True
+        block = data.get("content_block")
+        if isinstance(block, dict) and block.get("type") in {"tool_use", "server_tool_use"}:
+            return True
+        for candidate in data.get("candidates") or []:
+            content = candidate.get("content") if isinstance(candidate, dict) else None
+            for part in (content or {}).get("parts") or []:
+                if isinstance(part, dict) and "functionCall" in part:
+                    return True
+    return False
+
+
 def _extract_logprobs_from_sse(
     raw_bytes: bytes,
 ) -> tuple[list[float], list[str]]:
@@ -1234,13 +1275,12 @@ class PromptCompilerProxy:
                 logger.debug("ECE init skipped: %s", e)
                 self._ece = None
 
-        # WITNESS: proof-carrying factuality gateway. Disabled by default
-        # unless ENTROLY_WITNESS_MODE or CLI --witness is set.
+        # WITNESS: proof-carrying factuality gateway.
         # P1: WITNESS defaults to audit mode — zero visible change,
         # but every response gets certificate headers + observability.
         # Opt OUT with ENTROLY_WITNESS=0 or witness_mode=off.
         self._witness_mode = (getattr(self.config, "witness_mode", "") or "").lower()
-        if not self._witness_mode or self._witness_mode == "off":
+        if not self._witness_mode:
             # Default: audit unless explicitly disabled
             if os.environ.get("ENTROLY_WITNESS", "1") == "0":
                 self._witness_mode = "off"
@@ -1408,6 +1448,8 @@ class PromptCompilerProxy:
             # Anthropic
             "claude-3-5-haiku-20241022": ("claude-sonnet-4-20250514", 5.0),
             "claude-3-5-haiku-latest": ("claude-sonnet-4-20250514", 5.0),
+            "claude-haiku-4-5-20251001": ("claude-sonnet-4-5-20250929", 3.0),
+            "claude-haiku-5-5": ("claude-sonnet-5-5", 20.0),
             "claude-sonnet-4-20250514": ("claude-opus-4-20250514", 5.0),
             # Gemini
             "gemini-2.0-flash": ("gemini-2.5-pro-preview-05-06", 8.0),
@@ -4149,7 +4191,14 @@ class PromptCompilerProxy:
             logger.warning("Auto-recovery retry failed; serving first buffered response")
 
         structured_output = _looks_like_structured_text(response_text)
-        self._record_witness_result(result, changed=rewrite.changed and not structured_output)
+        self._record_witness_result(
+            result,
+            changed=(
+                rewrite.changed
+                and not structured_output
+                and not _sse_has_tool_calls(raw)
+            ),
+        )
         if request_id and hasattr(self.engine, "_outcome_bridge") and self.engine._outcome_bridge is not None:
             try:
                 self.engine._outcome_bridge.on_honest_outcome(
@@ -4162,8 +4211,10 @@ class PromptCompilerProxy:
                 logger.debug("OutcomeBridge verification outcome failed: %s", e)
         witness_id = self._store_witness_certificate(result, rewrite)
 
-        # P0+P2: Post-response ECE + conformal cascade (buffered path)
-        self._run_post_response_verification(
+        # P0+P2: Post-response ECE + conformal cascade (buffered path).
+        # Escalation uses this response's own decision, never the shared
+        # `_cascade_last`, which other requests overwrite.
+        cascade = self._run_post_response_verification(
             response_text, witness_context, result,
         )
 
@@ -4179,8 +4230,8 @@ class PromptCompilerProxy:
         escalation_attempted = False
         if (
             self._escalation_mode == "active"
-            and self._cascade_last
-            and self._cascade_last.get("would_escalate")
+            and cascade
+            and cascade.get("would_escalate")
             and not body.get("_entroly_escalation_depth", 0)
         ):
             original_model = str(body.get("model", ""))
@@ -4188,18 +4239,23 @@ class PromptCompilerProxy:
             if ladder_entry:
                 escalated_model, cost_mult = ladder_entry
                 try:
-                    # Build escalated request: same body, stronger model
-                    escalated_body = dict(body)
+                    # Build escalated request: same body, stronger model.
+                    # Internal `_entroly_*` keys are never sent upstream:
+                    # providers reject unknown top-level parameters. This
+                    # request is not re-escalated, so no depth marker is needed.
+                    escalated_body = {
+                        k: v for k, v in body.items()
+                        if not str(k).startswith("_entroly_")
+                    }
                     escalated_body["model"] = escalated_model
-                    escalated_body["_entroly_escalation_depth"] = 1
 
                     logger.info(
                         "ESCALATING: %s → %s (fused_risk=%.3f, "
                         "entity_gap=%.3f, cost_mult=%.1fx)",
                         original_model,
                         escalated_model,
-                        self._cascade_last.get("fused_risk", 0),
-                        self._cascade_last.get("entity_gap", 0),
+                        cascade.get("fused_risk", 0),
+                        cascade.get("entity_gap", 0),
                         cost_mult,
                     )
 
@@ -4239,7 +4295,7 @@ class PromptCompilerProxy:
                                 self._escalation_last = {
                                     "from": original_model,
                                     "to": escalated_model,
-                                    "fused_risk": self._cascade_last.get(
+                                    "fused_risk": cascade.get(
                                         "fused_risk", 0
                                     ),
                                     "cost_multiplier": cost_mult,
@@ -4302,6 +4358,15 @@ class PromptCompilerProxy:
             )
         if structured_output:
             resp_headers["X-Entroly-Witness-Rewrite-Skipped"] = "structured-output"
+            return StreamingResponse(
+                _bytes_iter(raw),
+                media_type="text/event-stream",
+                headers=resp_headers,
+            )
+        if _sse_has_tool_calls(raw):
+            # The re-synthesised stream would drop the tool calls and end
+            # the turn, so serve the stream as received.
+            resp_headers["X-Entroly-Witness-Rewrite-Skipped"] = "tool-calls"
             return StreamingResponse(
                 _bytes_iter(raw),
                 media_type="text/event-stream",
@@ -4689,22 +4754,31 @@ class PromptCompilerProxy:
         return "\n".join(parts)
 
     def _replace_response_text(self, content: dict[str, Any], new_text: str) -> bool:
-        """Replace the first assistant text slot while preserving provider shape."""
+        """Replace the assistant text slot while preserving provider shape.
+
+        ``new_text`` rewrites ``_extract_response_text``, which joins every
+        text slot, so it fits a response with exactly one text slot. With
+        several, nothing is rewritten and False is returned: putting the
+        joined text in one slot would duplicate text and keep the original
+        claims in the others.
+        """
+        slots: list[tuple[dict[str, Any], str]] = []
         for choice in content.get("choices", []):
             msg = choice.get("message", {})
             if isinstance(msg.get("content"), str):
-                msg["content"] = new_text
-                return True
+                slots.append((msg, "content"))
         for block in content.get("content", []):
             if isinstance(block, dict) and isinstance(block.get("text"), str):
-                block["text"] = new_text
-                return True
+                slots.append((block, "text"))
         for cand in content.get("candidates", []):
             for part in cand.get("content", {}).get("parts", []):
                 if isinstance(part.get("text"), str):
-                    part["text"] = new_text
-                return True
-        return False
+                    slots.append((part, "text"))
+        if len(slots) != 1:
+            return False
+        holder, key = slots[0]
+        holder[key] = new_text
+        return True
 
     def _build_recovery_context(
         self,
@@ -5077,7 +5151,7 @@ class PromptCompilerProxy:
         response_text: str,
         witness_context: str,
         witness_result: Any,
-    ) -> None:
+    ) -> dict[str, Any] | None:
         """P0+P2: Post-response ECE + conformal cascade verification.
 
         Called after WITNESS has already analyzed the response. This:
@@ -5087,6 +5161,8 @@ class PromptCompilerProxy:
 
         Never blocks the response — this is post-response telemetry.
         Fail-open: any error here is logged and swallowed.
+
+        Returns this response's cascade decision, or None when none was made.
         """
         # ── P0: ECE on real response text ──
         ece_signal = None
@@ -5115,6 +5191,7 @@ class PromptCompilerProxy:
         #   fused_risk = 0.05*witness + 0.05*ece + 0.80*entity_gap + 0.10*spectral
         # Weights from grid search on HaluEval-QA calibration (n=4000),
         # validated on test split (n=16000): AUROC 0.9003.
+        cascade_decision: dict[str, Any] | None = None
         if witness_result is not None:
             try:
                 witness_risk = 1.0 - float(witness_result.summary_score)
@@ -5202,6 +5279,7 @@ class PromptCompilerProxy:
                 )
             except Exception:
                 pass  # Cascade failure = no telemetry, never blocks
+        return cascade_decision
 
     def _store_witness_certificate(self, result: Any, rewrite: Any) -> str:
         raw = f"{time.time_ns()}:{result.summary_score}:{len(result.certificates)}:{rewrite.mode}"
@@ -5352,7 +5430,10 @@ class PromptCompilerProxy:
             try:
                 client = await self._ensure_client()
                 response = await client.post(url, json=body, headers=headers)
-                self._breaker.record_success()
+                # 5xx/429 are failures, counted once by the transport wrapper;
+                # resetting here kept the breaker from ever opening.
+                if response.status_code < 500 and response.status_code != 429:
+                    self._breaker.record_success()
             except (httpx.TimeoutException, httpx.ConnectError) as e:
                 self._breaker.record_failure()
                 if attempts < SERVER_ERROR_MAX_RETRIES:
@@ -6722,6 +6803,10 @@ async def _witness_feedback_route(request: Request) -> JSONResponse:
         if isinstance(feedback, list):
             feedback.append({"verdict": verdict, "note": note, "ts": time.time()})
         proxy._witness_feedback[verdict] += 1
+        witness_flagged = any(
+            isinstance(cert, dict) and cert.get("label") != "grounded"
+            for cert in payload.get("certificates", [])
+        )
     if body.get("train") and body.get("context") and body.get("output"):
         try:
             from .witness_training import WitnessTrainingStore
@@ -6733,7 +6818,9 @@ async def _witness_feedback_route(request: Request) -> JSONResponse:
             train_label = {
                 "false_positive": "false_positive",
                 "false_negative": "false_negative",
-                "correct": "witness_correct",
+                # The witness was right: the response was hallucinated only
+                # if the stored certificate flagged it.
+                "correct": "hallucinated" if witness_flagged else "safe",
                 "ignored": "",
             }.get(verdict, "")
             if train_label:

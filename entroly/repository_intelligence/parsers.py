@@ -9,7 +9,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .models import FileRecord, RepositoryLimits, Symbol, normalize_relative
+from .models import (
+    FileRecord,
+    RepositoryLimits,
+    Symbol,
+    normalize_relative,
+    python_line_offsets,
+)
 from .registry_frontend import extract_registry_facts
 from ..tree_sitter_support import (
     StructuralCall,
@@ -152,11 +158,7 @@ class PythonVisitor(ast.NodeVisitor):
         self.path = path
         self.text = text
         self.raw = raw
-        self._line_offsets = [0]
-        running = 0
-        for line in text.splitlines(keepends=True):
-            running += len(line.encode("utf-8", errors="surrogateescape"))
-            self._line_offsets.append(running)
+        self._line_offsets = python_line_offsets(text)
         self.symbols: list[Symbol] = []
         self.imports: set[str] = set()
         self.aliases: dict[str, str] = {}

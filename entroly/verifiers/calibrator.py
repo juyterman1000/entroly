@@ -167,7 +167,8 @@ class Calibrator:
             else self._state_path.with_name("calibration_events.jsonl")
         )
         self._lr = learning_rate
-        self._lock = threading.Lock()
+        # Re-entrant: all_stats() calls get_stats() while holding the lock.
+        self._lock = threading.RLock()
         self._state: dict[str, ArchetypeCalibration] = {}
         self._load()
 

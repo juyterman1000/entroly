@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from entroly.tokens import tokenizer_is_exact
+
 pytest.importorskip("tiktoken")
 
 from benchmarks import compression_latency as latency
@@ -14,6 +16,12 @@ from benchmarks import compression_latency as latency
 ROOT = Path(__file__).resolve().parents[1]
 DEVELOPMENT = ROOT / "benchmarks/results/compression_latency_development.json"
 HOLDOUT = ROOT / "benchmarks/results/compression_latency_holdout.json"
+
+
+requires_o200k = pytest.mark.skipif(
+    not tokenizer_is_exact(),
+    reason="needs the o200k_base encoding cached locally; it cannot be downloaded offline",
+)
 
 
 def _development_report() -> dict[str, object]:
@@ -42,6 +50,7 @@ def test_protocol_freezes_quality_gates_and_separate_latency_modes() -> None:
     }
 
 
+@requires_o200k
 def test_development_artifact_verifies_but_cannot_enable_public_claim() -> None:
     report = _development_report()
 
@@ -79,6 +88,7 @@ def test_verifier_rejects_raw_latency_tampering() -> None:
         latency.verify_report(tampered)
 
 
+@requires_o200k
 def test_missing_participant_metadata_is_retained_as_failed_gate() -> None:
     report = _development_report()
     warm = copy.deepcopy(report["raw"]["warm_cells"])
@@ -122,6 +132,7 @@ def test_duplicate_cold_replicate_fails_closed() -> None:
         )
 
 
+@requires_o200k
 def test_holdout_verifies_historical_source_and_passes_scoped_claims() -> None:
     report = _holdout_report()
 

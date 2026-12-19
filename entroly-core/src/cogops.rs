@@ -1179,7 +1179,11 @@ pub fn parse_diff(diff_text: &str, commit_msg: &str) -> ChangeSet {
         }
     }
     // Classify intent
-    let text = format!("{} {}", commit_msg, &diff_text[..diff_text.len().min(2000)]).to_lowercase();
+    let mut cut = diff_text.len().min(2000);
+    while !diff_text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let text = format!("{} {}", commit_msg, &diff_text[..cut]).to_lowercase();
     cs.intent = if text.contains("fix") || text.contains("bug") || text.contains("patch") {
         "bugfix".into()
     } else if text.contains("security") || text.contains("cve") {
@@ -3145,6 +3149,17 @@ pub fn extract_wiki_links(body: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_parse_diff_does_not_split_multibyte_char_at_intent_cut() {
+        let prefix = "diff --git a/a.py b/a.py\n+++ b/a.py\n+";
+        let mut diff = String::from(prefix);
+        diff.push_str(&"x".repeat(2000 - prefix.len() - 1));
+        diff.push_str("\u{e9}\n");
+        assert!(!diff.is_char_boundary(2000));
+        let cs = parse_diff(&diff, "");
+        assert_eq!(cs.intent, "feature");
+    }
 
     #[test]
     fn test_wiki_link_extraction_basic() {

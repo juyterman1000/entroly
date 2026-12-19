@@ -243,6 +243,11 @@ class TestMemoryGraph:
             result = graph.traverse(["Alice"], max_hops=1, include_superseded=False)
             # mem_001's edges are superseded, so Acme should not be reachable
             assert "mem_002" in result.memory_ids
+            assert "mem_001" not in result.memory_ids
+            assert "mem_001" in graph.traverse(["Alice"], max_hops=1, include_superseded=True).memory_ids
+            graph.save()
+            reloaded = MemoryGraph(root=tmpdir)
+            assert "mem_001" not in reloaded.traverse(["Alice"], max_hops=1).memory_ids
             # Acme entity node still exists but edges are superseded
             acme_memories = graph.entity_memories("Acme")
             assert "mem_001" in acme_memories
@@ -334,6 +339,30 @@ class TestWriteGate:
         decision = gate.should_commit("Alice manages the backend team at Acme Corporation today", agent_id="test")
         assert decision.commit is False
         assert decision.reason == "near_duplicate"
+
+    def test_other_agents_private_memory_is_not_a_duplicate(self):
+        from entroly.memory import MemoryOS
+        from entroly.write_gate import WriteGate
+        mem = MemoryOS(safety_policy="allow")
+        text = "Alice manages the backend team at Acme Corporation"
+        bob_id = mem.remember(text, agent_id="bob")
+        gate = WriteGate(mem)
+        gate.register_committed(bob_id, text)
+
+        assert gate.should_commit(text, agent_id="bob").reason == "near_duplicate"
+        decision = gate.should_commit(text, agent_id="alice")
+        assert decision.commit is True
+        assert decision.nearest_memory_id != bob_id
+
+    def test_shared_memory_is_still_a_duplicate_for_every_agent(self):
+        from entroly.memory import MemoryOS
+        from entroly.write_gate import WriteGate
+        mem = MemoryOS(safety_policy="allow")
+        text = "Alice manages the backend team at Acme Corporation"
+        mem.remember(text, agent_id="shared")
+        gate = WriteGate(mem)
+
+        assert gate.should_commit(text, agent_id="alice").reason == "near_duplicate"
 
     def test_admits_different_content(self):
         from entroly.memory import MemoryOS

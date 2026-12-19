@@ -142,6 +142,22 @@ def test_uninstall_removes_both_registrations_and_nothing_else(home) -> None:
     assert settings["hooks"] == {"PostToolUseFailure": [notifier]}
 
 
+def test_uninstall_keeps_sibling_hooks_in_the_same_entry(home) -> None:
+    audit = {"type": "command", "command": "my-audit.sh"}
+    capture = {"type": "command", "command": "entroly ravs capture --stdin --quiet"}
+    _path(home).write_text(
+        json.dumps({"hooks": {"PostToolUse": [
+            {"matcher": "Bash", "hooks": [capture, audit]},
+        ]}}),
+        encoding="utf-8",
+    )
+
+    assert uninstall_claude_code()["action"] == "uninstalled"
+
+    settings = _settings(home)
+    assert settings["hooks"] == {"PostToolUse": [{"matcher": "Bash", "hooks": [audit]}]}
+
+
 def test_a_failure_section_that_is_not_a_list_is_refused_untouched(home) -> None:
     _path(home).write_text(
         json.dumps({"hooks": {"PostToolUseFailure": {"matcher": "Bash"}}}), encoding="utf-8"

@@ -61,6 +61,26 @@ def test_learn_from_failures_runs(mcp, deep: bool) -> None:
     assert report.get("patterns") == [] or "patterns_found" in report, report
 
 
+@pytest.mark.parametrize("auto_apply", [False, True])
+def test_learn_from_failures_reports_mined_patterns(mcp, tmp_path, auto_apply: bool) -> None:
+    prism = tmp_path / "state" / "prism"
+    prism.mkdir(parents=True, exist_ok=True)
+    (prism / "feedback.jsonl").write_text(
+        "\n".join(json.dumps({"outcome": "negative", "entity": "auth.py", "error": f"boom {i}"}) for i in range(3)),
+        encoding="utf-8",
+    )
+
+    report = _call(mcp, "learn_from_failures", {"auto_apply": auto_apply})
+
+    assert report["patterns_found"] == 1, report
+    assert "auth.py" in report["report"]
+    if auto_apply:
+        assert report["corrections_applied"] == ["CLAUDE.md"]
+        assert "auth.py" in (tmp_path / "CLAUDE.md").read_text(encoding="utf-8")
+    else:
+        assert not (tmp_path / "CLAUDE.md").exists()
+
+
 def test_failure_mining_reads_only_the_sources_asked_for(tmp_path) -> None:
     from entroly.learn import FailureMiner
 
@@ -76,3 +96,36 @@ def test_failure_mining_reads_only_the_sources_asked_for(tmp_path) -> None:
     assert miner.mine(sources=["vault"]) == []
     with pytest.raises(ValueError, match="unknown"):
         miner.mine(sources=["prism", "nonsense"])
+
+
+def test_compress_image_reports_sizes_and_tokens(mcp, monkeypatch) -> None:
+    from entroly import image_compress
+
+    def fake_compress(path, **kwargs):
+        return image_compress.CompressionResult(
+            original_size=8000, compressed_size=2000, reduction_pct=75.0,
+            format="png", width=1024, height=512, strategy="resize+convert",
+            data=b"\x89PNG", data_uri="data:image/png;base64,iVBO",
+            original_width=2000, original_height=1000,
+        )
+
+    monkeypatch.setattr(image_compress, "compress_image", fake_compress)
+    report = _call(mcp, "compress_image", {"image_path": "shot.png"})
+
+    assert "error" not in report, report
+    assert "data" not in report
+    assert (report["width"], report["height"]) == (1024, 512)
+    assert report["token_savings"] == report["original_vision_tokens"] - report["vision_tokens"] > 0
+
+
+def test_compress_image_on_a_real_image(mcp, tmp_path) -> None:
+    Image = pytest.importorskip("PIL.Image")
+    path = tmp_path / "shot.png"
+    Image.new("RGB", (2000, 1000), (200, 10, 10)).save(path)
+
+    report = _call(mcp, "compress_image", {"image_path": str(path)})
+
+    assert "error" not in report, report
+    assert (report["original_width"], report["original_height"]) == (2000, 1000)
+    assert (report["width"], report["height"]) == (1024, 512)
+    assert report["token_savings"] > 0

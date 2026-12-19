@@ -158,6 +158,9 @@ def test_prompt_hook_never_injects_secrets(tmp_path, monkeypatch):
 
     root = _project(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    # conftest gives every test its own ENTROLY_DIR; keep the state under the
+    # HOME searched below, or these checks would look in an empty directory.
+    monkeypatch.setenv("ENTROLY_DIR", str(tmp_path / "home" / ".entroly"))
     monkeypatch.setenv("ENTROLY_NO_DOCKER", "1")
     out = run_hook(
         {
@@ -318,6 +321,9 @@ def test_an_index_persisted_before_the_guard_is_purged_on_upgrade(tmp_path, monk
 
     root = _project(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    # conftest gives every test its own ENTROLY_DIR; keep the state under the
+    # HOME searched below, or these checks would look in an empty directory.
+    monkeypatch.setenv("ENTROLY_DIR", str(tmp_path / "home" / ".entroly"))
     monkeypatch.setenv("ENTROLY_NO_DOCKER", "1")
     payload = {
         "transcript_path": str(tmp_path / "t.jsonl"),

@@ -406,3 +406,30 @@ def test_index_serialization_is_explicitly_versioned(tmp_path: Path) -> None:
     _write(tmp_path, "sample.py", "def sample():\n    return 1\n")
     payload = build_repository_index(tmp_path).to_dict()
     assert payload["schema_version"] == "entroly.repository-index.v2"
+
+
+def test_python_byte_spans_follow_ast_lines_past_form_feed_and_line_separator(
+    tmp_path: Path,
+) -> None:
+    source = (
+        "import os\n"
+        "# page\x0cbreak \u2028 separator \x1c\n"
+        "\x0c\n"
+        "def alpha():\n"
+        "    return 1\n"
+        "\n"
+        "def beta(x):\n"
+        "    return alpha()\n"
+    )
+    (tmp_path / "m.py").write_bytes(source.encode("utf-8"))
+    index = build_repository_index(tmp_path)
+    raw = source.encode("utf-8")
+    symbols = {symbol.name: symbol for symbol in index.symbols.values()}
+    assert raw[symbols["alpha"].start_byte:symbols["alpha"].end_byte].startswith(b"def alpha():")
+    assert raw[symbols["beta"].start_byte:symbols["beta"].end_byte].startswith(b"def beta(x):")
+    calls = [
+        call for call in (*index.call_edges, *index.unresolved_calls)
+        if getattr(call, "start_byte", None) is not None
+    ]
+    assert calls
+    assert all(raw[call.start_byte:call.end_byte].startswith(b"alpha") for call in calls)

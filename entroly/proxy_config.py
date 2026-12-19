@@ -521,7 +521,9 @@ class ProxyConfig:
     # WITNESS: proof-carrying factuality gateway on model outputs.
     # off/audit/annotate/strict. Audit adds certificates/headers only;
     # annotate appends warnings; strict suppresses unsupported factual claims.
-    witness_mode: str = "off"
+    # Empty (unset) means audit unless ENTROLY_WITNESS=0; an explicit "off"
+    # is honoured.
+    witness_mode: str = ""
     witness_use_nli: bool = False
     witness_embed: bool = False
     witness_profile: str = "auto"
@@ -649,7 +651,7 @@ class ProxyConfig:
                 not in {"0", "false", "no", "off"}
             ),
             forward_headers=os.environ.get("ENTROLY_FORWARD_HEADERS", ""),
-            witness_mode=os.environ.get("ENTROLY_WITNESS_MODE", "off"),
+            witness_mode=os.environ.get("ENTROLY_WITNESS_MODE", ""),
             witness_use_nli=(
                 os.environ.get("ENTROLY_WITNESS_NLI", "0") == "1"
             ),

@@ -546,10 +546,25 @@ class MemoryOS:
         if not findings or effective_policy == "allow":
             return MemorySafetyResult(True, "allow", findings, None)
 
+        # Merge overlapping spans first: two detectors can match the same
+        # text (sk-ant-... is also an sk- key), and replacing both with stale
+        # offsets would delete real text. A merged span keeps the kind of its
+        # widest finding; on a tie, the later (more specific) pattern wins.
+        spans: list[list] = []
+        for order, f in sorted(enumerate(findings), key=lambda x: (x[1].start, -x[1].end)):
+            width = (f.end - f.start, order)
+            if spans and f.start < spans[-1][1]:
+                span = spans[-1]
+                span[1] = max(span[1], f.end)
+                if width > span[3]:
+                    span[2], span[3] = f.kind, width
+            else:
+                spans.append([f.start, f.end, f.kind, width])
+
         redacted = text
         # Apply from the end to keep offsets stable.
-        for f in sorted(findings, key=lambda x: x.start, reverse=True):
-            redacted = redacted[: f.start] + f"[{f.kind.upper()}_REDACTED]" + redacted[f.end :]
+        for start, end, kind, _width in reversed(spans):
+            redacted = redacted[:start] + f"[{kind.upper()}_REDACTED]" + redacted[end:]
 
         if effective_policy == "redact":
             return MemorySafetyResult(True, "redact", findings, redacted)

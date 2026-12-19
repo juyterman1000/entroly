@@ -70,3 +70,29 @@ def test_asgi_middleware_replays_compressed_valid_json() -> None:
     assert output["tools"] == _payload()["tools"]
     assert output["messages"][-1] == _payload()["messages"][-1]
     assert int(dict(captured["scope"]["headers"])[b"content-length"]) == len(captured["body"])
+
+
+def test_asgi_middleware_delegates_receive_after_replaying_the_body() -> None:
+    seen: list[dict] = []
+
+    async def app(scope, receive, send):
+        seen.append(await receive())
+        seen.append(await receive())
+
+    raw = json.dumps(_payload()).encode()
+    queue = [
+        {"type": "http.request", "body": raw, "more_body": False},
+        {"type": "http.disconnect"},
+    ]
+
+    async def receive():
+        return queue.pop(0)
+
+    middleware = EntrolyASGIMiddleware(app, budget=150, preserve_last_n=1)
+    scope = {
+        "type": "http", "method": "POST",
+        "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(raw)).encode())],
+    }
+    asyncio.run(middleware(scope, receive, lambda message: None))
+    assert seen[0]["type"] == "http.request"
+    assert seen[1] == {"type": "http.disconnect"}

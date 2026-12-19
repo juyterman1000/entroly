@@ -85,6 +85,23 @@ def test_lsp_timeout_kills_hung_process(tmp_path: Path) -> None:
         )
 
 
+def test_lsp_server_writing_lots_of_stderr_does_not_block(tmp_path: Path) -> None:
+    _project(tmp_path)
+    index = build_repository_index(tmp_path)
+    result = collect_lsp_references(
+        tmp_path,
+        index,
+        "execute",
+        command=[sys.executable, str(FAKE_SERVER), "--noisy-stderr"],
+        language_id="python",
+        timeout_seconds=5,
+    )
+
+    assert result["process"]["exit_code"] == 0
+    assert len(result["relationships"]) == 2
+    assert result["process"]["stderr_bytes_hashed"] == 64 * 1024
+
+
 def test_lsp_output_and_message_bounds_fail_closed(tmp_path: Path) -> None:
     _project(tmp_path)
     index = build_repository_index(tmp_path)

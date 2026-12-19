@@ -58,6 +58,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
+from .path_safety import strip_relative_prefix
+
 logger = logging.getLogger("entroly.causal_attribution")
 
 # ── Tunables ──────────────────────────────────────────────────────────
@@ -229,7 +231,7 @@ def _run_git(repo_root: str, *args: str, timeout: float = 5.0) -> str | None:
 
 
 def _normalize_path(p: str) -> str:
-    return p.replace("\\", "/").lstrip("./")
+    return strip_relative_prefix(p.replace("\\", "/"))
 
 
 def git_head(repo_root: str) -> str | None:

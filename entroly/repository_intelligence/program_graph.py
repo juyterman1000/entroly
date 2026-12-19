@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
-from .models import RepositoryIndex, Symbol
+from .models import RepositoryIndex, Symbol, python_line_offsets
 
 PROGRAM_GRAPH_SCHEMA_VERSION = "entroly.verified-program-graph.v1"
 _COMPOUND_TYPES = (
@@ -587,11 +587,7 @@ def build_verified_program_graph(
     if not isinstance(target, (ast.FunctionDef, ast.AsyncFunctionDef)):
         base["resolution"] = "symbol-node-not-found"
         return _finish(base)
-    offsets = [0]
-    running = 0
-    for line in text.splitlines(keepends=True):
-        running += len(line.encode("utf-8", errors="surrogateescape"))
-        offsets.append(running)
+    offsets = python_line_offsets(text)
     builder = _ProgramGraphBuilder(raw, offsets, max(16, min(int(limit), 10_000)))
     builder.add_parameters(target.args)
     body_entry = builder.build_sequence(target.body, builder.exit_id)

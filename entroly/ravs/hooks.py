@@ -382,8 +382,22 @@ def uninstall_claude_code() -> dict:
     for event in _CAPTURE_EVENTS:
         if event not in hooks:
             continue
-        kept = [h for h in hooks[event] if not _is_capture_registration(h)]
-        if len(kept) == len(hooks[event]):
+        # Remove only the capture hook objects, as install and upgrade edit
+        # only those; sibling hooks the user put in the same entry stay.
+        kept = []
+        changed = False
+        for entry in hooks[event]:
+            captures = _capture_hooks(entry)
+            if captures:
+                changed = True
+                rest = [h for h in entry["hooks"] if not any(h is c for c in captures)]
+                if rest:
+                    kept.append({**entry, "hooks": rest})
+            elif _is_capture_registration(entry):
+                changed = True
+            else:
+                kept.append(entry)
+        if not changed:
             continue
         removed = True
         if kept:

@@ -162,18 +162,19 @@ entroly proxy --witness strict --witness-profile code
   --mode strict</pre>
 
 <h3>Via Python SDK</h3>
-<pre>from entroly.witness import WitnessVerifier
+<pre>from entroly.witness import WitnessAnalyzer
 
-verifier = WitnessVerifier(profile="code")
-result = verifier.verify(
+analyzer = WitnessAnalyzer(profile="code")
+result = analyzer.analyze(
     context="def authenticate(user, password): ...",
-    response="The authenticate function takes three arguments"
+    output="The authenticate function takes three arguments"
 )
-print(result.verdict)       # UNSUPPORTED
-print(result.flagged_claims)  # ["takes three arguments"]</pre>
+print(result.n_unsupported, result.n_contradicted)
+for cert in result.flagged():  # claims that are not grounded in the context
+    print(cert.label, cert.claim_text)</pre>
 
 <h3>Via MCP Tool</h3>
-<p>The <code>entroly_witness</code> MCP tool is available to any MCP-connected client (Cursor, Claude Code, VS Code). The model can call it directly to verify its own output against supplied evidence.</p>
+<p>The <code>verify_response</code> MCP tool is available to any MCP-connected client (Cursor, Claude Code, VS Code). The model can call it directly to verify its own output against supplied evidence.</p>
 
 <h2>Context Receipts — Know What Evidence Was Used</h2>
 
@@ -187,13 +188,16 @@ entroly receipt .entroly/receipts/latest.json
 
 <p>In multi-agent or agentic systems, WITNESS can run at every handoff point. Entroly's <strong>Witness-Verified Handoff</strong> feature checks the output of one agent before it's passed as context to the next — preventing hallucination propagation across agent boundaries.</p>
 
-<pre>from entroly.verified_handoff import VerifiedHandoff
+<pre>from entroly.verified_handoff import handoff
 
-handoff = VerifiedHandoff(profile="code")
-verified_context = handoff.check_and_filter(
-    agent_output=agent_1_result,
-    evidence=context_used_by_agent_1
+bundle = handoff(
+    agent_1_result,
+    context_used_by_agent_1,
+    from_agent="agent_1",
+    to_agent="agent_2",
+    mode="strict",
 )
+verified_context = bundle.verified_context
 # pass verified_context to agent_2</pre>
 
 <h2>Install and Enable WITNESS</h2>

@@ -310,10 +310,12 @@ class EntrolyDaemon:
         from entroly.auto_index import auto_index
 
         for repo_path in self._repo_paths:
-            old_cwd = os.getcwd()
             try:
-                os.chdir(repo_path)
-                result = auto_index(self._engine)
+                # Pass the path instead of chdir: the cwd is process-wide and
+                # other threads (dashboard handlers) may be using it.
+                if not os.path.isdir(repo_path):
+                    raise NotADirectoryError(repo_path)
+                result = auto_index(self._engine, repo_path)
                 repo = RepoState(
                     path=repo_path,
                     watching=True,
@@ -330,8 +332,6 @@ class EntrolyDaemon:
                 self.state.repos.append(
                     RepoState(path=repo_path, watching=False)
                 )
-            finally:
-                os.chdir(old_cwd)
 
         # Warm up engine subsystems
         try:
@@ -1198,10 +1198,10 @@ class EntrolyDaemon:
 
         succeeded = True
         for rpath in targets:
-            old_cwd = os.getcwd()
             try:
-                os.chdir(rpath)
-                result = auto_index(self._engine, force=True)
+                if not os.path.isdir(rpath):
+                    raise NotADirectoryError(rpath)
+                result = auto_index(self._engine, rpath, force=True)
 
                 # Update state
                 for r in self.state.repos:
@@ -1213,8 +1213,6 @@ class EntrolyDaemon:
             except Exception as e:
                 logger.error(f"Reindex failed for {rpath}: {e}")
                 succeeded = False
-            finally:
-                os.chdir(old_cwd)
         return succeeded
 
     def get_last_context(self) -> dict:

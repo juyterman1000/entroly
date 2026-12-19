@@ -126,6 +126,21 @@ def test_recovery_ids_are_isolated_by_workspace(tmp_path) -> None:
     assert first.receipt.recovery_receipt_id != second.receipt.recovery_receipt_id
 
 
+def test_recovery_span_covers_cr_terminated_output(tmp_path) -> None:
+    store = CompressionRetrievalStore(tmp_path / "recovery.json")
+    content = "".join(f"test case_{index} ... ok\r" for index in range(400))
+
+    result = ContextTransformPipeline(retrieval_store=store).transform(
+        _scoped_envelope(content),
+        _policy(token_budget=100),
+    )
+
+    assert result.changed
+    receipt = result.receipt
+    spans = [store.get_span(receipt.recovery_receipt_id, span_id) for span_id in receipt.recovery_span_ids]
+    assert "".join(span.content for span in spans) == content
+
+
 def test_redaction_precedes_recovery_persistence() -> None:
     store = _Store()
     pipeline = ContextTransformPipeline(retrieval_store=store)

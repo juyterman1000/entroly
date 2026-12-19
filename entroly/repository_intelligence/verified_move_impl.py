@@ -12,7 +12,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Mapping
 
-from .models import RepositoryIndex, normalize_relative
+from .models import RepositoryIndex, normalize_relative, python_line_offsets
 from .parsers import module_name
 from .verified_refactor import (
     REFACTOR_APPLY_SCHEMA_VERSION,
@@ -39,12 +39,7 @@ def _safe_path(value: str) -> str | None:
 
 
 def _line_offsets(text: str) -> list[int]:
-    offsets = [0]
-    current = 0
-    for line in text.splitlines(keepends=True):
-        current += len(line.encode("utf-8", errors="surrogateescape"))
-        offsets.append(current)
-    return offsets
+    return python_line_offsets(text)
 
 
 def _node_range(text: str, node: ast.AST) -> tuple[int, int]:

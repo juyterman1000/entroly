@@ -4935,6 +4935,8 @@ def create_mcp_server(
         extract_text: bool = False,
     ) -> str:
         """Compress an image for vision model input, with optional OCR text extraction."""
+        from dataclasses import asdict
+
         from .image_compress import compress_image as _compress, estimate_vision_tokens
         try:
             result = _compress(
@@ -4943,12 +4945,14 @@ def create_mcp_server(
                 quality=quality,
                 extract_text=extract_text,
             )
-            orig_tokens = estimate_vision_tokens(result["original_width"], result["original_height"])
-            new_tokens = estimate_vision_tokens(result["width"], result["height"])
-            result["original_vision_tokens"] = orig_tokens
-            result["vision_tokens"] = new_tokens
-            result["token_savings"] = orig_tokens - new_tokens
-            return json.dumps(result, indent=2)
+            payload = asdict(result)
+            payload.pop("data", None)
+            orig_tokens = estimate_vision_tokens(result.original_width, result.original_height)
+            new_tokens = estimate_vision_tokens(result.width, result.height)
+            payload["original_vision_tokens"] = orig_tokens
+            payload["vision_tokens"] = new_tokens
+            payload["token_savings"] = orig_tokens - new_tokens
+            return json.dumps(payload, indent=2)
         except Exception as e:
             return json.dumps({"error": str(e)})
 
@@ -4961,7 +4965,7 @@ def create_mcp_server(
         auto_apply: bool = False,
     ) -> str:
         """Mine failure patterns from PRISM, vault, and evolution data. Optionally apply corrections."""
-        from .learn import FailureMiner, learning_report
+        from .learn import FailureMiner, apply_corrections, generate_corrections, learning_report
         sources = ["prism"]
         if deep:
             sources.extend(["vault", "evolution", "checkpoints"])
@@ -4969,17 +4973,17 @@ def create_mcp_server(
         patterns = miner.mine(sources=sources, min_occurrences=min_occurrences)
         if not patterns:
             return json.dumps({"patterns": [], "message": "No recurring failure patterns found"})
+        corrections = generate_corrections(patterns)
         if auto_apply:
-            corrections = miner.generate_corrections(patterns)
-            applied = miner.apply_corrections(corrections, dry_run=False)
+            applied = apply_corrections(corrections, dry_run=False)
             return json.dumps({
                 "patterns_found": len(patterns),
-                "corrections_applied": applied,
-                "report": learning_report(patterns),
+                "corrections_applied": [c.target_file for c in applied],
+                "report": learning_report(patterns, corrections),
             })
         return json.dumps({
             "patterns_found": len(patterns),
-            "report": learning_report(patterns),
+            "report": learning_report(patterns, corrections),
         })
 
     effective_allowed_tools = allowed_tools

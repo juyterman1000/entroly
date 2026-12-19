@@ -288,7 +288,17 @@ class WriteGate:
         best_id: str | None = None
         best_dist: int | None = None
 
+        # Only compare against memories visible to this agent (its own or shared)
+        try:
+            with self._mem._lock:
+                owners = {entry.id: entry.agent_id for entry in self._mem._entries.values()}
+        except Exception:
+            owners = {}
+
         for mem_id, cached_hash in list(self._simhash_cache.items()):
+            owner = owners.get(mem_id)
+            if owner is not None and owner not in (agent_id, "shared"):
+                continue
             dist = _hamming(simhash, cached_hash)
             if best_dist is None or dist < best_dist:
                 best_dist = dist

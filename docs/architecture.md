@@ -78,8 +78,9 @@ recovery verification before use. Its token count is a local estimate, not a
 provider tokenizer or billing guarantee.
 
 Model routing, image optimization, response verification, and recovery retries
-have their own configuration gates. In particular, `ProxyConfig.witness_mode`
-defaults to `off`: WITNESS does not verify every response automatically.
+have their own configuration gates. In particular, WITNESS runs in `audit`
+mode when `ProxyConfig.witness_mode` is unset; set `witness_mode` to `off`
+(`entroly proxy --witness off`) or `ENTROLY_WITNESS=0` to disable it.
 Enabling an optional feature does not establish quality on a new workload.
 
 ## Failure policies belong to boundaries

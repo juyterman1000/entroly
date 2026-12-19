@@ -249,6 +249,37 @@ def test_witness_certificate_feedback_endpoint() -> None:
     assert client.get("/witness").json()["feedback"]["false_positive"] == 1
 
 
+def test_correct_feedback_trains_with_the_certificate_verdict(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("ENTROLY_WITNESS_MODEL_PATH", str(tmp_path / "risk_model.json"))
+    proxy = PromptCompilerProxy(object(), ProxyConfig(witness_mode="audit"))
+    app = Starlette(routes=[
+        Route("/witness/{witness_id}/feedback", _witness_feedback_route, methods=["POST"]),
+    ])
+    app.state.proxy = proxy
+    client = TestClient(app)
+    context = "Paris is the capital of France."
+    verdicts = {}
+    for output in ("Paris is the capital of France.", "Paris is the capital of Germany."):
+        _, headers = proxy._apply_witness_gateway(
+            {"choices": [{"message": {"role": "assistant", "content": output}}]},
+            context,
+        )
+        verdicts[output] = headers["X-Entroly-Witness"]
+        response = client.post(
+            f"/witness/{headers['X-Entroly-Witness-Id']}/feedback",
+            json={"verdict": "correct", "train": True, "context": context, "output": output},
+        )
+        assert response.status_code == 200
+
+    audit = tmp_path / "risk_model.json.training.jsonl"
+    records = [json.loads(line) for line in audit.read_text().splitlines()]
+
+    assert list(verdicts.values()) == ["pass", "flagged"]
+    # Confirming a passed response is a safe example; confirming a flagged
+    # one is a hallucinated example.
+    assert [r["y"] for r in records] == [0, 1]
+
+
 def test_witness_training_endpoint_records_honest_label(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("ENTROLY_WITNESS_MODEL_PATH", str(tmp_path / "risk_model.json"))
     proxy = PromptCompilerProxy(object(), ProxyConfig(witness_mode="audit"))

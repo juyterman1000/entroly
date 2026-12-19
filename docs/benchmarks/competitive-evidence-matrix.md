@@ -75,7 +75,7 @@ misroutes one payload fails.
 ```powershell
 python -m benchmarks.recovery_resilience run `
   --phase development `
-  --External Baseline A-python C:\path\to\External Baseline A-0.31.0\Scripts\python.exe `
+  --external_adapter-python C:\path\to\baseline-venv\Scripts\python.exe `
   --output benchmarks/results/recovery_resilience_development.json
 
 python -m benchmarks.recovery_resilience verify `

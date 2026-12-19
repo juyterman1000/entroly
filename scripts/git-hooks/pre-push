@@ -51,7 +51,7 @@ fi
 
 # 3. Rust tests (matches CI's cargo test --lib)
 if [ -d "entroly-core" ] && command -v cargo >/dev/null 2>&1; then
-  run_check "cargo test --lib (entroly-core)" bash -c "cd entroly-core && cargo test --lib --quiet 2>&1 | tail -5"
+  run_check "cargo test --lib (entroly-core)" bash -c "set -o pipefail; cd entroly-core && cargo test --lib --quiet 2>&1 | tail -5"
 fi
 
 if [ ${#failed[@]} -gt 0 ]; then

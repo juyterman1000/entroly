@@ -168,7 +168,11 @@ def brain_execute(
             )
         except subprocess.TimeoutExpired as expired:
             duration = time.perf_counter() - started
-            partial, _ = _truncate(expired.stdout or "", max_output_bytes)
+            # On timeout the captured output arrives as bytes even with text=True.
+            raw = expired.stdout or ""
+            if isinstance(raw, bytes):
+                raw = raw.decode("utf-8", "replace")
+            partial, _ = _truncate(raw, max_output_bytes)
             return BrainResult(
                 ok=False,
                 stdout=partial,

@@ -685,3 +685,23 @@ def test_rcfp_certificate_is_serializable():
     d = cert.to_dict()
     for key in ("closed", "violations", "checks_passed", "checks_failed"):
         assert key in d
+
+
+def test_rcfp_closes_pipeline_built_receipt():
+    from entroly.sdk import create_context_receipt
+
+    docs = {
+        "auth.md": "Auth uses OAuth 2.0 bearer tokens.\n\nRate limit is 200 rpm.\n",
+        "ops.md": "Deploys run on Fridays.\r\nRollback via helm.\n",
+    }
+    receipt = create_context_receipt(docs, "auth tokens", budget=1000)
+    assert receipt["selected_context"]
+
+    cert = verify_receipt_closure(receipt)
+    assert cert.closed, f"pipeline receipt must be closed: {cert.violations}"
+
+    receipt["selected_context"][0]["text"] = "tampered text"
+    receipt["selected_context"][0]["source_path"] = "nonexistent.md"
+    cert = verify_receipt_closure(receipt)
+    assert "fingerprint_closure" in cert.checks_failed
+    assert "source_closure" in cert.checks_failed

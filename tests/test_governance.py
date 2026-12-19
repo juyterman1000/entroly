@@ -65,6 +65,29 @@ def test_agent_identity_anonymous():
     assert anon.has_scope("write:src/main.rs") is False
 
 
+def test_resolve_identity_rejects_unsigned_identity_when_key_is_set(monkeypatch):
+    import json
+
+    from entroly.governance.identity import resolve_identity
+
+    key = "operator-key"
+    monkeypatch.setenv("ENTROLY_IDENTITY_KEY", key)
+    monkeypatch.delenv("ENTROLY_AGENT_IDENTITY", raising=False)
+    bus = GovernanceEventBus()
+
+    signed = create_identity(agent_id="dev-9", scopes=["read", "write"], key=key)
+    assert resolve_identity(header_value=json.dumps(signed.to_dict()), bus=bus).agent_id == "dev-9"
+
+    unsigned = signed.to_dict()
+    unsigned.pop("identity_token", None)
+    resolved = resolve_identity(header_value=json.dumps(unsigned), bus=bus)
+    assert resolved.agent_id == "anonymous"
+    assert not resolved.has_scope("write")
+
+    unsigned["identity_token"] = ""
+    assert resolve_identity(header_value=json.dumps(unsigned), bus=bus).agent_id == "anonymous"
+
+
 def test_policy_allow_and_deny():
     policy = GovernancePolicy(
         id="policy-001",
@@ -106,6 +129,44 @@ def test_policy_allow_and_deny():
         policies=[policy],
     )
     assert dec3.allowed is False
+
+
+def test_policy_deny_paths_cannot_be_bypassed_by_path_spelling():
+    policy = GovernancePolicy(
+        id="policy-paths",
+        name="Path Policy",
+        allowed_scopes=frozenset({"read"}),
+        denied_paths=("secrets/**",),
+    )
+    identity = create_identity(agent_id="dev-2", scopes=["read"])
+    for resource in (
+        "./secrets/token.txt",
+        "src/../secrets/token.txt",
+        "/home/u/repo/secrets/token.txt",
+        "../secrets/token.txt",
+    ):
+        dec = evaluate(identity, "read", resource=resource, policies=[policy])
+        assert dec.allowed is False, resource
+    assert evaluate(identity, "read", resource="./src/app.py", policies=[policy]).allowed is True
+
+
+def test_scope_prefix_respects_path_segments():
+    narrow = AgentIdentity(agent_id="a", agent_type="t", scopes=("write:src",))
+    assert narrow.has_scope("write:src/app.py") is True
+    assert narrow.has_scope("write:src_private/x") is False
+    slash = AgentIdentity(agent_id="a", agent_type="t", scopes=("write:src/",))
+    assert slash.has_scope("write:src/app.py") is True
+    assert slash.has_scope("write:src/../secrets/k") is False
+
+    policy = GovernancePolicy(
+        id="policy-scope",
+        name="Scope Policy",
+        allowed_scopes=frozenset({"write:src/"}),
+    )
+    admin = create_identity(agent_id="root", scopes=["admin"])
+    assert evaluate(admin, "write:src/app.py", policies=[policy]).allowed is True
+    assert evaluate(admin, "write:src/../secrets/k", policies=[policy]).allowed is False
+    assert evaluate(admin, "write:src_private/x", policies=[policy]).allowed is False
 
 
 def test_policy_requires_approval():

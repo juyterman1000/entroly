@@ -382,6 +382,53 @@ def test_open_breaker_prevents_nonstream_upstream_call(monkeypatch) -> None:
     assert not called
 
 
+def test_sustained_upstream_5xx_opens_the_breaker(monkeypatch) -> None:
+    calls = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(503, json={"error": {"type": "overloaded_error"}})
+
+    async def no_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr(proxy_module.asyncio, "sleep", no_sleep)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    async def ensure_client():
+        return client
+
+    dummy = SimpleNamespace(
+        _breaker=CircuitBreaker(failure_threshold=3, cooldown_s=60),
+        _ensure_client=ensure_client,
+        _preflight_context_boundary=(
+            lambda _url, body, provider=None, extra_headers=None: (body, extra_headers)
+        ),
+    )
+
+    async def forward() -> int:
+        response = await _safe_forward_response(
+            dummy, "https://api.example.test/v1/messages", {}, {"model": "m"}
+        )
+        return response.status_code
+
+    async def run() -> tuple[int, list[int]]:
+        try:
+            for _ in range(3):
+                await forward()
+            upstream_calls = calls
+            return upstream_calls, [await forward() for _ in range(2)]
+        finally:
+            await client.aclose()
+
+    upstream_calls, statuses = asyncio.run(run())
+
+    assert dummy._breaker.state == "open"
+    assert statuses == [503, 503]
+    assert calls == upstream_calls, "requests after opening reached upstream"
+
+
 def test_nonfinite_proxy_configuration_restores_safe_defaults() -> None:
     config = ProxyConfig(
         context_fraction=float("nan"),
