@@ -145,6 +145,21 @@ FILE_READ_TOOLS = frozenset(
     }
 )
 
+# Entroly's own recovery tools. Their result is the exact original a recovery
+# marker points at; compressing it again sends the model a summary of the text
+# it asked to see in full, so the recovery round trip never ends. Observed with
+# real Claude Code through the proxy: retrieve_compressed_span returned the
+# original and the next request carried a 97% ELC summary of it instead.
+RECOVERY_TOOLS = frozenset(
+    {
+        "retrieve_compressed_span",
+        "search_compressed_spans",
+        "entroly_retrieve",
+        "recover_receipt_omission",
+        "recover_shell",
+    }
+)
+
 _NAME_SEPARATORS_RE = re.compile(r"__|[./:]")
 _NUMBERED_LINE_RE = re.compile(r"^\s*(\d+)(?:\t|\u2192|\s*[|\u2502]\s?)(.*)$")
 _JSON_KEY_LINE_RE = re.compile(r'^\s*"[^"]*"\s*:')
@@ -269,6 +284,8 @@ class ToolResultPolicy:
         base = tool_basename(tool_name)
         if base and base in self.protected_tools:
             return "excluded-tool"
+        if base and base in RECOVERY_TOOLS:
+            return "recovery"
         if not self.protect_file_reads:
             return ""
         if base and base in FILE_READ_TOOLS:
@@ -361,6 +378,12 @@ def _apply_tool_result_policy(
     """
     policy = state.policy
     if policy is None:
+        # No policy still never re-compresses Entroly's own recovery output.
+        if tool_basename(tool_name) in RECOVERY_TOOLS and estimate_tokens(
+            text
+        ) > max(128, budget_tokens):
+            state.protected_blocks += 1
+            return text, "protected", None
         return text, "", None
     if policy.dedupe_repeats and len(text) >= policy.dedupe_min_chars:
         digest = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
@@ -477,9 +500,7 @@ def compress_proxy_payload(
     compressed_blocks = 0
     state = _ToolResultState(
         policy=policy,
-        call_names=_call_names(body.get("messages"), body.get("input"))
-        if policy is not None
-        else {},
+        call_names=_call_names(body.get("messages"), body.get("input")),
     )
 
     if isinstance(body.get("messages"), list):
@@ -821,7 +842,70 @@ def _compress_content_blocks(
     return out, changed, receipts
 
 
+_HOST_NOTE_OPEN = "<system-reminder>"
+_HOST_NOTE_CLOSE = "</system-reminder>"
+
+
+def _split_host_trailer(text: str) -> tuple[str, str]:
+    """Split trailing ``<system-reminder>`` blocks a host appended to a tool result.
+
+    Claude Code appends a ``<system-reminder>`` block (remaining-token count
+    and similar) to tool output. Observed on real traffic through the proxy,
+    that trailer made a 27 KB JSON result read as plain text: the JSON codec
+    never ran and the block was forwarded whole (0% saved, 97.6% once the
+    trailer was set aside). The trailer is returned separately so the body is
+    compressed on its own and the trailer forwarded unchanged.
+    """
+    cut = len(text)
+    while True:
+        head = text[:cut].rstrip()
+        if not head.endswith(_HOST_NOTE_CLOSE):
+            break
+        opening = head.rfind(_HOST_NOTE_OPEN)
+        if opening < 0:
+            break
+        cut = opening
+    if cut == len(text):
+        return text, ""
+    body_end = len(text[:cut].rstrip())
+    if body_end == 0:
+        return text, ""
+    return text[:body_end], text[body_end:]
+
+
 def _compress_text_block(
+    text: str,
+    *,
+    query: str,
+    budget_tokens: int,
+    include_receipt_header: bool,
+    retrieval_store: CompressionRetrievalStore | None,
+    min_savings: float | None = None,
+) -> tuple[str, bool, dict[str, object]]:
+    body, trailer = _split_host_trailer(text)
+    if trailer:
+        new_body, changed, receipt = _compress_text_body(
+            body,
+            query=query,
+            budget_tokens=budget_tokens,
+            include_receipt_header=include_receipt_header,
+            retrieval_store=retrieval_store,
+            min_savings=min_savings,
+        )
+        if changed:
+            return new_body + trailer, True, receipt
+        return text, False, receipt
+    return _compress_text_body(
+        text,
+        query=query,
+        budget_tokens=budget_tokens,
+        include_receipt_header=include_receipt_header,
+        retrieval_store=retrieval_store,
+        min_savings=min_savings,
+    )
+
+
+def _compress_text_body(
     text: str,
     *,
     query: str,
