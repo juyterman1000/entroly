@@ -1466,6 +1466,87 @@ class EntrolyEngine:
                         logger.warning(f"Failed to load persistent index: {e}")
             finally:
                 self._index_loaded = True
+            try:
+                self._apply_secret_guard_to_loaded_index()
+            except Exception as exc:  # a migration must never block a session
+                logger.warning("Secret guard sweep of the loaded index failed: %s", exc)
+
+    _INDEX_GUARD_STAMP = "index_guard.json"
+
+    def _apply_secret_guard_to_loaded_index(self) -> None:
+        """Clean an index written before every ingest path was redacted.
+
+        Fragments that arrived through MCP ``remember_fragment``, the proxy's
+        ``/overlay`` (including a whole ``.env``) or the SDK were stored raw,
+        and the warm-start index kept them across upgrades: the fixed proxy
+        still injected ``.env`` from yesterday's index. Once per redaction
+        policy, drop credential-file fragments and re-ingest any source whose
+        text changes under redaction, persist, and stamp the index so later
+        sessions skip the sweep.
+        """
+        from .secret_guard import REDACTION_POLICY, is_secret_filename, redact_secrets
+
+        stamp = Path(self._index_path).with_name(self._INDEX_GUARD_STAMP)
+        try:
+            if json.loads(stamp.read_text(encoding="utf-8")).get("redaction_policy") == REDACTION_POLICY:
+                return
+        except (OSError, ValueError, AttributeError):
+            pass
+        if self._use_rust:
+            rows = [dict(f) for f in self._rust.export_fragments()]
+        else:
+            rows = [
+                {
+                    "source": f.source,
+                    "content": f.content,
+                    "token_count": f.token_count,
+                    "is_pinned": f.is_pinned,
+                }
+                for f in self._fragments.values()
+            ]
+        if not rows:
+            return
+        by_source: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            by_source.setdefault(str(row.get("source") or ""), []).append(row)
+        drop: list[str] = []
+        rewrite: list[str] = []
+        for source, source_rows in by_source.items():
+            name = source.removeprefix("file:").replace("\\", "/").rsplit("/", 1)[-1].split("#", 1)[0]
+            if name and is_secret_filename(name):
+                drop.append(source)
+            elif any(redact_secrets(r.get("content") or "")[0] != (r.get("content") or "") for r in source_rows):
+                rewrite.append(source)
+        if drop or rewrite:
+            removed = self.remove_sources(drop + rewrite)
+            if removed.get("status") == "unsupported":
+                logger.warning(
+                    "Index holds %d unredacted sources but this engine cannot remove "
+                    "sources; run `entroly clean` to rebuild the index",
+                    len(drop) + len(rewrite),
+                )
+                return
+            for source in rewrite:
+                for row in by_source[source]:
+                    self.ingest_fragment(
+                        row.get("content") or "",
+                        source,
+                        int(row.get("token_count") or 0),
+                        bool(row.get("is_pinned")),
+                    )
+            logger.info(
+                "Secret guard: dropped %d credential-file sources and redacted %d "
+                "sources in the persisted index",
+                len(drop),
+                len(rewrite),
+            )
+            if self.config.use_persistent_index:
+                self.persist_index()
+        try:
+            stamp.parent.mkdir(parents=True, exist_ok=True)
+            stamp.write_text(json.dumps({"redaction_policy": REDACTION_POLICY}), encoding="utf-8")
+        except OSError:
+            pass
 
     def wait_until_warm(self, timeout: float | None = None) -> bool:
         """Trigger the lazy warm-start load now and return True once loaded.
