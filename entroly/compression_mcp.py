@@ -26,6 +26,19 @@ def _default_store_path() -> Path:
     return Path(os.environ.get("ENTROLY_DIR", ".entroly")).expanduser() / "compression-store.json"
 
 
+def _session_rescue_store_path() -> Path:
+    """Where ``entroly proxy`` keeps the spans behind its recovery markers.
+
+    Same defaults as the proxy: ``ENTROLY_SESSION_RESCUE_STORE``, else
+    ``$ENTROLY_DIR/session_rescue_recovery.json``, else under ``~/.entroly``.
+    """
+    configured = os.environ.get("ENTROLY_SESSION_RESCUE_STORE")
+    if configured:
+        return Path(configured).expanduser()
+    root = Path(os.environ.get("ENTROLY_DIR", str(Path.home() / ".entroly")))
+    return root.expanduser() / "session_rescue_recovery.json"
+
+
 def _default_ledger_path() -> Path:
     configured = os.environ.get("ENTROLY_OPTIMIZATION_LEDGER")
     if configured:
@@ -170,6 +183,27 @@ def create_compression_mcp_server(store_path: str | None = None):
                 span_id,
                 retrieval_id=retrieval_id or None,
             )
+            # A marker the agent saw came from ``entroly proxy``, which writes to
+            # its own session rescue store. With no store chosen explicitly, look
+            # there too; scope checks still apply, so another workspace's spans
+            # stay unreadable.
+            if (
+                span is None
+                and not store_path_override
+                and not store_path
+                and not os.environ.get("ENTROLY_COMPRESSION_STORE")
+            ):
+                rescue_path = _session_rescue_store_path()
+                if rescue_path.is_file():
+                    span = CompressionRetrievalStore(
+                        _resolved_nonexistent_path(rescue_path),
+                        optimization_ledger=OptimizationLedger(_default_ledger_path()),
+                        require_scope=True,
+                    ).retrieve_span(
+                        receipt_id,
+                        span_id,
+                        retrieval_id=retrieval_id or None,
+                    )
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             return _error_payload(exc, operation="retrieve_compressed_span")
         if span is None:
