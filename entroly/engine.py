@@ -1505,7 +1505,19 @@ class EntrolyEngine:
         token_count: int = 0,
         is_pinned: bool = False,
     ) -> dict[str, Any]:
-        """Ingest a new context fragment without changing host GC policy."""
+        """Ingest a new context fragment without changing host GC policy.
+
+        Credentials are redacted here, at the one door into the index, not
+        only where files are read: a memory stored through MCP
+        ``remember_fragment``, an editor buffer pushed to the proxy's
+        ``/overlay`` and an SDK call all arrive as raw text. Those reached
+        the index verbatim, were written to the checkpoint on disk, and were
+        injected into later prompts. Redaction is idempotent, so text that a
+        file reader already redacted passes through unchanged.
+        """
+        from .secret_guard import redact_secrets
+
+        content = redact_secrets(content)[0]
         # Lazy warm-start MUST run before the first mutation: load_index
         # replaces the fragment set, so it has to happen before any ingest or
         # it would wipe freshly-ingested fragments.

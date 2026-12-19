@@ -6022,6 +6022,13 @@ async def _buffer_overlay(request: Request) -> JSONResponse:
     resolved = resolve_file_within(root, raw_path)
     if resolved is None:
         return JSONResponse({"error": "path_outside_workspace"}, status_code=403)
+    # Indexing never reads a credential file (.env, id_rsa, *.pem ...), so an
+    # editor's buffer for one must not put it in the index either: whatever is
+    # indexed can be injected into a prompt and sent to the model provider.
+    from .secret_guard import is_secret_filename
+
+    if is_secret_filename(resolved.name):
+        return JSONResponse({"error": "credential_file_not_indexed"}, status_code=403)
     source = str(resolved)
 
     content = body.get("content")

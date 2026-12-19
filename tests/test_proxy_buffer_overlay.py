@@ -176,3 +176,34 @@ def test_tokens_are_measured_not_estimated(app_and_engine) -> None:
     assert response.status_code == 200
     assert response.json()["tokens"] == count_tokens(content)
     assert response.json()["tokens"] != len(content) // 4
+
+
+def test_overlay_never_indexes_a_credential_file(app_and_engine, workspace) -> None:
+    """Indexing skips .env; an editor push or a clear must not add it back.
+
+    Whatever is indexed can be injected into a prompt and sent upstream.
+    """
+    app, engine = app_and_engine
+    (workspace / ".env").write_text("OPENAI_API_KEY=sk-proj-" + "A" * 40 + "\n", encoding="utf-8")
+
+    for content in (None, "DB_PASSWORD=hunter2Hunter2\n"):
+        response = _post(app, {"path": ".env", "content": content})
+        assert response.status_code == 403
+        assert response.json()["error"] == "credential_file_not_indexed"
+
+    exported = " ".join(f.get("content", "") for f in engine._rust.export_fragments()) if getattr(
+        engine, "_use_rust", False
+    ) else _served(engine)
+    assert "sk-proj-" not in exported and "hunter2Hunter2" not in exported
+
+
+def test_overlay_buffer_secrets_are_redacted_before_indexing(app_and_engine) -> None:
+    app, engine = app_and_engine
+    buffer = 'def charge():\n    SECRET_TOKEN = "Qw9Er7Ty5Ui3Op1As"\n    return 1\n'
+
+    response = _post(app, {"path": "billing.py", "content": buffer})
+
+    assert response.status_code == 200
+    served = _served(engine)
+    assert "SECRET_TOKEN" in served
+    assert "Qw9Er7Ty5Ui3Op1As" not in served

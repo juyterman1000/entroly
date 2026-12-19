@@ -13,6 +13,7 @@ const { VaultManager } = require('./vault');
 const { getTracker } = require('./value_tracker');
 const { EpistemicRouter, BeliefCompiler, VerificationEngine, ChangePipeline, FlowOrchestrator, compileDocs, exportTrainingData } = require('./cogops');
 const { WorkspaceChangeListener } = require('./workspace');
+const { redactSecrets } = require('./secret_guard');
 const { SkillEngine } = require('./skills');
 const { buildRepoMap, renderRepoMapMarkdown } = require('./repo_map');
 const { ingestDiff, ingestDiagram, ingestVoice } = require('./multimodal');
@@ -248,7 +249,9 @@ class EntrolyMCPServer {
     switch (name) {
       // ── Core Engine Tools ──
       case 'remember_fragment':
-        return this.engine.ingest(args.content, args.source || '', args.token_count || 0, args.is_pinned || false);
+        // Credentials are redacted before storage, as in the Python engine:
+        // a stored fragment can be recalled and injected into later prompts.
+        return this.engine.ingest(redactSecrets(String(args.content ?? '')).text, args.source || '', args.token_count || 0, args.is_pinned || false);
 
       case 'optimize_context': {
         this.turnCounter++;
@@ -472,7 +475,7 @@ class EntrolyMCPServer {
       // ── Ingestion Tools ──
       case 'ingest_diff': {
         const modal = ingestDiff(args.diff_text, args.source, args.commit_message || '');
-        const data = this.engine.ingest(modal.text, args.source, modal.token_estimate, false);
+        const data = this.engine.ingest(redactSecrets(modal.text).text, args.source, modal.token_estimate, false);
         return { ...data, modal_source_type: 'diff', intent: modal.metadata.intent, files_changed: modal.metadata.files_changed, added_lines: modal.metadata.added_lines, removed_lines: modal.metadata.removed_lines, symbols_changed: modal.metadata.symbols_changed };
       }
 
