@@ -47,5 +47,7 @@ are retained, and a non-matching allowlist leaves the request unchanged.
 
 The website displays checked-in reproducible proof only. It no longer polls a
 community collector or receives contributed metrics. It never estimates from
-downloads, stars, benchmark ratios or missing observations. The operator's local
-Context Value Receipt is separate from the public benchmark.
+downloads, stars, benchmark ratios or missing observations. Downloads are package
+fetches, not users, and are never multiplied by a benchmark ratio to create
+savings. The operator's local Context Value Receipt is separate from the public
+benchmark.

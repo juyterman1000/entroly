@@ -22,7 +22,7 @@ def test_live_tokenomics_details_are_documented() -> None:
 def test_public_counter_contract_refuses_unmeasured_worldwide_claims() -> None:
     normalized = " ".join(TOKENOMICS.split()).casefold()
     required_boundaries = (
-        "rounded down to whole 1,000-token units",
+        "no longer polls a community collector",
         "Downloads are package fetches, not users",
     )
     for boundary in required_boundaries:
