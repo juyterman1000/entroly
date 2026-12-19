@@ -5451,7 +5451,8 @@ def cmd_optimize(args):
                 "json": "json", "md": "markdown", "sh": "bash",
             }
             lang = lang_map.get(ext, "")
-            lines.append(f"## `{source}` ({tc} tokens)")
+            excerpt_note = ", excerpt: lines omitted" if frag.get("excerpt") else ""
+            lines.append(f"## `{source}` ({tc} tokens{excerpt_note})")
             lines.append(f"```{lang}")
             lines.append(content if exact_fragments else content.rstrip())
             lines.append("```")
