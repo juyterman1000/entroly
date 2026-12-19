@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execSync } = require('child_process');
+const { isSecretFilename, redactSecrets } = require('./secret_guard');
 
 const SUPPORTED_EXTENSIONS = new Set([
   // Systems
@@ -130,6 +131,8 @@ function matchesIgnore(relPath) {
 function shouldIndex(relPath) {
   const basename = path.basename(relPath);
   if (SKIP_PATTERNS.has(basename)) return false;
+  // Credential files are never read; see js/secret_guard.js.
+  if (isSecretFilename(relPath)) return false;
   const ext = path.extname(basename).toLowerCase();
   if (BINARY_EXTENSIONS.has(ext)) return false;
   if (ignorePatterns.length && matchesIgnore(relPath)) return false;
@@ -211,6 +214,8 @@ function autoIndex(engine, projectDir, force = false, options = {}) {
     let content;
     try { content = fs.readFileSync(absPath, 'utf-8'); } catch { skippedRead++; continue; }
     if (!content.trim()) continue;
+    // Indexed text is what agents receive and send to their model provider.
+    content = redactSecrets(content).text;
 
     const tokens = estimateTokens(content);
     engine.ingest(content, `file:${relPath}`, tokens, false);
@@ -268,8 +273,10 @@ function startIncrementalWatcher(engine, projectDir, intervalMs = 120000) {
           try {
             const stat = fs.statSync(abs);
             if (stat.size > MAX_FILE_BYTES || stat.size === 0) continue;
-            const content = fs.readFileSync(abs, 'utf-8');
-            if (!content.trim()) continue;
+            if (isSecretFilename(rel)) continue;
+            const raw = fs.readFileSync(abs, 'utf-8');
+            if (!raw.trim()) continue;
+            const content = redactSecrets(raw).text;
             engine.ingest(content, `file:${rel}`, estimateTokens(content), false);
             count++;
           } catch { continue; }

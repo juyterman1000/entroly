@@ -13,6 +13,7 @@ const zlib = require('zlib');
 const { execFileSync } = require('child_process');
 const { WasmEntrolyEngine } = require('../pkg/entroly_wasm');
 const { autoIndex, resolveProjectFile } = require('./auto_index');
+const { REDACTION_POLICY } = require('./secret_guard');
 
 const SCHEMA_VERSION = 'entroly.agent-activation.v1';
 const DEFAULT_TOKEN_BUDGET = 1200;
@@ -189,7 +190,11 @@ function filesystemSignature(projectDir, maxFiles) {
 }
 
 function projectSignature(projectDir, maxFiles) {
-  return gitSignature(projectDir) || filesystemSignature(projectDir, maxFiles);
+  // The redaction policy is part of the signature: an index built before the
+  // secret guard, or under older rules, may hold credentials, so an upgrade
+  // must rebuild it rather than serve it.
+  const tree = gitSignature(projectDir) || filesystemSignature(projectDir, maxFiles);
+  return `${REDACTION_POLICY}:${tree}`;
 }
 
 function readJson(filePath) {

@@ -363,10 +363,12 @@ def discover_project_files(project_dir: str) -> tuple[list[str], str]:
     Callers that need the count and callers that need the files now derive both
     from one place, so a fourth copy cannot drift the same way.
     """
+    from .secret_guard import is_secret_filename
+
     files = _git_ls_files(project_dir)
     if files:
-        return files, "git"
-    return _walk_fallback(project_dir), "walk"
+        return [f for f in files if not is_secret_filename(f)], "git"
+    return [f for f in _walk_fallback(project_dir) if not is_secret_filename(f)], "walk"
 
 
 def _load_entrolyignore(project_dir: str) -> list[str]:
@@ -700,9 +702,12 @@ def _read_oversized_source(project_dir: str, rel_path: str) -> str:
             head = handle.read(ABSOLUTE_MAX_BYTES)
         if bytes([0]) in head[:8192]:
             return ""            # binary; never chunk
-        return head.decode("utf-8", errors="replace")
+        text = head.decode("utf-8", errors="replace")
     except OSError:
         return ""
+    from .secret_guard import redact_secrets
+
+    return redact_secrets(text)[0]
 
 
 def chunk_oversized_source(content: str, max_bytes: int) -> list[str]:
@@ -769,7 +774,12 @@ def _read_index_file(project_dir: str, rel_path: str) -> tuple[str | None, int, 
         return None, size, "unreadable"
     if not content.strip():
         return None, size, "empty"
-    return content, size, None
+    from .secret_guard import is_secret_filename, redact_secrets
+
+    if is_secret_filename(rel_path):
+        return None, size, "credential_file"
+    # Indexed text is what agents receive and send to their model provider.
+    return redact_secrets(content)[0], size, None
 
 
 def _export_file_fragments(engine: EntrolyEngine) -> dict[str, list[dict]]:

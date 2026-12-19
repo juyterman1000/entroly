@@ -21,6 +21,7 @@
     ".mcp.json",
     "hooks/hooks.json",
     "scripts/entroly-plugin-launch.mjs",
+    "scripts/entroly-read-guard.mjs",
     "skills/entroly-evidence-operations",
     "skills/entroly-agent-review"
   ],

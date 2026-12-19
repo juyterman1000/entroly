@@ -5536,8 +5536,12 @@ def cmd_ingest(args):
         overlap_tokens=args.overlap_tokens,
         prefer_rust=not args.python,
     )
+    from entroly.secret_guard import REDACTION_POLICY
+
     out = Path(args.out) if args.out else default_index_path()
-    write_json(out, index)
+    # Stamped so `entroly select` can refuse an index built before secret
+    # redaction (or under older rules) instead of serving what it captured.
+    write_json(out, {**index, "redaction_policy": REDACTION_POLICY})
     print(f"  {C.GREEN}Indexed {len(index['documents'])} document(s), {len(index['chunks'])} chunk(s).{C.RESET}")
     print(f"  Index: {out}")
 
@@ -5577,6 +5581,16 @@ def cmd_select(args):
             )
             return 1
         index = read_json(index_path)
+        from entroly.secret_guard import REDACTION_POLICY
+
+        if index.get("redaction_policy") != REDACTION_POLICY:
+            print(
+                f"  {C.RED}The Context Receipt index at {index_path} was built before Entroly "
+                f"redacted secrets, so it may contain credentials.{C.RESET} Rebuild it with "
+                "`entroly ingest <path>`; delete `.entroly/receipts` to remove older receipts too.",
+                file=sys.stderr,
+            )
+            return 1
 
     receipt = select_from_index(
         index,

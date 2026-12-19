@@ -48,6 +48,18 @@
           }
         ]
       }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Read|Grep|Bash|NotebookRead",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/entroly-read-guard.mjs\" --host claude",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }
