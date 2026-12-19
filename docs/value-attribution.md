@@ -32,12 +32,11 @@ Attribution observes already-hardened proxy seams; it is not a router, retry loo
 
 ## Product projections
 
-The canonical rows are projected into Traffic Receipts, `/traffic-receipts`, Traffic Value JSON/window rollups, the Traffic Value dashboard, `/stats`, ValueTracker receipts used by `entroly value --json`, the existing Prometheus stream, and optional OTEL metrics. No product surface independently recalculates attribution.
+The canonical rows are projected into Traffic Receipts, `/traffic-receipts`, Traffic Value JSON/window rollups, the Traffic Value dashboard, `/stats`, ValueTracker receipts used by `entroly value --json`, and the existing Prometheus stream. No product surface independently recalculates attribution.
 
-Prometheus/OTEL source labels use a finite allowlist; custom sources collapse to `other` to bound cardinality.
+Prometheus source labels use a finite allowlist; custom sources collapse to `other` to bound cardinality.
 
-The proxy savings aggregate is emitted as `entroly.proxy.tokens.saved` in OTEL
-and `entroly_proxy_tokens_saved_total` in Prometheus. Compression and
+The proxy savings aggregate is exposed as `entroly_proxy_tokens_saved_total` in Prometheus. Compression and
 tool-schema component counters partition that canonical total, so explanatory
 rows cannot inflate the headline through double counting.
 

@@ -1644,7 +1644,6 @@ class DashboardHandler(BaseHTTPRequestHandler):
         "/api/control/repos": "repos",
         "/api/control/learning": "learning",
         "/api/control/privacy": "privacy",
-        "/api/control/federation": "federation",
         "/api/control/context/last": "context_last",
         "/api/control/logs": "logs",
     }
@@ -1863,22 +1862,6 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 daemon.state.autotune_enabled = True
             result = {"ok": True, "autotune": "triggered"}
             status_code = 200
-        elif self.path == "/api/control/federation/enable":
-            try:
-                daemon.set_federation_enabled(True)
-                result = {"ok": True, "federation": daemon.state.federation_mode}
-                status_code = 200
-            except RuntimeError as e:
-                result = {"ok": False, "error": str(e)}
-                status_code = 409
-        elif self.path == "/api/control/federation/disable":
-            try:
-                daemon.set_federation_enabled(False)
-                result = {"ok": True, "federation": "off"}
-                status_code = 200
-            except RuntimeError as e:
-                result = {"ok": False, "error": str(e)}
-                status_code = 409
         elif self.path == "/api/control/stop":
             result = {"ok": True, "status": "stopping"}
             status_code = 200
@@ -2019,17 +2002,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     "telemetry_roots": [str(r) for r in roots],
                     "files": files,
                     "notes": [
-                        "Local-only: data stays on this machine unless federation is enabled.",
+                        "Local stores may contain operator data; configured provider and integration traffic remain separate.",
                         "Retention applies to JSONL telemetry; set ENTROLY_RETENTION_DAYS=0 to disable pruning.",
                     ],
                 }
             except Exception as e:
                 data = {"error": str(e)}
-        elif key == "federation":
-            data = {
-                "enabled": daemon.state.federation_enabled,
-                "mode": daemon.state.federation_mode,
-            }
         elif key == "context_last":
             data = daemon.get_last_context()
         elif key == "logs":

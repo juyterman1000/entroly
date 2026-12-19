@@ -126,7 +126,7 @@ Core protections include:
 - token redaction and bounded event payloads;
 - idempotency and durable replay for supported gateways;
 - atomic state writes and restart reconciliation;
-- explicit opt-in for federation, remote providers, and promoted-skill execution.
+- explicit opt-in for remote providers and promoted-skill execution.
 
 “Local-first” means core analysis paths can run locally. When a cloud model is configured, selected prompt content still goes to that provider. Review [SECURITY.md](../SECURITY.md) and [first-run-trust.md](first-run-trust.md) before production use.
 

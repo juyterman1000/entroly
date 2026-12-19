@@ -54,7 +54,6 @@ Entroly controls memory the way an operating system controls CPU, cache, IO, and
 | Inter-agent message memory | Suppresses redundant agent messages before token explosion | `entroly-core/src/ipc.rs` |
 | Safety gate | Blocks PII, prompt injection, and rate-limit abuse | `entroly-core/src/compliance.rs`, `entroly/memory.py` |
 | Pollination | Shares learned lessons across agents with TD(0) feedback | `entroly-core/src/pollination.rs` |
-| Federation | Shares learned archetype weights with differential privacy | `entroly/federation.py` |
 | Verification | Checks whether answers are grounded in selected evidence | `entroly/witness.py`, `entroly-core/src/witness.rs` |
 | Context control | Selects what memory/code enters the prompt | `entroly-core/src/lib.rs`, `knapsack.rs`, `knapsack_sds.rs`, `channel.rs` |
 
@@ -135,7 +134,6 @@ Run an AI agent without drowning it in noisy, unsafe, stale, or unaudited contex
 | Inter-agent message filtering | Usually not central | SCHIPC novelty filter |
 | PII / injection gate on memory traffic | Product-dependent | Built as kernel compliance gate |
 | Agent lesson sharing | Usually high-level | TD(0) pollination engine |
-| Privacy-preserving shared learning | Product-dependent | DP-noised archetype federation |
 | Answer verification | Usually external | WITNESS gateway in Entroly stack |
 | Context receipts | Usually external | Native Entroly differentiator |
 
@@ -160,7 +158,6 @@ Entroly should be honest about maturity.
 | SCHIPC IPC bus | Internal core surface | Present in Rust; needs public examples |
 | Compliance gate | Internal core surface | Present in Rust; needs public examples |
 | Pollination engine | Internal core surface | Present in Rust; needs integration guide |
-| Federation | Experimental / opt-in | Off by default; shares no code, paths, or fingerprints |
 
 ## Product gap now closed
 
@@ -186,7 +183,7 @@ The first production gap is now closed with:
 Remaining gaps:
 
 1. expose native Rust `MemoryManager`, `IpcBus`, `ComplianceGate`, and `PollinationEngine` as public PyO3 classes,
-2. add public examples for SCHIPC, ComplianceGate, Pollination, and federation,
+2. add public examples for SCHIPC, ComplianceGate, and Pollination,
 3. add a benchmarked end-to-end agent workflow that includes model output + WITNESS, not only local memory-control behavior.
 
 ## Public API
@@ -246,8 +243,7 @@ The facade should later delegate to existing native primitives:
 - Entroly context optimizer for token-aware selection,
 - WITNESS for answer verification,
 - SCHIPC for multi-agent filtering,
-- ComplianceGate for safe memory traffic,
-- FederationClient for opt-in shared learning.
+- ComplianceGate for safe memory traffic.
 
 ## CLI
 

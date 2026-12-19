@@ -7,7 +7,6 @@ introspection and safe extension points for the deeper memory ecosystem:
 - production Python fallback kernels for IPC, compliance, and pollination,
 - optional hippocampus-sharp-memory bridge for cross-session long-term memory,
 - optional native Rust kernels when the installed entroly_core wheel exports them,
-- future Federation hooks for privacy-preserving shared learning.
 
 The key product contract is that applications can depend on this class today
 without caring which optional memory engines are installed. Capabilities are
@@ -541,12 +540,6 @@ class MemoryFabric:
         )
         layers.extend(
             [
-                MemoryLayer(
-                    "federation",
-                    "optional",
-                    "privacy-preserving shared learning",
-                    "FederationClient shares noised archetype weights when enabled.",
-                ),
                 MemoryLayer(
                     "receipts_witness",
                     "active",

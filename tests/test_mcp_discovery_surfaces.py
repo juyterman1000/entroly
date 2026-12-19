@@ -82,9 +82,6 @@ def initialized_server():
         cwd=scratch,
         env={
             **os.environ,
-            # Protocol discovery must remain local and deterministic even when
-            # the parent test process opts into federation.
-            "ENTROLY_FEDERATION": "0",
             "ENTROLY_NO_DOCKER": "1",
             "PYTHONPATH": python_path,
         },

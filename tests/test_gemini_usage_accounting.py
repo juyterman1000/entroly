@@ -101,7 +101,7 @@ def test_legacy_usage_is_not_silently_rewritten_when_thinking_is_reported():
 
 
 @pytest.mark.parametrize("stream", [False, True])
-def test_proxy_observers_include_thinking_in_durable_cost_and_metrics(tmp_path, monkeypatch, stream):
+def test_proxy_observers_include_thinking_in_durable_cost(tmp_path, monkeypatch, stream):
     from entroly.proxy import PromptCompilerProxy
     from entroly.proxy_config import ProxyConfig
     from entroly.usage_ledger import UsagePricingCatalog
@@ -109,10 +109,7 @@ def test_proxy_observers_include_thinking_in_durable_cost_and_metrics(tmp_path, 
     monkeypatch.setenv("ENTROLY_DIR", str(tmp_path))
     monkeypatch.setenv("ENTROLY_USAGE_LEDGER", str(tmp_path / "usage.sqlite3"))
     monkeypatch.setenv("ENTROLY_VAULT_COUPLING", "0")
-    emitted = []
-    monkeypatch.setattr("entroly.provider_usage_otel.emit_provider_usage",
-                        lambda event, **_kwargs: emitted.append(event))
-    proxy = PromptCompilerProxy(SimpleNamespace(stats=lambda: {}), ProxyConfig(provider_usage_otel=True))
+    proxy = PromptCompilerProxy(SimpleNamespace(stats=lambda: {}), ProxyConfig())
     proxy._pricing_catalog = UsagePricingCatalog.from_mapping({
         "source": "fixture-only", "models": {"gemini:gemini-test": {
             "input_per_million": "2", "cache_read_per_million": "0.2",
@@ -141,8 +138,5 @@ def test_proxy_observers_include_thinking_in_durable_cost_and_metrics(tmp_path, 
         assert summary["output_tokens"] == 1000
         assert summary["cost_micro_usd"] == 4740
         assert proxy._live_output_tokens == 1000
-        assert len(emitted) == 1
-        assert emitted[0].usage.output_tokens == 1000
-        assert emitted[0].cost_micro_usd == 4740
     finally:
         proxy._usage_ledger.close()

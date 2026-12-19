@@ -15,7 +15,6 @@ when you want the deep dive.
 | 7 | [Gate PRs in CI by token budget](#7-gate-prs-in-ci-by-token-budget) | `entroly batch` in GitHub Actions |
 | 8 | [Share teammate-ready learned state](#8-share-teammate-ready-learned-state) | `entroly export` |
 | 9 | [Strip output filler too](#9-strip-output-filler-too) | `ENTROLY_DISTILL_MODE=ultra` |
-| 10 | [Opt into federated learning](#10-opt-into-federated-learning) | `ENTROLY_FEDERATION=1` |
 
 ---
 
@@ -244,28 +243,6 @@ Or disable entirely:
 ```bash
 export ENTROLY_DISTILL=0
 ```
-
----
-
-## 10. Opt into federated learning
-
-Off by default. Your code never leaves your machine — only optimization weights,
-noise-protected and anonymous, shared via GitHub. The benefit: every other
-opted-in instance's discoveries land in your weights overnight.
-
-```bash
-export ENTROLY_FEDERATION=1
-entroly daemon
-```
-
-Disable any time:
-
-```bash
-unset ENTROLY_FEDERATION
-```
-
-The daemon's `vault/evolution/` directory shows exactly which patterns came
-from federation versus your local learning loop, with provenance.
 
 ---
 
