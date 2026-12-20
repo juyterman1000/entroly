@@ -9,6 +9,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from .local_http import open_local
+
 
 def _pid_one_args() -> list[str]:
     try:
@@ -34,7 +36,7 @@ def _proxy_healthy() -> bool:
     if token:
         request.add_header("X-Entroly-Access-Token", token)
     try:
-        with urllib.request.urlopen(request, timeout=3) as response:
+        with open_local(request, timeout=3) as response:
             payload = json.loads(response.read())
     except (OSError, ValueError, urllib.error.URLError):
         return False

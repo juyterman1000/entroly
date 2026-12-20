@@ -1466,6 +1466,87 @@ class EntrolyEngine:
                         logger.warning(f"Failed to load persistent index: {e}")
             finally:
                 self._index_loaded = True
+            try:
+                self._apply_secret_guard_to_loaded_index()
+            except Exception as exc:  # a migration must never block a session
+                logger.warning("Secret guard sweep of the loaded index failed: %s", exc)
+
+    _INDEX_GUARD_STAMP = "index_guard.json"
+
+    def _apply_secret_guard_to_loaded_index(self) -> None:
+        """Clean an index written before every ingest path was redacted.
+
+        Fragments that arrived through MCP ``remember_fragment``, the proxy's
+        ``/overlay`` (including a whole ``.env``) or the SDK were stored raw,
+        and the warm-start index kept them across upgrades: the fixed proxy
+        still injected ``.env`` from yesterday's index. Once per redaction
+        policy, drop credential-file fragments and re-ingest any source whose
+        text changes under redaction, persist, and stamp the index so later
+        sessions skip the sweep.
+        """
+        from .secret_guard import REDACTION_POLICY, is_secret_filename, redact_secrets
+
+        stamp = Path(self._index_path).with_name(self._INDEX_GUARD_STAMP)
+        try:
+            if json.loads(stamp.read_text(encoding="utf-8")).get("redaction_policy") == REDACTION_POLICY:
+                return
+        except (OSError, ValueError, AttributeError):
+            pass
+        if self._use_rust:
+            rows = [dict(f) for f in self._rust.export_fragments()]
+        else:
+            rows = [
+                {
+                    "source": f.source,
+                    "content": f.content,
+                    "token_count": f.token_count,
+                    "is_pinned": f.is_pinned,
+                }
+                for f in self._fragments.values()
+            ]
+        if not rows:
+            return
+        by_source: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            by_source.setdefault(str(row.get("source") or ""), []).append(row)
+        drop: list[str] = []
+        rewrite: list[str] = []
+        for source, source_rows in by_source.items():
+            name = source.removeprefix("file:").replace("\\", "/").rsplit("/", 1)[-1].split("#", 1)[0]
+            if name and is_secret_filename(name):
+                drop.append(source)
+            elif any(redact_secrets(r.get("content") or "")[0] != (r.get("content") or "") for r in source_rows):
+                rewrite.append(source)
+        if drop or rewrite:
+            removed = self.remove_sources(drop + rewrite)
+            if removed.get("status") == "unsupported":
+                logger.warning(
+                    "Index holds %d unredacted sources but this engine cannot remove "
+                    "sources; run `entroly clean` to rebuild the index",
+                    len(drop) + len(rewrite),
+                )
+                return
+            for source in rewrite:
+                for row in by_source[source]:
+                    self.ingest_fragment(
+                        row.get("content") or "",
+                        source,
+                        int(row.get("token_count") or 0),
+                        bool(row.get("is_pinned")),
+                    )
+            logger.info(
+                "Secret guard: dropped %d credential-file sources and redacted %d "
+                "sources in the persisted index",
+                len(drop),
+                len(rewrite),
+            )
+            if self.config.use_persistent_index:
+                self.persist_index()
+        try:
+            stamp.parent.mkdir(parents=True, exist_ok=True)
+            stamp.write_text(json.dumps({"redaction_policy": REDACTION_POLICY}), encoding="utf-8")
+        except OSError:
+            pass
 
     def wait_until_warm(self, timeout: float | None = None) -> bool:
         """Trigger the lazy warm-start load now and return True once loaded.
@@ -1505,7 +1586,19 @@ class EntrolyEngine:
         token_count: int = 0,
         is_pinned: bool = False,
     ) -> dict[str, Any]:
-        """Ingest a new context fragment without changing host GC policy."""
+        """Ingest a new context fragment without changing host GC policy.
+
+        Credentials are redacted here, at the one door into the index, not
+        only where files are read: a memory stored through MCP
+        ``remember_fragment``, an editor buffer pushed to the proxy's
+        ``/overlay`` and an SDK call all arrive as raw text. Those reached
+        the index verbatim, were written to the checkpoint on disk, and were
+        injected into later prompts. Redaction is idempotent, so text that a
+        file reader already redacted passes through unchanged.
+        """
+        from .secret_guard import redact_secrets
+
+        content = redact_secrets(content)[0]
         # Lazy warm-start MUST run before the first mutation: load_index
         # replaces the fragment set, so it has to happen before any ingest or
         # it would wipe freshly-ingested fragments.
@@ -1714,6 +1807,9 @@ class EntrolyEngine:
                 fp_result.get("selected_fragments", fp_result.get("selected", [])),
                 query=query, token_budget=token_budget,
             )
+            # A recorded recipe is not a QCCR selection; an older QCCR
+            # explanation must not describe it.
+            self._last_qccr_explanation = None
             return fp_result
 
         # Query refinement: expand vague queries using in-memory file context.
@@ -2218,7 +2314,59 @@ class EntrolyEngine:
             result.get("selected_fragments", result.get("selected", [])),
             query=query, token_budget=token_budget,
         )
+        self._remember_selection_for_explain(result, refined_query or query, token_budget)
         return result
+
+    def _remember_selection_for_explain(
+        self, result: dict[str, Any], query: str, token_budget: int
+    ) -> None:
+        """Keep what ``explain_selection`` reports for a QCCR selection.
+
+        QCCR selects in Python and never runs the native optimizer, so the
+        native explainer answered "No optimization has been run yet" right
+        after an optimize_context call returned twelve fragments (seen through
+        Claude Code). Only what QCCR actually decided is recorded here.
+        """
+        if result.get("selector") != "qccr":
+            self._last_qccr_explanation = None
+            return
+        selected = result.get("selected_fragments", result.get("selected", []))
+        included = []
+        for fragment in selected if isinstance(selected, list) else []:
+            if not isinstance(fragment, dict):
+                continue
+            relevance = fragment.get("relevance", fragment.get("relevance_score"))
+            excerpt = bool(fragment.get("excerpt"))
+            included.append(
+                {
+                    "source": fragment.get("source"),
+                    "token_count": fragment.get("token_count"),
+                    "relevance": relevance,
+                    "excerpt": excerpt,
+                    "reason": (
+                        f"QCCR ranked this file by query relevance ({relevance}) "
+                        + (
+                            "and kept the excerpt that fit the budget"
+                            if excerpt
+                            else "and the whole file fit the budget"
+                        )
+                    ),
+                }
+            )
+        self._last_qccr_explanation = {
+            "selector": "qccr",
+            "query": query,
+            "token_budget": token_budget,
+            "tokens_used": result.get("tokens_used"),
+            "candidates": result.get("total_fragments"),
+            "included": included,
+            "note": (
+                "QCCR ranks by query relevance in Python; the native per-fragment "
+                "scoring dimensions (recency, frequency, entropy, feedback) are not "
+                "computed on this path."
+            ),
+        }
+
     def set_crystallization_callback(self, fn: Any) -> None:
         """Register a callback fired when a query cluster crystallizes.
 
@@ -2927,6 +3075,9 @@ class EntrolyEngine:
 
     def explain_selection(self) -> dict[str, Any]:
         """Explain why each fragment was included or excluded."""
+        qccr = getattr(self, "_last_qccr_explanation", None)
+        if qccr:
+            return copy.deepcopy(qccr)
         if self._use_rust:
             result = self._rust.explain_selection()
             return dict(result)

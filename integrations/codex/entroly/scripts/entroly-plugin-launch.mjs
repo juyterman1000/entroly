@@ -26,14 +26,18 @@ const PACKAGED_HOOK_CANDIDATES = packagedCli
 const PACKAGED_SERVER_CANDIDATES = packagedCli
   ? [{ executable: process.execPath, args: [packagedCli, "serve"] }]
   : [];
+// An installed Entroly comes first. uvx and npx fetch the package from PyPI or
+// the npm registry, so they are a fallback for a machine without it: with
+// them first, Claude Code started `npx -y entroly@latest serve` (a connection
+// to the npm registry) on a machine where `entroly` was already installed.
 const SERVER_CANDIDATES = [
   ...PACKAGED_SERVER_CANDIDATES,
+  { command: "entroly", args: ["serve"] },
   { command: "uvx", args: ["--from", "entroly", "entroly", "serve"] },
   { command: "npx", args: ["-y", "entroly@latest", "serve"] },
-  { command: "entroly", args: ["serve"] },
 ];
-// Hooks run once per prompt and must stay cheap. Prefer an installed Entroly
-// executable there; retain uvx-first behavior for the long-lived MCP server.
+// Hooks run once per prompt and must stay cheap, so they prefer an installed
+// Entroly executable too.
 const HOOK_CANDIDATES = [
   ...PACKAGED_HOOK_CANDIDATES,
   { command: "entroly", args: [] },

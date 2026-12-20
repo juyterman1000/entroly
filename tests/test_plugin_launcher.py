@@ -56,7 +56,7 @@ def test_reports_one_actionable_line_when_no_runner_exists(tmp_path: Path) -> No
     sys.platform == "win32",
     reason="fake PATH executables need .cmd shims on Windows",
 )
-def test_prefers_uvx_and_passes_the_expected_arguments(tmp_path: Path) -> None:
+def test_uses_uvx_when_entroly_is_not_installed(tmp_path: Path) -> None:
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     marker = tmp_path / "invoked.txt"
@@ -94,6 +94,33 @@ def test_falls_through_to_npx_when_uvx_is_absent(tmp_path: Path) -> None:
 
     assert result.returncode == 0
     assert marker.read_text(encoding="utf-8") == "npx -y entroly@latest serve"
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="fake PATH executables need .cmd shims on Windows",
+)
+def test_server_prefers_installed_entroly_over_a_download(tmp_path: Path) -> None:
+    # uvx and npx fetch Entroly from a package registry. With them first, a
+    # machine that already had Entroly installed still reached the registry.
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    marker = tmp_path / "invoked.txt"
+    for name in ("entroly", "uvx", "npx"):
+        script = fake_bin / name
+        script.write_text(
+            '#!/bin/sh\nprintf "{name} %s" "$*" > "{marker}"\nexit 0\n'.format(
+                name=name, marker=marker
+            ),
+            encoding="utf-8",
+        )
+        script.chmod(0o755)
+
+    node_dir = str(Path(shutil.which("node")).parent)
+    result = _run(f"{fake_bin}{os.pathsep}{node_dir}")
+
+    assert result.returncode == 0
+    assert marker.read_text(encoding="utf-8") == "entroly serve"
 
 
 @pytest.mark.skipif(

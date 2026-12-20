@@ -334,6 +334,23 @@ class ModelRegistry:
                     )
 
         if canonical is None:
+            # Providers publish undated aliases ("claude-sonnet-4-5") for dated
+            # ids ("claude-sonnet-4-5-20250929"), and clients send the alias.
+            # The registry held only the dated id, so a Claude Code user on
+            # Sonnet 4.5 got the 128k fallback instead of the real window and
+            # session rescue fired early. One dated id for the name resolves;
+            # several stay ambiguous and fall back below.
+            dated = {
+                self._aliases[alias]
+                for alias in self._aliases
+                if len(alias) == len(requested) + 9
+                and alias.startswith(requested + "-")
+                and alias[-8:].isdigit()
+            }
+            if len(dated) == 1:
+                canonical = dated.pop()
+
+        if canonical is None:
             return self._fallback_resolution(
                 model,
                 warning=(

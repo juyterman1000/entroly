@@ -625,9 +625,11 @@ def build_context_report(
                 source = f.get("source", "unknown")
                 # Extract just the filename from paths like "file:src/auth/login.py"
                 basename = source.rsplit("/", 1)[-1].removeprefix("file:")
-                names.append(f"{basename} (Full)")
+                names.append(f"{basename} ({'Excerpt' if f.get('excerpt') else 'Full'})")
             if len(full_frags) > 5:
-                names.append(f"+{len(full_frags) - 5} more (Full)")
+                rest = full_frags[5:]
+                label = "Full" if not any(f.get("excerpt") for f in rest) else "Full or excerpt"
+                names.append(f"+{len(rest)} more ({label})")
             parts.append(", ".join(names))
 
         # Summarize compressed resolutions as counts
@@ -750,7 +752,8 @@ def format_context_block(
 
         # Infer language from source for code fence
         lang = _infer_language(source)
-        parts.append(f"## {source} (relevance: {relevance:.2f}, {tokens} tokens)")
+        excerpt = ", excerpt: lines omitted" if frag.get("excerpt") else ""
+        parts.append(f"## {source} (relevance: {relevance:.2f}, {tokens} tokens{excerpt})")
         parts.append(f"```{lang}")
         parts.append(content.rstrip())
         parts.append("```")

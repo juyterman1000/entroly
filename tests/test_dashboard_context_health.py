@@ -109,7 +109,7 @@ def test_proxy_economics_fetcher_filters_paths_content_and_identifiers(monkeypat
         def read(self):
             return json.dumps(payload).encode("utf-8")
 
-    monkeypatch.setattr("urllib.request.urlopen", lambda *_args, **_kwargs: Response())
+    monkeypatch.setattr("entroly.dashboard.open_local", lambda *_args, **_kwargs: Response())
 
     filtered = dashboard._fetch_context_economics_snapshot()
 

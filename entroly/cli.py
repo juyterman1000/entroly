@@ -149,7 +149,9 @@ def _is_entroly_service_running(url: str, expected_service: str) -> bool:
     """Return whether *url* exposes the expected Entroly health identity."""
     try:
         import urllib.request
-        with urllib.request.urlopen(url, timeout=2) as resp:
+        from entroly.local_http import open_local
+
+        with open_local(url, timeout=2) as resp:
             data = json.loads(resp.read())
         return resp.status == 200 and data.get("status") == "ok" and data.get("service") == expected_service
     except Exception:
@@ -1240,10 +1242,9 @@ def cmd_proxy(args):
   {C.GREEN}{C.BOLD}Proxy live at http://{config.host}:{config.port}{C.RESET}
   {C.GREEN}{C.BOLD}Dashboard at http://localhost:{dashboard_port}{C.RESET}
 
-  {C.BOLD}To use:{C.RESET} Set your AI tool's API base URL to:
-    {C.CYAN}http://localhost:{config.port}/v1{C.RESET}
+{_proxy_base_url_guide(config.port)}
 
-  {C.GRAY}Every LLM request is intercepted -> optimized -> forwarded.{C.RESET}
+  {C.GRAY}{_proxy_injection_summary(config.context_injection)}{C.RESET}
   {C.GRAY}Live pipeline latency: http://localhost:{dashboard_port} — or `entroly status`.{C.RESET}
   {C.GRAY}File watcher active — new/modified files auto-indexed every 120s.{C.RESET}
   {C.GRAY}Press Ctrl+C to stop.{C.RESET}
@@ -1355,25 +1356,43 @@ def cmd_benchmark(args):
     baseline = min(total, 32_000)
     budget = getattr(args, "budget", 4096)
     compare_baseline = getattr(args, "compare_baseline", False)
-    print(f"  Codebase: {total:,} total tokens  |  Naive baseline: {baseline:,} tokens (32K dump or repo total)\n")
+    baseline_kind = "32K dump" if baseline == 32_000 else "whole repository"
+    print(f"  Codebase: {total:,} total tokens  |  Naive baseline: {baseline:,} tokens ({baseline_kind})\n")
     if compare_baseline:
         print(f"  {C.GRAY}Comparing current selector output against the deterministic 32K baseline.{C.RESET}\n")
     print(f"  {'Query':<45} {'Baseline':>9} {'Entroly':>8} {'Saved':>6}")
     print(f"  {'-'*45} {'-'*9} {'-'*8} {'-'*6}")
 
+    # A query that selects nothing is a miss, not a 100% saving: the agent
+    # would get no context at all. It used to be booked at 100%, so a repo
+    # where two of three queries found nothing reported a 97% "reduction".
     total_saved = 0
+    answered = 0
     for q in queries:
         engine.advance_turn()
         opt = engine.optimize_context(token_budget=budget, query=q)
         selected = opt.get("selected_fragments", []) or opt.get("selected", [])
         used = sum(f.get("token_count", 0) for f in selected)
+        if used <= 0:
+            print(f"  {q:<45} {baseline:>9,} {used:>7,} {'miss':>6}")
+            continue
         saved = max(baseline - used, 0)
         pct = (saved * 100) // max(baseline, 1)
         total_saved += saved
+        answered += 1
         print(f"  {q:<45} {baseline:>9,} {used:>7,} {pct:>5}%")
 
-    avg_pct = (total_saved * 100) // max(baseline * len(queries), 1)
-    print(f"\n  {C.GREEN}{C.BOLD}Average reduction vs. 32K dump: {avg_pct}%{C.RESET}")
+    baseline_label = "32K dump" if baseline == 32_000 else f"whole repository ({baseline:,} tokens)"
+    if answered:
+        avg_pct = (total_saved * 100) // max(baseline * answered, 1)
+        misses = len(queries) - answered
+        miss_note = f"; {misses} quer{'y' if misses == 1 else 'ies'} selected nothing" if misses else ""
+        print(
+            f"\n  {C.GREEN}{C.BOLD}Average reduction vs. {baseline_label}: {avg_pct}%{C.RESET}"
+            f" {C.GRAY}(over {answered} of {len(queries)} queries{miss_note}){C.RESET}"
+        )
+    else:
+        print(f"\n  {C.YELLOW}No query selected any context; there is no reduction to report.{C.RESET}")
     print(f"  {C.GRAY}Budget: {budget:,} tokens. Selector picks whole fragments; no byte-truncation.{C.RESET}\n")
 
 
@@ -1411,7 +1430,9 @@ def cmd_status(args):
     try:
         if not proxy_running:
             raise RuntimeError("proxy not running")
-        resp = urllib.request.urlopen(f"http://127.0.0.1:{port}/stats", timeout=2)
+        from entroly.local_http import open_local
+
+        resp = open_local(f"http://127.0.0.1:{port}/stats", timeout=2)
         stats = json.loads(resp.read())
         total = stats.get("requests_total", 0)
         opt = stats.get("requests_optimized", 0)
@@ -1428,7 +1449,9 @@ def cmd_status(args):
 
     # Show engine stats (resonance, coverage, consolidation) if available
     try:
-        resp = urllib.request.urlopen(f"http://127.0.0.1:{port}/engine-stats", timeout=2)
+        from entroly.local_http import open_local
+
+        resp = open_local(f"http://127.0.0.1:{port}/engine-stats", timeout=2)
         engine_stats = json.loads(resp.read())
         resonance = engine_stats.get("resonance", {})
         consolidation = engine_stats.get("consolidation", {})
@@ -2516,7 +2539,9 @@ def _proxy_request_count(port: int) -> int | None:
     """
     import urllib.request
     try:
-        with urllib.request.urlopen(
+        from entroly.local_http import open_local
+
+        with open_local(
             f"http://127.0.0.1:{port}/stats", timeout=2
         ) as r:
             return int(json.loads(r.read()).get("requests_total", 0))
@@ -2885,7 +2910,9 @@ def cmd_learn(args):
     port = args.port or 9377
 
     try:
-        resp = urllib.request.urlopen(f"http://127.0.0.1:{port}/stats", timeout=2)
+        from entroly.local_http import open_local
+
+        resp = open_local(f"http://127.0.0.1:{port}/stats", timeout=2)
         stats = json.loads(resp.read())
         feedback = stats.get("implicit_feedback", {})
     except Exception:
@@ -3036,6 +3063,32 @@ def _recommend_quality(project: dict, file_count: int) -> str:
         return "quality" if file_count > 500 else "balanced"
 
     return "balanced"
+
+
+def _proxy_injection_summary(mode: str) -> str:
+    """One line on what the proxy does to a request, by context-injection mode.
+
+    The banner said "Every LLM request is intercepted -> optimized ->
+    forwarded" in every mode, but repository context is opt-in and off by
+    default (docs/compression-proxy.md): a default proxy forwards a request
+    with tool output compressed and nothing added.
+    """
+    if mode == "always":
+        return (
+            "Repository context is added to each new user question; "
+            "bulky tool output is compressed."
+        )
+    if mode == "chat":
+        return (
+            "Repository context is added to requests that declare no tools; "
+            "bulky tool output is compressed."
+        )
+    return (
+        "Requests are forwarded with bulky tool output compressed behind a "
+        "recovery marker; file reads and source code pass through whole, and no "
+        "repository context is added (ENTROLY_CONTEXT_INJECTION=chat or always "
+        "adds it)."
+    )
 
 
 def _proxy_base_url_guide(port: int) -> str:
@@ -4918,7 +4971,9 @@ def cmd_digest(args):
     stats = None
     try:
         import urllib.request
-        resp = urllib.request.urlopen(f"http://localhost:{port}/stats", timeout=2)
+        from entroly.local_http import open_local
+
+        resp = open_local(f"http://localhost:{port}/stats", timeout=2)
         if resp.status == 200:
             stats = json.loads(resp.read())
     except Exception:
@@ -5393,10 +5448,19 @@ def cmd_optimize(args):
                 resolved = Path(file_path)
                 if not resolved.is_absolute():
                     resolved = Path.cwd() / resolved
-                try:
-                    content = resolved.read_text(encoding="utf-8", errors="replace")
-                except Exception:
-                    pass  # keep truncated preview as fallback
+                # This snapshot is made for agent prompts, so a re-read from
+                # disk passes the same guard as indexing: never a credential
+                # file, and credential values redacted. The raw read sent
+                # whatever the file held whenever its text ended in "...".
+                from entroly.secret_guard import is_secret_filename, redact_secrets
+
+                if not is_secret_filename(resolved.name):
+                    try:
+                        content = redact_secrets(
+                            resolved.read_text(encoding="utf-8", errors="replace")
+                        )[0]
+                    except Exception:
+                        pass  # keep truncated preview as fallback
             # Detect language from file extension
             ext = source.rsplit(".", 1)[-1] if "." in source else ""
             lang_map = {
@@ -5407,7 +5471,8 @@ def cmd_optimize(args):
                 "json": "json", "md": "markdown", "sh": "bash",
             }
             lang = lang_map.get(ext, "")
-            lines.append(f"## `{source}` ({tc} tokens)")
+            excerpt_note = ", excerpt: lines omitted" if frag.get("excerpt") else ""
+            lines.append(f"## `{source}` ({tc} tokens{excerpt_note})")
             lines.append(f"```{lang}")
             lines.append(content if exact_fragments else content.rstrip())
             lines.append("```")

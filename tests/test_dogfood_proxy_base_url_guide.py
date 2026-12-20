@@ -46,3 +46,25 @@ def test_dashboard_hint_does_not_send_anthropic_users_to_v1() -> None:
 
     assert "Point your AI tool's API base URL to <code>http://localhost:9377/v1</code>" not in html
     assert "ANTHROPIC_BASE_URL=http://localhost:9377</code>" in html
+
+
+def test_proxy_banner_uses_the_same_per_client_guide() -> None:
+    """`entroly proxy` printed the bare /v1 URL after `entroly go` was fixed."""
+    import inspect
+
+    source = inspect.getsource(cli.cmd_proxy)
+    assert "_proxy_base_url_guide(config.port)" in source
+    assert "{config.port}/v1{C.RESET}" not in source
+
+
+def test_proxy_banner_describes_what_the_default_mode_does() -> None:
+    """Context injection is off by default; the banner said every request is optimized."""
+    off = cli._proxy_injection_summary("off")
+    assert "no repository context is added" in off
+    assert "ENTROLY_CONTEXT_INJECTION" in off
+    assert "optimized" not in off
+    # Read tool output and source are protected by the proxy's tool policy, so
+    # the banner must not promise they are compressed.
+    assert "file reads and source code pass through whole" in off
+    assert "requests that declare no tools" in cli._proxy_injection_summary("chat")
+    assert "each new user question" in cli._proxy_injection_summary("always")

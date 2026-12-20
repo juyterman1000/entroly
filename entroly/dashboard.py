@@ -26,6 +26,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from .local_http import open_local
+
 logger = logging.getLogger("entroly.dashboard")
 
 DEFAULT_BANKED_USD_PER_MILLION = 1.0
@@ -577,7 +579,7 @@ def _fetch_witness_snapshot() -> dict[str, Any]:
             continue
         seen.add(port)
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/witness?limit=8", timeout=0.25) as resp:
+            with open_local(f"http://127.0.0.1:{port}/witness?limit=8", timeout=0.25) as resp:
                 payload = json.loads(resp.read().decode("utf-8"))
                 payload["proxy_port"] = int(port)
                 payload["available"] = True
@@ -600,7 +602,7 @@ def _fetch_context_economics_snapshot() -> dict[str, Any]:
             continue
         seen.add(port)
         try:
-            with urllib.request.urlopen(
+            with open_local(
                 f"http://127.0.0.1:{port}/stats",
                 timeout=0.25,
             ) as response:

@@ -4091,6 +4091,16 @@ def create_mcp_server(
 
         # 1. WITNESS: proof-carrying groundedness (the validated signal)
         try:
+            if not (context or prompt).strip():
+                # With no evidence, every number in a claim reads as "absent
+                # from the context", which the feature model scores as active
+                # disagreement: a true statement came back "contradicted" with
+                # risk 1.0. Nothing can be contradicted by an empty context, so
+                # the check does not run and the verdict is "unverified".
+                raise ValueError(
+                    "no context or prompt was given, so there is nothing to check "
+                    "the claims against"
+                )
             from .witness import WitnessAnalyzer
             analyzer = WitnessAnalyzer()
             witness_result = analyzer.analyze(context or prompt, response)
@@ -4524,20 +4534,32 @@ def create_mcp_server(
         That handle means the rendered output is byte-identical to content
         already delivered in this MCP session. Pass ``fresh=true`` to expand
         it. Caller-selected FULL and line ranges return raw text on cache miss;
-        they are not wrapped in JSON, so their text remains exact.
+        they are not wrapped in JSON, so their text remains exact, except
+        that credential values are redacted and credential files (``.env``,
+        private keys, ``.npmrc`` ...) are not read, as everywhere Entroly
+        hands project text to an agent.
         """
         try:
+            from .secret_guard import is_secret_filename, redact_secrets
             from .semantic_resolution import resolve
             safe_path = resolve_file_within(_project_root, file_path)
             if safe_path is None:
                 return _project_path_error(file_path)
+            if is_secret_filename(safe_path.name):
+                return json.dumps({
+                    "error": (
+                        f"{file_path} holds credentials by convention; Entroly does "
+                        "not read credential files into agent context."
+                    ),
+                    "reason": "credential_file",
+                })
             # ``newline=""`` preserves CRLF/LF boundaries for exact FULL and
             # line-range reads. Invalid UTF-8 is still replaced visibly rather
             # than crashing the tool.
             with safe_path.open(
                 "r", encoding="utf-8", errors="replace", newline=""
             ) as f:
-                source = f.read()
+                source = redact_secrets(f.read())[0]
             requested_line_start = line_start or None
             requested_line_end = line_end or None
             result = resolve(

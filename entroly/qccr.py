@@ -271,10 +271,26 @@ def select(fragments: list[dict], token_budget: int, query: str = "") -> list[di
         fragment_id = str(raw.get("fragment_id") or raw.get("id") or "")
         if fragment_id and fragment_id not in source_fragment_ids.setdefault(source, []):
             source_fragment_ids[source].append(fragment_id)
+    # Each synthetic fragment is a sentence-level excerpt, and it can drop
+    # lines even when the whole file fits the budget (closing braces, an
+    # assignment, a trailing helper). Callers labelled every one "(Full)", so
+    # the model was told it had a whole file when it had part of one. Record
+    # whether any non-blank source line is missing from the excerpt.
+    file_lines: dict[str, set[str]] = {}
+    for source, raws in by_file.items():
+        file_lines[source] = {
+            line.strip()
+            for raw in raws
+            for line in (raw.get("content") or "").splitlines()
+            if line.strip()
+        }
     for fragment in selected:
-        origin_ids = source_fragment_ids.get(str(fragment.get("source") or ""), [])
+        source = str(fragment.get("source") or "")
+        origin_ids = source_fragment_ids.get(source, [])
         if origin_ids:
             fragment["source_fragment_ids"] = origin_ids
+        kept = {line.strip() for line in (fragment.get("content") or "").splitlines() if line.strip()}
+        fragment["excerpt"] = bool(file_lines.get(source, set()) - kept)
     return selected
 
 

@@ -101,7 +101,9 @@ def _default_recovery_store_path() -> str:
 
 
 def _stats(port: int) -> dict[str, Any]:
-    with urllib.request.urlopen(f"http://127.0.0.1:{port}/stats", timeout=3) as response:
+    from .local_http import open_local
+
+    with open_local(f"http://127.0.0.1:{port}/stats", timeout=3) as response:
         payload = json.loads(response.read())
     if not isinstance(payload, dict):
         raise RuntimeError("proxy stats did not return an object")
@@ -128,7 +130,9 @@ def _set_bypass(port: int, enabled: bool) -> None:
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(request, timeout=3) as response:
+    from .local_http import open_local
+
+    with open_local(request, timeout=3) as response:
         payload = json.loads(response.read())
     if bool(payload.get("bypass")) != enabled:
         raise RuntimeError("proxy did not enter the requested bypass state")

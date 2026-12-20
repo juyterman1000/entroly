@@ -252,6 +252,33 @@ def compact_optimize_result_for_wire(optimize_result: dict[str, Any]) -> None:
                     for fragment in fragments
                 ]
 
+    # The automatic task-dream capsule reserves only its rendered overlay from
+    # the caller's budget, but its full receipt rode along too. Seen through
+    # Claude Code: a 4,000-token optimize_context returned ~9,000 tokens, 10,862
+    # chars of them the receipt, which is already written to ``receipt_path``.
+    if mode == "compact":
+        dream = optimize_result.get("task_dream")
+        if (
+            isinstance(dream, dict)
+            and isinstance(dream.get("receipt"), dict)
+            and dream.get("receipt_path")
+        ):
+            full = dream["receipt"]
+            dream["receipt"] = {
+                key: full[key]
+                for key in (
+                    "schema",
+                    "task_id",
+                    "rendered_estimated_tokens",
+                    "rendered_truncated",
+                )
+                if key in full
+            }
+            dream["receipt"]["detail"] = (
+                "full receipt is stored at receipt_path; "
+                f"{_FULL_DIAGNOSTICS_ENV}=1 returns it inline"
+            )
+
     if mode == "compact":
         response["diagnostics_hint"] = (
             f"Set {_FULL_DIAGNOSTICS_ENV}=1 for full fragment scoring fields "

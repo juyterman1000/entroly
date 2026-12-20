@@ -2839,7 +2839,13 @@ class PromptCompilerProxy:
         # Run the optimization pipeline (synchronous Rust, off the event loop)
         try:
             user_message = extract_user_message(body, provider)
-            witness_context = user_message
+            # WITNESS grades a response against evidence. The user's question
+            # is not evidence, and with no injected context the evidence the
+            # agent used (its own tool results) is not visible here, so every
+            # factual answer came back "flagged" and the conformal cascade
+            # marked 100% of requests "would_escalate". Only injected context
+            # gives WITNESS something to check against.
+            witness_context = ""
             control_headers["X-Entroly-Context-Tokens-Added"] = "0"
             injection_skip = self._context_injection_skip_reason(body, provider)
             if injection_skip:
@@ -2888,7 +2894,7 @@ class PromptCompilerProxy:
                             f"passing through unmodified"
                         )
                         context_text = ""  # skip injection
-                        witness_context = user_message
+                        witness_context = ""
 
                 if context_text:
                     # Gap #27 & #29: Track original vs optimized tokens
@@ -4129,12 +4135,17 @@ class PromptCompilerProxy:
         self._breaker.record_success()
 
         response_text = _extract_text_from_sse(raw)
-        if not response_text or not self._witness_analyzer:
+        if not response_text or not self._witness_analyzer or not witness_context.strip():
             return StreamingResponse(
                 _bytes_iter(raw),
                 status_code=status_code,
                 media_type=content_type,
-                headers={"X-Entroly-Witness": "no-text"},
+                headers={
+                    "X-Entroly-Witness": (
+                        "no-text" if not response_text or not self._witness_analyzer
+                        else "no-context"
+                    )
+                },
             )
 
         result, rewrite = self._witness_analyzer.analyze_and_rewrite(
@@ -4631,7 +4642,7 @@ class PromptCompilerProxy:
                 try:
                     full_bytes = b"".join(buffer)
                     response_text = _extract_text_from_sse(full_bytes)
-                    if response_text:
+                    if response_text and witness_context.strip():
                         result = self._witness_analyzer.analyze(witness_context, response_text)
                         self._record_witness_result(result, changed=False)
                         # P0+P2: Post-response ECE + conformal cascade
@@ -4650,7 +4661,9 @@ class PromptCompilerProxy:
         resp_headers.update(extra_headers or {})
         with self._stats_lock:
             if self._witness_enabled:
-                resp_headers["X-Entroly-Witness"] = "streaming-audit"
+                resp_headers["X-Entroly-Witness"] = (
+                    "streaming-audit" if witness_context.strip() else "no-context"
+                )
                 resp_headers["X-Entroly-Witness-Mode"] = self._witness_mode
             # Gap #27: X-Entroly-Tokens-Saved-Pct arrives per request through
             # extra_headers. It used to be recomputed here from the lifetime
@@ -5018,6 +5031,8 @@ class PromptCompilerProxy:
         response_text = self._extract_response_text(content)
         if not response_text:
             return content, {"X-Entroly-Witness": "no-text"}
+        if not witness_context.strip():
+            return content, {"X-Entroly-Witness": "no-context"}
         try:
             result, rewrite = self._witness_analyzer.analyze_and_rewrite(
                 witness_context,
@@ -6022,6 +6037,13 @@ async def _buffer_overlay(request: Request) -> JSONResponse:
     resolved = resolve_file_within(root, raw_path)
     if resolved is None:
         return JSONResponse({"error": "path_outside_workspace"}, status_code=403)
+    # Indexing never reads a credential file (.env, id_rsa, *.pem ...), so an
+    # editor's buffer for one must not put it in the index either: whatever is
+    # indexed can be injected into a prompt and sent to the model provider.
+    from .secret_guard import is_secret_filename
+
+    if is_secret_filename(resolved.name):
+        return JSONResponse({"error": "credential_file_not_indexed"}, status_code=403)
     source = str(resolved)
 
     content = body.get("content")

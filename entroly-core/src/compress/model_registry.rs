@@ -316,6 +316,28 @@ impl ModelRegistry {
             }
         };
 
+        // Undated provider alias ("claude-sonnet-4-5") for exactly one dated
+        // id ("claude-sonnet-4-5-20250929"); mirrors entroly/models/registry.py.
+        let canonical = canonical.or_else(|| {
+            let prefix = format!("{}-", requested);
+            let dated: HashSet<String> = self
+                .aliases
+                .iter()
+                .filter(|(alias, _)| {
+                    alias.is_ascii()
+                        && alias.len() == requested.len() + 9
+                        && alias.starts_with(prefix.as_str())
+                        && alias[alias.len() - 8..].bytes().all(|b| b.is_ascii_digit())
+                })
+                .map(|(_, canonical)| canonical.clone())
+                .collect();
+            if dated.len() == 1 {
+                dated.into_iter().next()
+            } else {
+                None
+            }
+        });
+
         let Some(canonical) = canonical else {
             return self.fallback_resolution(
                 model,
@@ -411,6 +433,17 @@ fn sha256_hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolves_an_undated_alias_to_its_single_dated_model() {
+        let registry = ModelRegistry::bundled().unwrap();
+        let resolution = registry.resolve("claude-sonnet-4-5");
+        assert_eq!(resolution.context_window, 200_000);
+        assert!(!resolution.exact);
+        assert!(resolution.warning.is_none());
+        let unknown = registry.resolve("claude-sonnet-4-5-preview");
+        assert!(unknown.warning.is_some());
+    }
 
     #[test]
     fn resolves_exact_and_explicit_prefix_aliases() {
