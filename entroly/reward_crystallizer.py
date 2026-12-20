@@ -181,11 +181,11 @@ class CrystallizationEvent:
 # ── Hash + similarity helpers ─────────────────────────────────────────
 
 def _simhash64(text: str) -> int:
-    """64-bit SimHash, MD5 + trigrams.
+    """64-bit SimHash, BLAKE2b + trigrams.
 
     Identical algorithm to ``server._py_simhash`` so cluster centroids
     are comparable to query/fragment fingerprints the engine already
-    computes elsewhere. MD5 (vs Python's built-in ``hash()``) gives
+    computes elsewhere. BLAKE2b (vs Python's built-in ``hash()``) gives
     well-distributed bit votes; trigrams give locality sensitivity
     (small token edits → small Hamming distance).
 
@@ -209,9 +209,9 @@ def _simhash64(text: str) -> int:
         features = tokens
     bits = [0] * 64
     for feat in features:
-        h = int(_hl.md5(
+        h = int(_hl.blake2b(
             feat.encode("utf-8", errors="replace"),
-            usedforsecurity=False,
+            digest_size=8,
         ).hexdigest(), 16)
         for i in range(64):
             if (h >> i) & 1:
