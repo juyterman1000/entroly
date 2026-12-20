@@ -106,7 +106,7 @@ except (ImportError, AttributeError):
 def _py_simhash(text: str) -> int:
     """Compute a 64-bit SimHash fingerprint from text.
 
-    Uses trigrams (or unigrams for short text) hashed with BLAKE2b
+    Uses trigrams (or unigrams for short text) hashed with MD5
     to build a locality-sensitive fingerprint.
     """
     import hashlib as _hl
@@ -124,9 +124,9 @@ def _py_simhash(text: str) -> int:
 
     bit_sums = [0] * 64
     for feat in features:
-        h = int(_hl.blake2b(
+        h = int(_hl.md5(
             feat.encode("utf-8", errors="replace"),
-            digest_size=8,
+            usedforsecurity=False,
         ).hexdigest(), 16)
         for i in range(64):
             if (h >> i) & 1:
