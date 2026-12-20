@@ -7,12 +7,16 @@ run yet" because QCCR never runs the native optimizer.
 
 from __future__ import annotations
 
+import pytest
+
 from entroly.engine import EntrolyEngine
 
 
 def test_explain_reports_the_qccr_selection(tmp_path, monkeypatch):
     monkeypatch.setenv("ENTROLY_DIR", str(tmp_path / "state"))
     engine = EntrolyEngine()
+    if not engine._use_rust:
+        pytest.skip("QCCR selects through the Rust core; the fallback never takes this path")
     for index in range(6):
         engine.ingest_fragment(
             f"def follow_redirects_{index}(request):\n"
