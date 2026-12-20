@@ -25,5 +25,6 @@ def test_explain_reports_the_qccr_selection(tmp_path, monkeypatch):
     assert "error" not in explained
     assert explained["selector"] == "qccr"
     assert len(explained["included"]) == len(result["selected_fragments"])
+    assert all(item["reason"] for item in explained["included"])
     sources = {item["source"] for item in explained["included"]}
     assert sources == {f.get("source") for f in result["selected_fragments"]}

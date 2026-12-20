@@ -2335,14 +2335,22 @@ class EntrolyEngine:
         for fragment in selected if isinstance(selected, list) else []:
             if not isinstance(fragment, dict):
                 continue
+            relevance = fragment.get("relevance", fragment.get("relevance_score"))
+            excerpt = bool(fragment.get("excerpt"))
             included.append(
                 {
                     "source": fragment.get("source"),
                     "token_count": fragment.get("token_count"),
-                    "relevance": fragment.get(
-                        "relevance", fragment.get("relevance_score")
+                    "relevance": relevance,
+                    "excerpt": excerpt,
+                    "reason": (
+                        f"QCCR ranked this file by query relevance ({relevance}) "
+                        + (
+                            "and kept the excerpt that fit the budget"
+                            if excerpt
+                            else "and the whole file fit the budget"
+                        )
                     ),
-                    "excerpt": bool(fragment.get("excerpt")),
                 }
             )
         self._last_qccr_explanation = {
