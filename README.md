@@ -433,6 +433,11 @@ be extrapolated to more aggressive compression or other models.</sub>
 
 ## Research
 
+[Closed RSI research preview](docs/closed-rsi-preview.md) is an opt-in, session-only
+experiment for local MCP. It compares file-ranking update rules using scoped reads
+and reported test outcomes. Learning makes zero extra model calls and leaves
+production retrieval unchanged. The guide includes a reproducible offline benchmark.
+
 Entroly includes the following research-oriented implementations. A module's
 presence does not establish production reliability, mathematical novelty, or
 independent validation; consult its implementation and evaluation limitations.

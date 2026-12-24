@@ -836,6 +836,29 @@ def create_mcp_server(
         _PUBLIC_MCP_INSTRUCTIONS if profile == "public" else _FULL_MCP_INSTRUCTIONS
     )
     mcp = FastMCP("entroly", instructions=instructions)
+    # A private stdio process owns one preview. Never extend an attachment
+    # grant, shared daemon engine, or multi-client SSE tool surface.
+    _preview = None
+    if (
+        os.environ.get("ENTROLY_CLOSED_RSI") == "experimental"
+        and os.environ.get("ENTROLY_MCP_TRANSPORT", "stdio") == "stdio"
+        and "--sse" not in sys.argv
+        and engine is None and allowed_tools is None and authorize_tool is None
+    ):
+        from .closed_rsi import Preview
+
+        _preview = Preview()
+
+        @mcp.tool()
+        def closed_rsi_status() -> str:
+            """Inspect session-only shadow ranking. No production changes or model calls.
+
+            For an existing file read, use the optimize_context request_id as
+            read_scope, then report actual tests with record_test_result.
+            First-read hits are a retrieval proxy, not verified coding accuracy.
+            """
+            return json.dumps(_preview.status(), sort_keys=True)
+
     # MCP SDK 1.x does not expose `version` on FastMCP's constructor. Without
     # this, initialize reports the SDK version rather than the Entroly version.
     try:
@@ -1724,6 +1747,11 @@ def create_mcp_server(
         wire = json.dumps(result, indent=2)
         if len(wire) > _WIRE_COMPACT_JSON_THRESHOLD:
             wire = json.dumps(result, separators=(",", ":"))
+        if _preview is not None:
+            try:
+                _preview.prepare(_opt_request_id, query, result.get("selected_fragments") or [])
+            except Exception:
+                logger.debug("Closed RSI skipped an ineligible selection")
         return wire
 
     @mcp.tool()
@@ -2038,13 +2066,22 @@ def create_mcp_server(
             suite: optional name of the test suite (e.g. "pytest", "cargo test")
             details: optional short summary of what was tested
         """
-        return _record_honest(
+        response = _record_honest(
             request_id=request_id,
             event_type="test_result",
             value="passed" if passed else "failed",
             source="mcp_record_test_result",
             metadata={"suite": suite[:120], "details": details[:500]},
         )
+        if _preview is not None:
+            try:
+                # Consume even failed or unavailable recordings. A later
+                # duplicate pass cannot replace the first test result.
+                recorded = json.loads(response).get("status") == "recorded"
+                _preview.settle(request_id, passed is True and recorded)
+            except Exception:
+                logger.debug("Closed RSI skipped an outcome")
+        return response
 
     @mcp.tool()
     def record_command_exit(
@@ -4623,6 +4660,11 @@ def create_mcp_server(
             )
             if cache_decision.cache_hit:
                 return cache_decision.reference
+            if _preview is not None and read_scope and cache_decision.text:
+                try:
+                    _preview.read(read_scope, relative_path)
+                except Exception:
+                    logger.debug("Closed RSI skipped a read")
             if resolution == "full" or requested_line_start is not None:
                 return cache_decision.text
             return json.dumps({
@@ -5014,6 +5056,8 @@ def create_mcp_server(
         if profile == "public":
             _prepare_public_mcp_surface(mcp)
         effective_allowed_tools = _mcp_profile_allowed_tools(profile)
+        if _preview is not None and effective_allowed_tools is not None:
+            effective_allowed_tools.add("closed_rsi_status")
         profile_limited = effective_allowed_tools is not None
 
     _apply_mcp_access_policy(
