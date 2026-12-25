@@ -79,7 +79,7 @@ jobs:
 
       - name: Validate release contract
         run: |
-          python -m pip install pytest
+          python -m pip install pytest pyyaml
           python -m pytest \
             tests/test_bump_version.py \
             tests/test_release_sync_safety.py \
