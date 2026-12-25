@@ -7,6 +7,39 @@ version-specific notes live in [GitHub Releases](https://github.com/juyterman100
 
 No additional release entries.
 
+## 1.0.94
+
+- **Production host acceptance gate & workspace fencing:** Added
+  `entroly.handoff_acceptance_gate.HandoffAcceptanceGate` and wired it directly
+  into `handoff_authority.accept_handoff` with fail-closed challenge, digest,
+  input-mutation, and successor-capability checks. Added
+  `--require-matching-workspace` (and `ENTROLY_HANDOFF_REQUIRE_MATCHING_WORKSPACE=1`)
+  to `entroly-work accept` to refuse handoffs when the workspace commitment
+  drifts after the offer is created.
+- **Keyed sensitive-path privacy policy:** Added per-state-directory 32-byte
+  HMAC keys (`load_or_create_path_secret`) in `entroly.work_graph_path_policy`
+  and wired them into `work_graph_repo._apply_path_policy` so redacted sensitive
+  path tokens cannot be reversed by unkeyed filename lookup tables.
+- **Two-tier execution-guided retrieval & dynamic import tracing:** Added
+  `entroly.execution_retrieval` (Tier-1 BLAKE2b-keyed runtime execution topology
+  + Tier-2 containment-verified multi-language stack-trace and read-only
+  coverage overlay) and extended `entroly.evidence_tracer` to capture dynamic
+  `importlib.import_module` runtime edges and caller frames.
+- **Finite-domain independent verification:** Added `entroly.domain_oracles`,
+  `entroly.independent_verification`, `entroly.shipping_oracle`,
+  `entroly.verification_order`, and `entroly.rsi_modes` for fail-closed
+  exhaustive finite-domain verification (`shipping.v1`, `rbac.v1`,
+  `state_machine.v1`) with documented architecture notes.
+- **Packaging & repository walk hygiene:** Added explicit `[tool.hatch.build.targets.sdist]`
+  `only-include` allowlist in `pyproject.toml`, ignored `.worktrees/`, and
+  pruned `.tmp` / `.worktrees` in `tests/_repo_walk.py`.
+- **Synchronized 1.0.94 release surfaces:** Aligned Python, Rust (`entroly-core`,
+  `entroly-engine`, `entroly-qccr`, `entroly-wasm`, `ui/desktop`), WASM, npm,
+  MCP (`server.json`, `.mcp.json`, `packaging/mcpb`, `dist/entroly.mcpb`),
+  OpenClaw, Claude/Codex/Gemini/Hermes plugins, VS Code/Chrome/Firefox
+  extensions, Cloudflare Worker package version, desktop/web UI, and release
+  verification tests.
+
 ## Development notes through 1.0.93
 
 The following changes are present in 1.0.93; some introductions predate this release:

@@ -4,7 +4,7 @@ title: "Entroly: Context Assurance for AI Agents"
 type: software
 authors:
   - name: "Entroly Contributors"
-version: 1.0.93
+version: 1.0.94
 date-released: "2026-12-02"
 license: Apache-2.0
 repository-code: "https://github.com/juyterman1000/entroly"

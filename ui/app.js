@@ -1058,7 +1058,7 @@ Architecture reference; not a runtime audit or verification result.`;
   function desktopStatus() {
     return {
       schema_version: 'entroly.desktop-status.v1',
-      client_version: '1.0.93',
+      client_version: '1.0.94',
       connected: state.connected,
       observed_at: state.connected ? state.stats.observedAt : null,
       tokens_reduced: state.connected ? state.stats.tokensPruned : null,
