@@ -129,6 +129,18 @@ def real_sources() -> list[tuple[str, Path]]:
     return out
 
 
+def fixed_corpus(limit_py: int = 60, limit_rs: int = 20) -> list[tuple[str, Path]]:
+    """Bounded deterministic slice of real_sources() so bulk tests stay O(1) as repo grows."""
+    all_sources = real_sources()
+    py = [s for s in all_sources if s[1].suffix == ".py"][:limit_py]
+    rs = [s for s in all_sources if s[1].suffix == ".rs"][:limit_rs]
+    selected = py + rs
+    srv = next((s for s in all_sources if s[1].name == "server.py"), None)
+    if srv is not None and srv not in selected:
+        selected.append(srv)
+    return selected
+
+
 def fresh_engine(tmp_dir: str | None = None, **cfg_kwargs):
     from entroly.server import EntrolyEngine
     from entroly.config import EntrolyConfig
@@ -146,7 +158,7 @@ def fresh_engine(tmp_dir: str | None = None, **cfg_kwargs):
 
 def ingest_corpus(engine, sources=None, pinned_names=()) -> dict[str, str]:
     if sources is None:
-        sources = real_sources()
+        sources = fixed_corpus()
     ids: dict[str, str] = {}
     for label, path in sources:
         content = path.read_text(encoding="utf-8", errors="replace")

@@ -107,6 +107,18 @@ def real_sources() -> list[tuple[str, Path]]:
     return out
 
 
+def fixed_corpus(limit_py: int = 60, limit_rs: int = 20) -> list[tuple[str, Path]]:
+    """Bounded deterministic slice of real_sources() so bulk tests stay O(1) as repo grows."""
+    all_sources = real_sources()
+    py = [s for s in all_sources if s[1].suffix == ".py"][:limit_py]
+    rs = [s for s in all_sources if s[1].suffix == ".rs"][:limit_rs]
+    selected = py + rs
+    srv = next((s for s in all_sources if s[1].name == "server.py"), None)
+    if srv is not None and srv not in selected:
+        selected.append(srv)
+    return selected
+
+
 def fresh_engine(tmp_dir: str | None = None, **cfg_kwargs):
     """Create a EntrolyEngine backed by a private temp checkpoint dir."""
     from entroly.server import EntrolyEngine
@@ -274,7 +286,7 @@ def test_dedup_boundary():
 def test_feedback_loop():
     section("F-05  FEEDBACK LOOP  —  extended success/failure amplification")
     engine, _ = fresh_engine()
-    sources = real_sources()
+    sources = fixed_corpus()
     ingest_corpus(engine, sources)
 
     # Find two fragments that appear in the optimize output
@@ -330,7 +342,7 @@ def test_feedback_loop():
 def test_multi_turn_lifecycle():
     section("F-06  MULTI-TURN LIFECYCLE  —  real session: ingest → optimize × 10 turns")
     engine, _ = fresh_engine()
-    sources = real_sources()
+    sources = fixed_corpus()
     ingest_corpus(engine, sources)
 
     queries = [
@@ -393,7 +405,7 @@ def test_multi_turn_lifecycle():
 def test_query_sensitivity():
     section("F-07  QUERY SENSITIVITY  —  different queries surface different fragments")
     engine, _ = fresh_engine()
-    sources = real_sources()
+    sources = fixed_corpus()
     ingest_corpus(engine, sources)
 
     # If the engine is truly query-sensitive, the TOP fragment should differ
@@ -425,7 +437,7 @@ def test_query_sensitivity():
 def test_score_stability():
     section("F-08  SCORE STABILITY  —  same query twice is deterministic")
     engine, _ = fresh_engine()
-    sources = real_sources()
+    sources = fixed_corpus()
     ingest_corpus(engine, sources)
 
     Q = "knapsack optimization token budget"
@@ -476,7 +488,7 @@ def test_advance_turn():
 def test_stats_contract():
     section("F-10  STATS CONTRACT  —  get_stats() keys and consistency")
     engine, _ = fresh_engine()
-    sources = real_sources()
+    sources = fixed_corpus()
     ids = ingest_corpus(engine, sources)
     n = len([v for v in ids.values() if v])
 
@@ -518,7 +530,7 @@ def test_stats_contract():
 def test_explain_selection():
     section("F-11  EXPLAIN SELECTION  —  explain reflects optimize decision")
     engine, _ = fresh_engine()
-    sources = real_sources()
+    sources = fixed_corpus()
     ingest_corpus(engine, sources)
 
     # Run optimize first — explain_selection only has data after this
@@ -554,7 +566,7 @@ def test_checkpoint_crash_sim():
           f"status={result.get('status')}")
 
     # Now write a checkpoint, corrupt it, try to resume
-    sources = real_sources()
+    sources = fixed_corpus()
     ingest_corpus(engine, sources)
     ckpt_path = engine.checkpoint()
 
@@ -581,7 +593,7 @@ def test_checkpoint_crash_sim():
 def test_large_budget():
     section("F-13  LARGE BUDGET  —  selected files remain within budget and corpus")
     engine, _ = fresh_engine()
-    sources = real_sources()
+    sources = fixed_corpus()
     ids = ingest_corpus(engine, sources)
 
     total_corpus_tokens = sum(
@@ -617,7 +629,7 @@ def test_large_budget():
 def test_tiny_budget():
     section("F-14  TINY BUDGET  —  budget = 1 token → engine handles gracefully")
     engine, _ = fresh_engine()
-    sources = real_sources()
+    sources = fixed_corpus()
     ingest_corpus(engine, sources)
 
     for budget in [0, 1, 10]:
@@ -640,7 +652,7 @@ def test_tiny_budget():
 def test_recall_vs_optimize_universe():
     section("F-15  RECALL vs OPTIMIZE  —  both trace to ingested fragments")
     engine, _ = fresh_engine()
-    sources = real_sources()
+    sources = fixed_corpus()
     ids = ingest_corpus(engine, sources)
 
     Q = "optimization entropy scoring fragment relevance"
@@ -686,7 +698,7 @@ def test_recall_vs_optimize_universe():
 def test_mixed_feedback():
     section("F-16  MIXED FEEDBACK  —  success then failure nets downward")
     engine, _ = fresh_engine()
-    sources = real_sources()
+    sources = fixed_corpus()
     ingest_corpus(engine, sources)
 
     Q = "knapsack optimization budget"
@@ -778,7 +790,7 @@ def test_prefetch_prediction():
 def test_zero_query():
     section("F-18  ZERO QUERY  —  empty string query handled gracefully")
     engine, _ = fresh_engine()
-    sources = real_sources()
+    sources = fixed_corpus()
     ingest_corpus(engine, sources)
 
     # recall with empty query
