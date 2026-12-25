@@ -151,6 +151,14 @@ def test_handoff_acceptance_gate_enforces_challenge_mutation_and_capabilities() 
 def test_accept_handoff_enforces_acceptance_gate_and_matching_workspace(
     tmp_path: Path,
 ) -> None:
+    pytest.importorskip("cryptography")
+    from entroly.work_graph import WorkGraph, WorkGraphUnavailableError
+
+    try:
+        WorkGraph("native-probe")
+    except WorkGraphUnavailableError as exc:
+        pytest.skip(str(exc))
+
     priv_hex, pub_hex = generate_host_key()
     trust = load_trust(str(_write_trust(tmp_path, pub_hex)))
     ws_commit = "sha256:" + ("a" * 64)
