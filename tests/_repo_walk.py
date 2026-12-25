@@ -22,7 +22,9 @@ from pathlib import Path
 #: Directories that hold vendored or generated files, never shipped surfaces.
 PRUNED_DIRS = frozenset({
     ".git",
+    ".tmp",
     ".venv",
+    ".worktrees",
     "__pycache__",
     "build",
     "dist",

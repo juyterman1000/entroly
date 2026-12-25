@@ -41,7 +41,11 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import hmac
 import os
+from pathlib import Path
+import secrets
+import tempfile
 from dataclasses import dataclass, field
 
 # Directory components that indicate machine-produced or vendored content.
@@ -104,14 +108,48 @@ class PathPolicyResult:
         }
 
 
-def sensitive_id(path: str) -> str:
+def load_or_create_path_secret(state_dir: str | os.PathLike[str]) -> bytes:
+    """Return a durable 32-byte per-state-directory secret for HMAC path redaction."""
+    folder = Path(state_dir)
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if folder.is_symlink() or not folder.is_dir():
+        raise ValueError("unsafe path-policy secret directory")
+    key_file = folder / ".path_policy_key"
+    if key_file.exists():
+        if key_file.is_symlink() or not key_file.is_file():
+            raise ValueError("unsafe path-policy key file")
+        raw = key_file.read_bytes()
+        if len(raw) == 32:
+            return raw
+    secret = secrets.token_bytes(32)
+    fd, tmp_name = tempfile.mkstemp(prefix=".ppk-", suffix=".tmp", dir=str(folder))
+    tmp_path = Path(tmp_name)
+    try:
+        if os.name == "posix":
+            os.chmod(tmp_path, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(secret)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, key_file)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return secret
+
+
+def sensitive_id(path: str, *, secret: bytes = b"") -> str:
     """Stable opaque identifier for a path that must not be disclosed.
 
-    A digest rather than a counter so the same file yields the same id across
-    observations and processes, which is what lets a caller notice that the
-    *same* guarded file changed twice without ever learning its name.
+    When ``secret`` is supplied (e.g., from a repo-scoped state directory), uses
+    HMAC-SHA256 so precomputed filename rainbow tables cannot reverse the token.
+    Without ``secret``, falls back to SHA-256 for stateless comparison.
     """
-    digest = hashlib.sha256(path.encode("utf-8", errors="surrogatepass")).hexdigest()
+    raw = path.encode("utf-8", errors="surrogatepass")
+    if secret:
+        digest = hmac.new(bytes(secret), raw, hashlib.sha256).hexdigest()
+    else:
+        digest = hashlib.sha256(raw).hexdigest()
     return f"sensitive:{digest[:16]}"
 
 
@@ -143,7 +181,7 @@ def classify(path: str) -> tuple[str, str]:
     return ORDINARY, ""
 
 
-def apply_policy(paths: list[str]) -> PathPolicyResult:
+def apply_policy(paths: list[str], *, secret: bytes = b"") -> PathPolicyResult:
     """Split changed paths into disclosable, opaque, and omitted."""
     result = PathPolicyResult()
     seen_sensitive: set[str] = set()
@@ -154,7 +192,7 @@ def apply_policy(paths: list[str]) -> PathPolicyResult:
             continue
         result.matched_rules.append(rule)
         if classification == SENSITIVE:
-            token = sensitive_id(path)
+            token = sensitive_id(path, secret=secret)
             result.sensitive_count += 1
             if token not in seen_sensitive:
                 seen_sensitive.add(token)

@@ -386,6 +386,8 @@ def _checkpoint_metadata(
 
 def _apply_path_policy(
     changes: list[dict[str, Any]],
+    *,
+    secret: bytes = b"",
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Withhold secret-shaped names and drop machine-produced files.
 
@@ -415,7 +417,7 @@ def _apply_path_policy(
         if classification == PATH_GENERATED:
             generated_omitted += 1
             continue
-        token = worktree_path_sensitive_id(raw)
+        token = worktree_path_sensitive_id(raw, secret=secret)
         if token not in sensitive_ids:
             sensitive_ids.append(token)
         redacted = dict(change)
@@ -465,7 +467,17 @@ def discover_repository_observation(
         git_dir
         and ((git_dir / "rebase-merge").exists() or (git_dir / "rebase-apply").exists())
     )
-    changes, path_disclosure = _apply_path_policy(_parse_status(root))
+    path_secret = b""
+    if checkpoint_dir is not None:
+        from .work_graph_path_policy import load_or_create_path_secret
+
+        try:
+            path_secret = load_or_create_path_secret(checkpoint_dir)
+        except OSError:
+            path_secret = b""
+    changes, path_disclosure = _apply_path_policy(
+        _parse_status(root), secret=path_secret
+    )
     commits = _branch_commits(root, base, ahead, int(max_commits))
     meaningful_git = bool(changes or ahead or merge_in_progress or rebase_in_progress)
 

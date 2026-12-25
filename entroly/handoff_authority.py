@@ -598,6 +598,10 @@ def accept_handoff(
     workspace_commitment: str,
     assess_evidence: Any = None,
     now_ms: int | None = None,
+    require_matching_workspace: bool = False,
+    acceptance_gate: Any = None,
+    candidate_files: Mapping[str, str] | None = None,
+    successor_capabilities: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Move authority once and assess the evidence for each accepted call."""
     from .work_graph_recovery_ack import pending as recovery_pending
@@ -621,6 +625,15 @@ def accept_handoff(
         raise AuthorityRefused("wrong-handoff", "assertion is for a different offer than this inbox entry")
     if claims["sub"] != offer.get("to_agent"):
         raise AuthorityRefused("wrong-subject", "assertion names a different successor than the offer")
+    if (
+        require_matching_workspace
+        and offer.get("workspace_commitment") is not None
+        and offer.get("workspace_commitment") != workspace_commitment
+    ):
+        raise AuthorityRefused(
+            "stale-workspace",
+            "workspace commitment changed since the handoff offer was created",
+        )
 
     log = AuthorityLog(state_dir, str(offer["workstream"]))
     history = log.history()
@@ -651,6 +664,38 @@ def accept_handoff(
     if prior_acceptance is not None:
         # The epoch is historical. Applicability is a decision about this call's state.
         return {"outcome": "already-accepted", "epoch": _epoch_summary(prior_acceptance), "evidence": evidence}
+    acceptance_summary: dict[str, Any] | None = None
+    if acceptance_gate is not None:
+        from .handoff_acceptance_gate import HandoffAcceptanceGate
+
+        if not isinstance(acceptance_gate, HandoffAcceptanceGate):
+            raise AuthorityRefused(
+                "acceptance-check-failed", "invalid host acceptance gate"
+            )
+        if candidate_files is None:
+            raise AuthorityRefused(
+                "acceptance-check-failed",
+                "candidate_files are required when acceptance_gate is configured",
+            )
+        gate_dec = acceptance_gate.verify(
+            candidate_files, capabilities=tuple(successor_capabilities)
+        )
+        if not gate_dec.accepted:
+            refusal_code = (
+                "capability-mismatch"
+                if gate_dec.reason == "successor_capability_mismatch"
+                else "acceptance-check-failed"
+            )
+            raise AuthorityRefused(
+                refusal_code,
+                f"handoff acceptance gate rejected candidate ({gate_dec.reason})",
+            )
+        acceptance_summary = {
+            "accepted": True,
+            "reason": gate_dec.reason,
+            "artifact_sha256": gate_dec.artifact_sha256,
+            "contract_sha256": gate_dec.contract_sha256,
+        }
     record = {
         "schema": EPOCH_SCHEMA,
         "workstream": offer["workstream"],
@@ -674,9 +719,19 @@ def accept_handoff(
         "evidence": evidence,
         "prev_digest": chain_digest(history[-1]) if history else "",
     }
+    if acceptance_summary is not None:
+        record["acceptance_contract_sha256"] = acceptance_summary["contract_sha256"]
+        record["acceptance_artifact_sha256"] = acceptance_summary["artifact_sha256"]
     if not log.publish(record):
         raise AuthorityRefused("superseded", "another acceptance for this workstream won the race")
-    return {"outcome": "accepted", "epoch": _epoch_summary(record), "evidence": evidence}
+    response: dict[str, Any] = {
+        "outcome": "accepted",
+        "epoch": _epoch_summary(record),
+        "evidence": evidence,
+    }
+    if acceptance_summary is not None:
+        response["acceptance"] = acceptance_summary
+    return response
 
 
 def authority_view(state_dir: str | os.PathLike[str], workstream: str, *, now_ms: int | None = None) -> dict[str, Any]:

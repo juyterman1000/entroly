@@ -188,6 +188,9 @@ docs/discoverability-registry.json
 # scans (name policy, symbol walks) traverse it and stall.
 openclaw_repo/
 
+# Isolated developer git worktrees must never be staged or bundled into sdists.
+.worktrees/
+
 # Local credential files. `entroly-npm.txt` holds a live npm publish token in
 # plaintext; it was untracked but not ignored, so any `git add -A` would have
 # committed a working credential. Ignore the shapes, not the one filename,

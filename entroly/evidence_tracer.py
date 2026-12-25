@@ -98,6 +98,7 @@ def _install() -> None:  # pragma: no cover - runs only inside traced children
     trace_dir = os.environ.get(TRACE_DIR_ENV, "")
     if not trace_dir:
         return
+    trace_functions = os.environ.get("ENTROLY_TRACE_FUNCTIONS") == "1"
     try:
         fd = os.open(
             os.path.join(trace_dir, f"trace-{os.getpid()}-{os.urandom(6).hex()}.jsonl"),
@@ -121,6 +122,19 @@ def _install() -> None:  # pragma: no cover - runs only inside traced children
     fsdecode = os.fsdecode
     write = os.write
     dumps = json.dumps
+    this_file = normcase(abspath(__file__))
+    importlib_suffixes = (
+        "importlib/__init__.py",
+        "importlib/_bootstrap.py",
+        "importlib/_bootstrap_external.py",
+    )
+
+    def is_importlib_frame(filename: str) -> bool:
+        if not filename or filename.startswith("<"):
+            return True
+        if filename.replace("\\", "/").endswith(importlib_suffixes):
+            return True
+        return normcase(abspath(filename)) == this_file
     comspec_ver = (
         f'{os.environ.get("COMSPEC", "cmd.exe").strip().lower()} /c "ver"'
         if os.name == "nt"
@@ -242,8 +256,30 @@ def _install() -> None:  # pragma: no cover - runs only inside traced children
                         emit({"t": "list", "p": path, "c": consumer})
             elif event == "import":
                 name = args[0] if args else None
-                if isinstance(name, str) and once("import", name):
-                    emit({"t": "import", "m": name})
+                if isinstance(name, str):
+                    if once("import", name):
+                        emit({"t": "import", "m": name})
+                    try:
+                        frame = sys._getframe(0).f_back
+                        steps = 0
+                        while frame is not None and steps < 16:
+                            code = frame.f_code
+                            fname = code.co_filename
+                            if isinstance(fname, str) and not is_importlib_frame(fname):
+                                caller = abspath(fname)
+                                if once("imp_from", caller + "\x00" + name):
+                                    emit({
+                                        "t": "imp_from",
+                                        "m": name,
+                                        "p": caller,
+                                        "fn": str(code.co_name),
+                                        "l": int(frame.f_lineno),
+                                    })
+                                break
+                            frame = frame.f_back
+                            steps += 1
+                    except Exception:
+                        pass
             elif event in _SPAWN_EVENTS:
                 if event == "subprocess.Popen" and is_stdlib_win32_ver(args):
                     return
@@ -336,9 +372,43 @@ def _install() -> None:  # pragma: no cover - runs only inside traced children
                 busy_threads.discard(get_ident())
         return original_iter(self)
 
+    def record_traceback(tb) -> None:
+        if tb is None:
+            return
+        frames = []
+        cur = tb
+        steps = 0
+        while cur is not None and steps < 32:
+            code = cur.tb_frame.f_code
+            fname = code.co_filename
+            if isinstance(fname, str) and not fname.startswith("<"):
+                full = abspath(fname)
+                if normcase(full) != this_file:
+                    frames.append([full, int(cur.tb_lineno), str(code.co_name)])
+            cur = cur.tb_next
+            steps += 1
+        if frames and once("exc", repr(frames)):
+            emit({"t": "exc", "frames": frames})
+
+    original_excepthook = sys.excepthook
+
+    def traced_excepthook(exc_type, exc_val, exc_tb):
+        if get_ident() not in busy_threads:
+            busy_threads.add(get_ident())
+            try:
+                record_traceback(exc_tb)
+            except Exception:
+                lost[0] = True
+            finally:
+                busy_threads.discard(get_ident())
+        return original_excepthook(exc_type, exc_val, exc_tb)
+
     def at_exit() -> None:
         busy_threads.add(get_ident())
         try:
+            last_tb = getattr(sys, "last_traceback", None)
+            if last_tb is not None:
+                record_traceback(last_tb)
             modules = {}
             for name, module in list(sys.modules.items()):
                 location = getattr(module, "__file__", None)
@@ -404,6 +474,86 @@ def _install() -> None:  # pragma: no cover - runs only inside traced children
     environ_class.__setitem__ = traced_setitem
     environ_class.__delitem__ = traced_delitem
     environ_class.__iter__ = traced_iter
+    sys.excepthook = traced_excepthook
+    try:
+        import importlib
+        import importlib.util as _imputil
+
+        original_import_module = importlib.import_module
+
+        def traced_import_module(name: str, package: str | None = None):
+            if get_ident() not in busy_threads and isinstance(name, str):
+                busy_threads.add(get_ident())
+                try:
+                    resolved = (
+                        _imputil.resolve_name(name, package)
+                        if name.startswith(".") and package
+                        else name
+                    )
+                    if once("import", resolved):
+                        emit({"t": "import", "m": resolved})
+                    frame = sys._getframe(0).f_back
+                    steps = 0
+                    while frame is not None and steps < 16:
+                        code = frame.f_code
+                        fname = code.co_filename
+                        if isinstance(fname, str) and not is_importlib_frame(fname):
+                            caller = abspath(fname)
+                            if once("imp_from", caller + "\x00" + resolved):
+                                emit({
+                                    "t": "imp_from",
+                                    "m": resolved,
+                                    "p": caller,
+                                    "fn": str(code.co_name),
+                                    "l": int(frame.f_lineno),
+                                })
+                            break
+                        frame = frame.f_back
+                        steps += 1
+                except Exception:
+                    pass
+                finally:
+                    busy_threads.discard(get_ident())
+            return original_import_module(name, package)
+
+        importlib.import_module = traced_import_module
+    except Exception:
+        pass
+    if trace_functions and hasattr(sys, "monitoring"):
+        try:
+            mon = sys.monitoring
+            for tool_id in range(6):
+                if mon.get_tool(tool_id) is None:
+                    mon.use_tool_id(tool_id, "entroly_exec")
+                    disable = mon.DISABLE
+
+                    def on_py_start(code, _offset):
+                        if get_ident() not in busy_threads:
+                            fname = code.co_filename
+                            if isinstance(fname, str) and not fname.startswith("<"):
+                                full = abspath(fname)
+                                if normcase(full) != this_file:
+                                    busy_threads.add(get_ident())
+                                    try:
+                                        fn_name = getattr(code, "co_qualname", code.co_name)
+                                        if once("fn", f"{full}\x00{fn_name}\x00{code.co_firstlineno}"):
+                                            emit({
+                                                "t": "fn",
+                                                "p": full,
+                                                "fn": str(fn_name),
+                                                "l": int(code.co_firstlineno),
+                                            })
+                                    except Exception:
+                                        lost[0] = True
+                                    finally:
+                                        busy_threads.discard(get_ident())
+                        return disable
+
+                    mon.register_callback(tool_id, mon.events.PY_START, on_py_start)
+                    mon.set_events(tool_id, mon.events.PY_START)
+                    break
+        except Exception:
+            pass
     sys.addaudithook(hook)
     # Only now: an interpreter without audit hooks (before 3.8) fails above and
     # never writes an exit record, so its trace is incomplete, not empty and
