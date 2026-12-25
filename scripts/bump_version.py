@@ -137,6 +137,16 @@ TARGETS = [
     ("extensions/vscode/package-lock.json",
         r'("packages"\s*:\s*\{\s*""\s*:\s*\{\s*"name"\s*:\s*"entroly-vscode",\s*"version"\s*:\s*")[^"]+(")',
         r'\g<1>{v}\g<2>'),
+    # Cloudflare Worker manifest declares its own package version while keeping
+    # its `entroly-wasm` dependency pinned to the last published & revalidated
+    # npm artifact until post-release (`prepare-wasm.mjs`).
+    ("deploy/cloudflare-api/package.json", r'"version"\s*:\s*"[^"]+"', '"version": "{v}"'),
+    ("deploy/cloudflare-api/package-lock.json",
+        r'\A(\{\s*"name"\s*:\s*"entroly-cloudflare-api",\s*"version"\s*:\s*")[^"]+(")',
+        r'\g<1>{v}\g<2>'),
+    ("deploy/cloudflare-api/package-lock.json",
+        r'("packages"\s*:\s*\{\s*""\s*:\s*\{\s*"name"\s*:\s*"entroly-cloudflare-api",\s*"version"\s*:\s*")[^"]+(")',
+        r'\g<1>{v}\g<2>'),
     ("ui/desktop/Cargo.toml", r'^version\s*=\s*"[^"]+"', 'version = "{v}"'),
     ("ui/desktop/Cargo.lock",
         r'(name\s*=\s*"entroly-desktop"\s*\nversion\s*=\s*)"[^"]+"', r'\g<1>"{v}"'),

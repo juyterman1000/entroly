@@ -1,7 +1,9 @@
 # Entroly on Cloudflare Workers Free
 
 An authenticated HTTPS API selects query-relevant context using the published
-`entroly-wasm@1.0.93` QCCR engine. Keep Entroly's full local workflow for indexing,
+`entroly-wasm` QCCR engine pinned in `package.json` (previously validated on `entroly-wasm@1.0.93`;
+revalidate `scripts/prepare-wasm.mjs` after publishing a newer `entroly-wasm`).
+Keep Entroly's full local workflow for indexing,
 checkpoints and recovery; this endpoint provides bounded, stateless selection.
 
 No cluster, Helm, Argo CD, database, paid AI inference or custom domain is needed.

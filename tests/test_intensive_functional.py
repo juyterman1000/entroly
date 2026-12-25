@@ -84,6 +84,18 @@ def real_sources() -> list[tuple[str, Path]]:
     return out
 
 
+def fixed_corpus(limit_py: int = 60, limit_rs: int = 20) -> list[tuple[str, Path]]:
+    """Bounded deterministic slice of real_sources() so bulk tests stay O(1) as repo grows."""
+    all_sources = real_sources()
+    py = [s for s in all_sources if s[1].suffix == ".py"][:limit_py]
+    rs = [s for s in all_sources if s[1].suffix == ".rs"][:limit_rs]
+    selected = py + rs
+    srv = next((s for s in all_sources if s[1].name == "server.py"), None)
+    if srv is not None and srv not in selected:
+        selected.append(srv)
+    return selected
+
+
 def fresh_engine(tmp=None, **cfg_overrides):
     from entroly.server import EntrolyEngine
     from entroly.config import EntrolyConfig
@@ -140,7 +152,7 @@ def test_token_count_accuracy():
 def test_feedback_idempotency():
     section("F-20", "FEEDBACK IDEMPOTENCY — double-calling record_success gives same direction")
     engine, _ = fresh_engine()
-    load_all(engine, real_sources())
+    load_all(engine, fixed_corpus())
     opt = engine.optimize_context(token_budget=500_000, query="optimization")
     sel = opt.get("selected", [])
     if not sel:
@@ -178,7 +190,7 @@ def test_feedback_idempotency():
 def test_relevance_ordering():
     section("F-21", "RELEVANCE ORDERING — optimize list is in a stable, documented order")
     engine, _ = fresh_engine()
-    load_all(engine, real_sources())
+    load_all(engine, fixed_corpus())
     opt = engine.optimize_context(token_budget=500_000, query="knapsack entropy scoring decay")
     selected = opt.get("selected", [])
     if len(selected) < 2:
@@ -211,7 +223,7 @@ def test_checkpoint_file_format():
     section("F-22", "CHECKPOINT FILE FORMAT — valid gzip JSON with expected schema")
     engine, _ = fresh_engine()
     # Load corpus BEFORE writing checkpoint so fragments are present
-    load_all(engine, real_sources())
+    load_all(engine, fixed_corpus())
     ckpt_path = engine.checkpoint()
 
     assert check("checkpoint file exists", os.path.isfile(ckpt_path), f"path={ckpt_path}")
@@ -261,7 +273,7 @@ def test_checkpoint_file_format():
 def test_resume_full_state():
     section("F-23", "RESUME FULL STATE — feedback still works after resume")
     engine, tmp = fresh_engine()
-    sources = real_sources()
+    sources = fixed_corpus()
     load_all(engine, sources)
 
     # Give some feedback before checkpoint
@@ -298,7 +310,7 @@ def test_resume_full_state():
 def test_multi_checkpoint_cycle():
     section("F-24", "MULTI-CHECKPOINT CYCLE — 5 checkpoint cycles stay consistent")
     engine, tmp = fresh_engine()
-    load_all(engine, real_sources())
+    load_all(engine, fixed_corpus())
 
     frag_counts = []
     for i in range(5):
@@ -326,7 +338,7 @@ def test_multi_checkpoint_cycle():
 def test_budget_utilization_math():
     section("F-25", "BUDGET UTILIZATION MATH — utilization = total_tokens / effective_budget")
     engine, _ = fresh_engine()
-    load_all(engine, real_sources())
+    load_all(engine, fixed_corpus())
 
     for budget in [50_000, 200_000, 500_000]:
         opt = engine.optimize_context(token_budget=budget, query="optimization knapsack")
@@ -349,7 +361,7 @@ def test_budget_utilization_math():
 def test_sufficiency_contract():
     section("F-26", "SUFFICIENCY CONTRACT — sufficiency ∈ [0, 1]")
     engine, _ = fresh_engine()
-    load_all(engine, real_sources())
+    load_all(engine, fixed_corpus())
 
     for query in [
         "knapsack optimization budget",
@@ -378,7 +390,7 @@ def test_sufficiency_contract():
 def test_provenance_chain():
     section("F-27", "PROVENANCE CHAIN — engine tracks WHY each fragment was selected")
     engine, _ = fresh_engine()
-    load_all(engine, real_sources())
+    load_all(engine, fixed_corpus())
     opt = engine.optimize_context(token_budget=200_000, query="knapsack optimization budget")
 
     # Rust engine: provenance is exposed via explain_selection (included[].reason)
@@ -524,7 +536,7 @@ def test_stats_after_eviction():
 def test_record_success_monotone():
     section("F-31", "RECORD_SUCCESS MONOTONE — N successes is monotonically non-decreasing")
     engine, _ = fresh_engine()
-    load_all(engine, real_sources())
+    load_all(engine, fixed_corpus())
     opt = engine.optimize_context(token_budget=500_000, query="knapsack")
     sel = opt.get("selected", [])
     if not sel:
@@ -576,7 +588,7 @@ def test_dedup_tokens_saved():
 def test_optimize_fields_contract():
     section("F-33", "OPTIMIZE FIELDS CONTRACT — all required keys present")
     engine, _ = fresh_engine()
-    load_all(engine, real_sources())
+    load_all(engine, fixed_corpus())
     opt = engine.optimize_context(token_budget=100_000, query="optimization knapsack")
 
     required = ["method", "total_tokens", "total_relevance", "selected_count",
@@ -602,7 +614,7 @@ def test_optimize_fields_contract():
 def test_recall_top_k_exact():
     section("F-34", "RECALL TOP_K EXACT — len(results) ≤ top_k always")
     engine, _ = fresh_engine()
-    load_all(engine, real_sources())
+    load_all(engine, fixed_corpus())
     Q = "optimization scoring entropy"
     # recall returns at most min(top_k, fragments_above_threshold) results
     # Test the invariant: result count ≤ top_k, and top_k=large ≥ top_k=small
@@ -626,7 +638,7 @@ def test_recall_top_k_exact():
 def test_recall_scores_ordered():
     section("F-35", "RECALL SCORES ORDERED — recall list is sorted descending by score")
     engine, _ = fresh_engine()
-    load_all(engine, real_sources())
+    load_all(engine, fixed_corpus())
     # Use the multi-file corpus — force a query that the LSH will probe broadly
     # If only 1 result comes back (all others below threshold), we verify it's a list
     r = engine.recall_relevant("knapsack optimization entropy scoring", top_k=20)
@@ -651,7 +663,7 @@ def test_recall_scores_ordered():
 def test_stats_after_feedback():
     section("F-36", "GET_STATS AFTER FEEDBACK — stats are consistent post-feedback")
     engine, _ = fresh_engine()
-    load_all(engine, real_sources())
+    load_all(engine, fixed_corpus())
     stats1 = engine.get_stats()
     n1 = (stats1.get("total_fragments")
           or stats1.get("session", {}).get("total_fragments", 0))
@@ -681,7 +693,7 @@ def test_config_propagates():
     # Test: min_relevance_threshold=0.999 should aggressively filter recall
     engine_strict, _ = fresh_engine(min_relevance_threshold=0.999)
     engine_open,   _ = fresh_engine(min_relevance_threshold=0.0)
-    sources = real_sources()
+    sources = fixed_corpus()
     load_all(engine_strict, sources)
     load_all(engine_open,   sources)
 
@@ -701,7 +713,7 @@ def test_config_propagates():
 def test_empty_record_success():
     section("F-38", "EMPTY RECORD_SUCCESS — record_success([]) is a no-op")
     engine, _ = fresh_engine()
-    load_all(engine, real_sources())
+    load_all(engine, fixed_corpus())
 
     try:
         engine.record_success([])

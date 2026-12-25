@@ -442,8 +442,8 @@ jobs:
       # environment midway through the suite and invalidate the gate.
       ENTROLY_NO_SELF_HEAL: "1"
     # Same stale-budget problem as 'integration', one push behind it: measured
-    # at 11.8 minutes against the old 15, and it grows from the same suite.
-    timeout-minutes: 25
+    # at 21.9 minutes on main against the 25m cap, and runner variance pushed it past 25m.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v6
         with:

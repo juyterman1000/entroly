@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import sys
 import time
@@ -522,6 +523,10 @@ def _accept_action(project: Path, args: Any) -> dict[str, Any]:
         actions[record_id] = _next_action(item, result)
         return result
 
+    require_ws = bool(
+        getattr(args, "require_matching_workspace", False)
+        or os.environ.get("ENTROLY_HANDOFF_REQUIRE_MATCHING_WORKSPACE") == "1"
+    )
     accepted = accept_handoff(
         store.repo_dir,
         repo_id=store.repo_id,
@@ -530,6 +535,7 @@ def _accept_action(project: Path, args: Any) -> dict[str, Any]:
         trust=trust,
         workspace_commitment=workspace_commitment(observation),
         assess_evidence=assess_one,
+        require_matching_workspace=require_ws,
     )
     next_actions = list(actions.values()) or [
         "no verification evidence was handed over: run the verification before relying on it"
@@ -893,6 +899,11 @@ def build_parser() -> argparse.ArgumentParser:
     accept.add_argument("--handoff-ref", required=True)
     accept.add_argument("--assertion", required=True, help="Host-signed assertion file for this successor")
     accept.add_argument("--trust-file", default="", help="Pinned host keys (or ENTROLY_HANDOFF_TRUST_FILE)")
+    accept.add_argument(
+        "--require-matching-workspace",
+        action="store_true",
+        help="Refuse handoff if workspace commitment changed since the offer was created",
+    )
     authority = actions.add_parser("authority", help="Show who holds a workstream and since which epoch")
     authority.add_argument("--workstream", required=True)
     keygen = actions.add_parser("host-keygen", help="Host side: create an Ed25519 key for signing assertions")
