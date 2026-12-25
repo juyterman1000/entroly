@@ -5,6 +5,10 @@ const { spawnSync } = require("child_process");
 const target = require.resolve("entroly-wasm/bin/entroly-wasm.js");
 const result = spawnSync(process.execPath, [target, ...process.argv.slice(2)], {
   stdio: "inherit",
+  env: {
+    ...process.env,
+    ENTROLY_CLI_PACKAGE: process.env.ENTROLY_CLI_PACKAGE || "entroly",
+  },
 });
 
 if (result.error) {

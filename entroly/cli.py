@@ -467,6 +467,29 @@ def _detect_project_type() -> dict:
     }
 
 
+_EXPLICIT_CLIENT_SPECS: dict[str, tuple[str, tuple[str, ...], str]] = {
+    "cursor": ("Cursor", (".cursor", "mcp.json"), "mcpServers"),
+    "vscode": ("VS Code", (".vscode", "mcp.json"), "servers"),
+    "windsurf": ("Windsurf", (".windsurf", "mcp.json"), "mcpServers"),
+    "claude": ("Claude Code", (".mcp.json",), "mcpServers"),
+    "codex": ("Codex", (".mcp.json",), "mcpServers"),
+}
+
+
+def _explicit_ai_tool(client: str, cwd: str | None = None) -> dict:
+    """Resolve an explicit ``--client`` target without requiring directory pre-creation."""
+    root = cwd or os.getcwd()
+    key = client.strip().lower()
+    if key not in _EXPLICIT_CLIENT_SPECS:
+        raise ValueError(f"unsupported client {client!r}")
+    name, rel_parts, config_key = _EXPLICIT_CLIENT_SPECS[key]
+    return {
+        "name": name,
+        "config_path": os.path.join(root, *rel_parts),
+        "config_key": config_key,
+    }
+
+
 def _detect_ai_tool() -> dict:
     """Detect which AI coding tool is installed."""
     cwd = os.getcwd()
@@ -497,6 +520,16 @@ def _detect_ai_tool() -> dict:
             "config_key": "mcpServers",
         })
 
+    # Claude Code project-scoped MCP configuration (.claude/ or existing .mcp.json).
+    if os.path.exists(os.path.join(cwd, ".claude")) or os.path.isfile(
+        os.path.join(cwd, ".mcp.json")
+    ):
+        tools.append({
+            "name": "Claude Code",
+            "config_path": os.path.join(cwd, ".mcp.json"),
+            "config_key": "mcpServers",
+        })
+
     # Claude Desktop (global config) — only add an existing config when no
     # project-local tool was found. A guessed path is not evidence that Claude
     # Desktop is installed; creating it would surprise unrelated CLI users.
@@ -522,7 +555,10 @@ def _detect_ai_tool() -> dict:
     return {"tools": tools, "primary": tools[0] if tools else None}
 
 
-def _generate_mcp_config(project_dir: str | None = None) -> dict:
+def _generate_mcp_config(
+    project_dir: str | None = None,
+    profile: str | None = None,
+) -> dict:
     """Generate Entroly's MCP server config, bound to *project_dir*.
 
     Interpreter pinning: use the exact interpreter that is running
@@ -550,15 +586,18 @@ def _generate_mcp_config(project_dir: str | None = None) -> dict:
     that `_detect_ai_tool` derived the config paths from.
     """
     root = str(Path(project_dir or os.getcwd()).resolve())
+    env = {
+        "PYTHONIOENCODING": "utf-8",
+        "ENTROLY_SOURCE": root,
+    }
+    if profile:
+        env["ENTROLY_MCP_PROFILE"] = profile
     return {
         "entroly": {
             "command": sys.executable,
             "args": ["-m", "entroly.server"],
             "cwd": root,
-            "env": {
-                "PYTHONIOENCODING": "utf-8",
-                "ENTROLY_SOURCE": root,
-            },
+            "env": env,
         }
     }
 
@@ -659,7 +698,10 @@ def _atomic_write_config(config_path: str, value: dict) -> None:
 
 
 def _write_config(
-    tool: dict, dry_run: bool = False, project_dir: str | None = None
+    tool: dict,
+    dry_run: bool = False,
+    project_dir: str | None = None,
+    profile: str | None = None,
 ) -> str:
     """Merge Entroly into an MCP config with backup and atomic replacement.
 
@@ -678,7 +720,7 @@ def _write_config(
         existing[config_key] = servers
     if not isinstance(servers, dict):
         raise ValueError(f"{config_key!r} must be a JSON object in {config_path}")
-    entry = _generate_mcp_config(project_dir)
+    entry = _generate_mcp_config(project_dir, profile=profile)
     if config_key == "servers":
         # VS Code's mcp.json schema names the transport on every server.
         entry = {name: {"type": "stdio", **spec} for name, spec in entry.items()}
@@ -742,29 +784,137 @@ def _remove_entroly_config(tool: dict, dry_run: bool = False) -> tuple[str, str 
     return "removed", str(backup)
 
 
+def _run_local_engine_self_check() -> dict[str, object]:
+    """Run an instant in-memory engine check during ``entroly init`` (zero I/O or LLM calls)."""
+    try:
+        from entroly.engine import EntrolyEngine
+
+        engine = EntrolyEngine()
+        engine.ingest_fragment(
+            "def verify_token(tok: str) -> bool:\n    return len(tok) >= 32\n",
+            source="selfcheck:auth.py",
+            token_count=18,
+            is_pinned=False,
+        )
+        engine.ingest_fragment(
+            "DEFAULT_TIMEOUT_SECONDS = 30\n",
+            source="selfcheck:config.py",
+            token_count=10,
+            is_pinned=False,
+        )
+        result = engine.optimize_context(token_budget=64, query="verify auth token")
+        native = bool(getattr(engine, "_use_rust", False))
+        selected = result.get("selected", []) if isinstance(result, dict) else []
+        return {
+            "ok": True,
+            "engine": "rust-native" if native else "python-fallback",
+            "selected_count": len(selected),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "ok": False,
+            "engine": "unavailable",
+            "error": str(exc),
+        }
+
+
 def cmd_init(args):
     """entroly init — auto-detect and configure."""
+    client = (getattr(args, "client", None) or "auto").strip().lower()
+    profile = getattr(args, "profile", None)
+    dry_run = bool(getattr(args, "dry_run", False))
+    json_output = bool(getattr(args, "json_output", False))
+    project_dir = os.getcwd()
+
+    project = _detect_project_type()
+    if client != "auto":
+        target_tools = [_explicit_ai_tool(client, cwd=project_dir)]
+    else:
+        target_tools = _detect_ai_tool()["tools"]
+
+    self_check = _run_local_engine_self_check()
+
+    from entroly.auto_index import _should_index, discover_project_files
+    files, discovery = discover_project_files(project_dir)
+    indexable = [f for f in files if _should_index(f)]
+    scope = "tracked by git" if discovery == "git" else "found on disk"
+
+    if json_output:
+        configured = []
+        for tool in target_tools:
+            if dry_run:
+                preview = json.loads(
+                    _write_config(
+                        tool,
+                        dry_run=True,
+                        project_dir=project_dir,
+                        profile=profile,
+                    )
+                )
+                configured.append(
+                    {
+                        "name": tool["name"],
+                        "config_path": tool["config_path"],
+                        "dry_run": True,
+                        "preview": preview,
+                    }
+                )
+            else:
+                written = _write_config(
+                    tool,
+                    project_dir=project_dir,
+                    profile=profile,
+                )
+                configured.append(
+                    {
+                        "name": tool["name"],
+                        "config_path": str(written),
+                        "dry_run": False,
+                    }
+                )
+        print(
+            json.dumps(
+                {
+                    "project": project,
+                    "client_mode": client,
+                    "profile": profile or "full",
+                    "self_check": self_check,
+                    "configured": configured,
+                    "indexable_files": len(indexable),
+                    "discovery": discovery,
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+        return
+
     print(f"""
 {C.CYAN}{C.BOLD}  Entroly — Context Optimizer for AI Coding Agents{C.RESET}
 """)
 
-    # Detect project
-    project = _detect_project_type()
     langs = ', '.join(project['languages'])
     fw = project.get('frameworks', [])
     fw_str = f" + {', '.join(fw)}" if fw else ""
     print(f"  {C.GRAY}Project:{C.RESET}  {C.BOLD}{project['name']}{C.RESET} ({langs}{fw_str})")
+    if self_check.get("ok"):
+        print(
+            f"  {C.GRAY}Engine:{C.RESET}   {C.GREEN}{self_check['engine']} (self-check ok){C.RESET}"
+        )
+    if profile:
+        print(f"  {C.GRAY}Profile:{C.RESET}  {C.CYAN}{profile}{C.RESET}")
 
-    # Detect AI tools
-    tools = _detect_ai_tool()
-
-    if not tools["tools"]:
+    if not target_tools:
         print(f"\n  {C.YELLOW}No AI tool detected.{C.RESET}")
-        print(f"  {C.GRAY}Create a .cursor/, .vscode/, or .windsurf/ directory first.{C.RESET}")
+        print(
+            f"  {C.GRAY}Pass an explicit client: "
+            f"{C.CYAN}entroly init --client claude{C.GRAY} "
+            f"(or {C.CYAN}cursor{C.GRAY}, {C.CYAN}vscode{C.GRAY}, {C.CYAN}windsurf{C.GRAY}, {C.CYAN}codex{C.GRAY}).{C.RESET}"
+        )
         return
 
     # Show detected tools
-    for tool in tools["tools"]:
+    for tool in target_tools:
         exists = os.path.exists(tool["config_path"])
         status = f"{C.GRAY}(config exists){C.RESET}" if exists else ""
         print(f"  {C.GRAY}AI Tool:{C.RESET}  {C.BOLD}{tool['name']}{C.RESET} {status}")
@@ -774,24 +924,24 @@ def cmd_init(args):
     # Write configs. `_detect_ai_tool` derived every config path from the
     # current directory, so that is the project the entry must be pinned to --
     # the MCP host's own working directory never is.
-    project_dir = os.getcwd()
-    for tool in tools["tools"]:
-        if args.dry_run:
-            config = _write_config(tool, dry_run=True, project_dir=project_dir)
+    for tool in target_tools:
+        if dry_run:
+            config = _write_config(
+                tool,
+                dry_run=True,
+                project_dir=project_dir,
+                profile=profile,
+            )
             print(f"  {C.GRAY}Would merge into {tool['config_path']}:{C.RESET}")
             print(f"  {config}")
         else:
-            path = _write_config(tool, project_dir=project_dir)
+            path = _write_config(
+                tool,
+                project_dir=project_dir,
+                profile=profile,
+            )
             print(f"  {C.GREEN}Generated{C.RESET} {path}")
 
-    # Count indexable files the way the indexer will actually discover them.
-    # Counting with `_git_ls_files` alone reported 0 for any project without a
-    # `.git`, while `auto_index` would walk and index them -- the first number a
-    # new user sees, and it said the tool does not work on their project.
-    from entroly.auto_index import _should_index, discover_project_files
-    files, discovery = discover_project_files(os.getcwd())
-    indexable = [f for f in files if _should_index(f)]
-    scope = "tracked by git" if discovery == "git" else "found on disk"
     print(
         f"  {C.GREEN}Entroly will auto-index {len(indexable)} files on first run"
         f"{C.RESET} {C.GRAY}({scope}){C.RESET}"
@@ -809,6 +959,9 @@ def cmd_serve(args):
     """entroly serve — start MCP server with auto-indexing."""
     # Set env so Docker launcher knows to go native
     os.environ["ENTROLY_NO_DOCKER"] = "1"
+    profile = getattr(args, "profile", None)
+    if profile:
+        os.environ["ENTROLY_MCP_PROFILE"] = profile
 
     if getattr(args, "debug", False):
         logging.basicConfig(

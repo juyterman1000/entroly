@@ -151,6 +151,18 @@ def _mcp_passive_mode() -> bool:
 _MCP_PROFILE_ENV = "ENTROLY_MCP_PROFILE"
 _FULL_MCP_PROFILES = {"full", "all", "legacy", "research"}
 _PUBLIC_MCP_PROFILES = {"public", "marketplace", "core"}
+_MINIMAL_MCP_PROFILES = {"minimal", "starter", "compact"}
+_MINIMAL_MCP_TOOLS = frozenset(
+    {
+        "optimize_context",
+        "read_source_file",
+        "recall_relevant",
+        "recover_receipt_omission",
+        "remember_fragment",
+        "verify_response",
+        "work_handoff",
+    }
+)
 _PUBLIC_MCP_TOOLS = frozenset(
     {
         "checkpoint_state",
@@ -214,6 +226,16 @@ _PUBLIC_MCP_INSTRUCTIONS = (
     "work_handoff, work_pending_handoffs, work_resume, work_record_review, and "
     "work_reviews. Review verdicts are agent statements, not correctness proofs. "
     "get_session_stats reports local counters and estimates."
+)
+
+_MINIMAL_MCP_INSTRUCTIONS = (
+    "Focused 7-tool local context control plane for coding agents. "
+    "Start with recall_relevant, read workspace files via read_source_file, "
+    "store transient findings with remember_fragment, select token-bounded "
+    "context with optimize_context, recover omitted spans via "
+    "recover_receipt_omission, check response grounding against supplied "
+    "evidence with verify_response, and seal cross-agent work transfers with "
+    "work_handoff. Set ENTROLY_MCP_PROFILE=public or full for additional tools."
 )
 
 
@@ -539,11 +561,14 @@ def _mcp_profile_name() -> str:
         return "full"
     if raw in _PUBLIC_MCP_PROFILES:
         return "public"
+    if raw in _MINIMAL_MCP_PROFILES:
+        return "minimal"
     logger.warning(
         "Unknown %s=%r; using the backwards-compatible full MCP profile. "
-        "Set %s=public for the compact marketplace surface.",
+        "Set %s=minimal or %s=public for a compact tool surface.",
         _MCP_PROFILE_ENV,
         raw,
+        _MCP_PROFILE_ENV,
         _MCP_PROFILE_ENV,
     )
     return "full"
@@ -554,6 +579,8 @@ def _mcp_profile_allowed_tools(profile: str) -> set[str] | None:
 
     if profile == "full":
         return None
+    if profile == "minimal":
+        return set(_MINIMAL_MCP_TOOLS)
     return set(_PUBLIC_MCP_TOOLS)
 
 # ══════════════════════════════════════════════════════════════════════
@@ -832,9 +859,12 @@ def create_mcp_server(
         raise
     profile = _mcp_profile_name()
 
-    instructions = (
-        _PUBLIC_MCP_INSTRUCTIONS if profile == "public" else _FULL_MCP_INSTRUCTIONS
-    )
+    if profile == "minimal":
+        instructions = _MINIMAL_MCP_INSTRUCTIONS
+    elif profile == "public":
+        instructions = _PUBLIC_MCP_INSTRUCTIONS
+    else:
+        instructions = _FULL_MCP_INSTRUCTIONS
     mcp = FastMCP("entroly", instructions=instructions)
     # A private stdio process owns one preview. Never extend an attachment
     # grant, shared daemon engine, or multi-client SSE tool surface.
@@ -5053,7 +5083,7 @@ def create_mcp_server(
     effective_allowed_tools = allowed_tools
     profile_limited = False
     if effective_allowed_tools is None:
-        if profile == "public":
+        if profile in {"public", "minimal"}:
             _prepare_public_mcp_surface(mcp)
         effective_allowed_tools = _mcp_profile_allowed_tools(profile)
         if _preview is not None and effective_allowed_tools is not None:

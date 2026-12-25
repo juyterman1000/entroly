@@ -18,6 +18,9 @@
     "pkg/entroly_wasm.d.ts",
     "bin/entroly-wasm.js",
     "js/cli.js",
+    "js/edge.js",
+    "js/edge.mjs",
+    "js/edge.d.ts",
     "js/server.js",
     "js/config.js",
     "js/auto_index.js",
@@ -59,7 +62,7 @@
     "js/work_graph_inbox.js"
   ],
   "scripts": {
-    "build": "wasm-pack build --target nodejs --out-dir pkg",
+    "build": "wasm-pack build --target nodejs --out-dir pkg && node scripts/build_edge_glue.js",
     "prepack": "npm run build",
     "pretest": "npm run build",
     "serve": "node js/server.js",

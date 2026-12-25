@@ -9,11 +9,12 @@ Context Receipts, and local verification.
 
 | You want | Use |
 |---|---|
+| Zero-install MCP server (uses Python `entroly` if installed, automatic local WASM fallback otherwise) | `npx -y entroly-mcp serve` |
+| Focused 7-tool MCP profile (`minimal`) | `ENTROLY_MCP_PROFILE=minimal npx -y entroly-mcp serve` |
 | Full Python CLI/SDK/MCP/proxy path | `pip install -U entroly` |
 | Claude Code subscription setup | `claude mcp add entroly -- entroly` |
-| MCP from npm with no Python dependency | `npx -y entroly-wasm serve` |
-| MCP from npm, delegating to installed Python Entroly | `npx -y entroly-mcp serve` |
-| Global Node/WASM CLI | `npm install -g entroly` |
+| MCP from npm with pure Node/WASM runtime | `npx -y entroly-wasm serve` |
+| Global Node/TS/Edge CLI & SDK | `npm install -g entroly` |
 
 The simplest first run for most users is still:
 
@@ -45,10 +46,13 @@ Use one of these MCP configurations.
 }
 ```
 
-### Option B: NPX bridge to Python Entroly
+### Option B: Universal NPX MCP launcher (Python with automatic WASM fallback)
 
-Use this when you already installed the Python package and want the npm bridge
-to delegate to it.
+Use `entroly-mcp` when you want one config that works everywhere: it delegates
+to your installed Python `entroly` binary when present on `PATH`, and
+automatically falls back to the bundled local `entroly-wasm` server when Python
+is not installed (with zero runtime package downloads). Set
+`ENTROLY_MCP_NO_FALLBACK=1` if you want missing Python `entroly` to fail closed.
 
 ```json
 {

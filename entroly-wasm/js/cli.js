@@ -46,19 +46,26 @@ function banner() {
   return `${C.CYAN}${C.BOLD}  Entroly${C.RESET} v${VERSION} — information-theoretic context optimization`;
 }
 
-function detectRunner() {
+function detectRunner(profile = null) {
   const isBun = Boolean(process.versions && process.versions.bun);
+  const pkgName = process.env.ENTROLY_CLI_PACKAGE || 'entroly-wasm';
+  const baseArgs = isBun ? ['--bun', pkgName, '--serve'] : ['-y', pkgName, '--serve'];
   return {
     isBun,
+    pkgName,
     runner: isBun ? 'bunx' : 'npx',
     runnerPrefix: isBun ? 'bunx --bun' : 'npx',
-    runnerArgs: isBun ? ['--bun', 'entroly-wasm', '--serve'] : ['-y', 'entroly-wasm', '--serve'],
+    runnerArgs: profile ? [...baseArgs, '--profile', profile] : baseArgs,
   };
 }
 
 // ── Commands ──
 
-function cmdServe() {
+function cmdServe(args = []) {
+  const profile = optionValue(args, '--profile', null);
+  if (profile) {
+    process.env.ENTROLY_MCP_PROFILE = profile;
+  }
   const server = new EntrolyMCPServer();
   server.run();
 }
@@ -157,60 +164,173 @@ function cmdValue(args) {
   console.log(`  Pricing: ${receipt.pricing.source}, as of ${receipt.pricing.as_of}`);
 }
 
-function cmdInit() {
+const VALID_INIT_CLIENTS = new Set(['auto', 'cursor', 'vscode', 'windsurf', 'claude', 'codex']);
+const VALID_MCP_PROFILES = new Set(['full', 'public', 'minimal']);
+
+function runWasmSelfCheck() {
+  try {
+    const engine = new WasmEntrolyEngine();
+    engine.ingest('export function verifyToken(t) { return t.length >= 32; }', 'selfcheck:auth.ts', 16, false);
+    engine.ingest('export const DEFAULT_TIMEOUT_MS = 30000;', 'selfcheck:config.ts', 10, false);
+    engine.advance_turn();
+    const res = engine.optimize(64, 'verify auth token');
+    return {
+      ok: Boolean(res && res.selected_count > 0),
+      engine: 'wasm',
+      selected_count: res ? res.selected_count : 0,
+    };
+  } catch (err) {
+    return { ok: false, engine: 'wasm', error: err.message };
+  }
+}
+
+function resolveInitTargets(cwd, clientMode) {
+  const explicitMap = {
+    cursor: { name: 'Cursor', configPath: path.join(cwd, '.cursor', 'mcp.json'), configKey: 'mcpServers' },
+    vscode: { name: 'VS Code', configPath: path.join(cwd, '.vscode', 'mcp.json'), configKey: 'servers' },
+    windsurf: { name: 'Windsurf', configPath: path.join(cwd, '.windsurf', 'mcp.json'), configKey: 'mcpServers' },
+    claude: { name: 'Claude Code', configPath: path.join(cwd, '.mcp.json'), configKey: 'mcpServers' },
+    codex: { name: 'Codex', configPath: path.join(cwd, '.mcp.json'), configKey: 'mcpServers' },
+  };
+  if (clientMode !== 'auto') {
+    return [explicitMap[clientMode]];
+  }
+  const detected = [];
+  if (fs.existsSync(path.join(cwd, '.cursor'))) detected.push(explicitMap.cursor);
+  if (fs.existsSync(path.join(cwd, '.vscode'))) detected.push(explicitMap.vscode);
+  if (fs.existsSync(path.join(cwd, '.windsurf'))) detected.push(explicitMap.windsurf);
+  if (fs.existsSync(path.join(cwd, '.claude')) || fs.existsSync(path.join(cwd, '.mcp.json'))) {
+    detected.push(explicitMap.claude);
+  }
+  if (detected.length === 0 && fs.existsSync(path.join(os.homedir(), '.cursor'))) {
+    detected.push({
+      name: 'Cursor',
+      configPath: path.join(os.homedir(), '.cursor', 'mcp.json'),
+      configKey: 'mcpServers',
+    });
+  }
+  return detected;
+}
+
+function mergeMcpConfigFile(target, serverSpec, dryRun = false) {
+  const { configPath, configKey } = target;
+  const entry = configKey === 'servers' ? { type: 'stdio', ...serverSpec } : serverSpec;
+  let existing = {};
+  let parseFailed = false;
+  if (fs.existsSync(configPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        existing = parsed;
+      } else {
+        parseFailed = true;
+      }
+    } catch {
+      parseFailed = true;
+    }
+  }
+  if (dryRun) {
+    return {
+      operation: 'merge',
+      config_key: configKey,
+      entry: { entroly: entry },
+      preserves_unrelated_configuration: !parseFailed,
+    };
+  }
+  if (fs.existsSync(configPath)) {
+    try { fs.copyFileSync(configPath, `${configPath}.entroly-backup`); } catch {}
+  }
+  const currentGroup = (existing[configKey] && typeof existing[configKey] === 'object' && !Array.isArray(existing[configKey]))
+    ? existing[configKey]
+    : {};
+  existing[configKey] = { ...currentGroup, entroly: entry };
+  fs.mkdirSync(path.dirname(configPath), { recursive: true });
+  fs.writeFileSync(configPath, `${JSON.stringify(existing, null, 2)}\n`);
+  return { written: configPath, parseFailed };
+}
+
+function cmdInit(args = []) {
+  const clientMode = String(optionValue(args, '--client', 'auto')).trim().toLowerCase();
+  const profile = optionValue(args, '--profile', null);
+  const dryRun = args.includes('--dry-run');
+  const jsonOutput = args.includes('--json');
+
+  if (!VALID_INIT_CLIENTS.has(clientMode)) {
+    console.error(`Unsupported --client "${clientMode}". Expected one of: auto, cursor, vscode, windsurf, claude, codex`);
+    process.exit(2);
+  }
+  if (profile !== null && !VALID_MCP_PROFILES.has(profile)) {
+    console.error(`Unsupported --profile "${profile}". Expected one of: minimal, public, full`);
+    process.exit(2);
+  }
+
+  const { isBun, pkgName, runner, runnerPrefix, runnerArgs } = detectRunner(profile);
+  const serverSpec = {
+    command: runner,
+    args: runnerArgs,
+    ...(profile ? { env: { ENTROLY_MCP_PROFILE: profile } } : {}),
+  };
+
+  const cwd = process.cwd();
+  const selfCheck = runWasmSelfCheck();
+  const targets = resolveInitTargets(cwd, clientMode);
+
+  if (jsonOutput) {
+    const configured = targets.map((target) => {
+      const outcome = mergeMcpConfigFile(target, serverSpec, dryRun);
+      return dryRun
+        ? { name: target.name, config_path: target.configPath, dry_run: true, preview: outcome }
+        : { name: target.name, config_path: outcome.written, dry_run: false };
+    });
+    console.log(JSON.stringify({
+      version: VERSION,
+      package: pkgName,
+      client_mode: clientMode,
+      profile: profile || 'full',
+      self_check: selfCheck,
+      configured,
+    }, null, 2));
+    return;
+  }
+
   console.log(banner());
   console.log();
+  if (selfCheck.ok) {
+    console.log(`${C.GREEN}✓${C.RESET} Engine self-check passed (${C.CYAN}wasm${C.RESET})`);
+  }
+  if (profile) {
+    console.log(`${C.GREEN}✓${C.RESET} MCP profile: ${C.CYAN}${profile}${C.RESET}`);
+  }
 
-  const { isBun, runner, runnerPrefix, runnerArgs } = detectRunner();
-
-  // Detect IDE
-  const cwd = process.cwd();
-  const cursorDir = path.join(cwd, '.cursor');
-  const vscodeDir = path.join(cwd, '.vscode');
-
-  if (fs.existsSync(cursorDir) || fs.existsSync(path.join(os.homedir(), '.cursor'))) {
-    console.log(`${C.GREEN}✓${C.RESET} Detected: ${C.BOLD}Cursor${C.RESET}${isBun ? ` ${C.CYAN}(using bunx)${C.RESET}` : ''}`);
-    const mcpConfig = {
-      mcpServers: {
-        entroly: {
-          command: runner,
-          args: runnerArgs,
-        },
-      },
-    };
-    const configDir = fs.existsSync(cursorDir) ? cursorDir : path.join(os.homedir(), '.cursor');
-    const configPath = path.join(configDir, 'mcp.json');
-
-    // Merge with existing config; backup before overwrite so we never lose user data.
-    let existing = {};
-    let parseFailed = false;
-    if (fs.existsSync(configPath)) {
-      try { existing = JSON.parse(fs.readFileSync(configPath, 'utf-8')); }
-      catch { parseFailed = true; }
-      try { fs.copyFileSync(configPath, configPath + '.entroly-backup'); } catch {}
-    }
-    existing.mcpServers = { ...existing.mcpServers, ...mcpConfig.mcpServers };
-
-    fs.mkdirSync(configDir, { recursive: true });
-    fs.writeFileSync(configPath, JSON.stringify(existing, null, 2));
-    if (parseFailed) {
-      console.log(`${C.YELLOW || ''}! Existing config was unparseable; original kept at ${configPath}.entroly-backup${C.RESET}`);
-    }
-    console.log(`${C.GREEN}✓${C.RESET} Written MCP config to ${C.CYAN}${configPath}${C.RESET}`);
-  } else if (fs.existsSync(vscodeDir)) {
-    console.log(`${C.GREEN}✓${C.RESET} Detected: ${C.BOLD}VS Code${C.RESET}${isBun ? ` ${C.CYAN}(using bunx)${C.RESET}` : ''}`);
-    console.log(`  Add to your MCP settings:`);
-    console.log(`  ${C.CYAN}"entroly": { "command": "${runner}", "args": ${JSON.stringify(runnerArgs)} }${C.RESET}`);
+  if (targets.length === 0) {
+    console.log(`  No IDE detected in ${cwd}.`);
+    console.log(`  Configure a client explicitly:`);
+    console.log(`    ${C.CYAN}${runnerPrefix} ${pkgName} init --client claude${C.RESET}`);
+    console.log(`    ${C.CYAN}${runnerPrefix} ${pkgName} init --client cursor${C.RESET}`);
+    console.log(`    ${C.CYAN}${runnerPrefix} ${pkgName} init --client vscode${C.RESET}`);
+    console.log(`  Or run the MCP server directly:`);
+    console.log(`    ${C.CYAN}${runner} ${runnerArgs.join(' ')}${C.RESET}`);
   } else {
-    console.log(`  No IDE detected. To use Entroly as an MCP server, run:`);
-    console.log(`  ${C.CYAN}${runner} ${runnerArgs.join(' ')}${C.RESET}`);
+    for (const target of targets) {
+      console.log(`${C.GREEN}✓${C.RESET} Detected: ${C.BOLD}${target.name}${C.RESET}${isBun ? ` ${C.CYAN}(using bunx)${C.RESET}` : ''}`);
+      const outcome = mergeMcpConfigFile(target, serverSpec, dryRun);
+      if (dryRun) {
+        console.log(`  Would merge into ${C.CYAN}${target.configPath}${C.RESET}:`);
+        console.log(JSON.stringify(outcome, null, 2));
+      } else {
+        if (outcome.parseFailed) {
+          console.log(`${C.YELLOW || ''}! Existing config was unparseable; original kept at ${target.configPath}.entroly-backup${C.RESET}`);
+        }
+        console.log(`${C.GREEN}✓${C.RESET} Written MCP config to ${C.CYAN}${target.configPath}${C.RESET}`);
+      }
+    }
   }
 
   console.log();
   console.log(`  ${C.BOLD}Quick start:${C.RESET}`);
-  console.log(`    ${C.CYAN}${runnerPrefix} entroly-wasm optimize 8000 "fix the auth bug"${C.RESET}`);
-  console.log(`    ${C.CYAN}${runnerPrefix} entroly-wasm health${C.RESET}`);
-  console.log(`    ${C.CYAN}${runnerPrefix} entroly-wasm demo${C.RESET}`);
+  console.log(`    ${C.CYAN}${runnerPrefix} ${pkgName} optimize 8000 "fix the auth bug"${C.RESET}`);
+  console.log(`    ${C.CYAN}${runnerPrefix} ${pkgName} health${C.RESET}`);
+  console.log(`    ${C.CYAN}${runnerPrefix} ${pkgName} demo${C.RESET}`);
 }
 
 function cmdDemo() {
@@ -370,19 +490,19 @@ function cmdActivation(args) {
 }
 
 function cmdHelp() {
-  const { runnerPrefix } = detectRunner();
+  const { runnerPrefix, pkgName } = detectRunner();
   console.log(banner());
   console.log();
-  console.log(`  ${C.BOLD}Usage:${C.RESET} entroly-wasm [command] [options]`);
+  console.log(`  ${C.BOLD}Usage:${C.RESET} ${pkgName} [command] [options]`);
   console.log();
   console.log(`  ${C.BOLD}Commands:${C.RESET}`);
   console.log(`    ${C.CYAN}go${C.RESET}         ${C.BOLD}One command: detect IDE → index → start daemon${C.RESET} (default)`);
-  console.log(`    ${C.CYAN}serve${C.RESET}      Start MCP server (stdio JSON-RPC)`);
+  console.log(`    ${C.CYAN}serve${C.RESET}      Start MCP server (stdio JSON-RPC; supports --profile minimal|public|full)`);
   console.log(`    ${C.CYAN}optimize${C.RESET}   Generate optimized context (args: [budget] [query...])`);
   console.log(`    ${C.CYAN}health${C.RESET}     Analyze codebase health (grade A-F)`);
   console.log(`    ${C.CYAN}demo${C.RESET}       Before/after demo showing token savings`);
   console.log(`    ${C.CYAN}gateways${C.RESET}   Stream evolution events to Telegram/Discord/Slack`);
-  console.log(`    ${C.CYAN}init${C.RESET}       Auto-detect IDE and generate MCP config`);
+  console.log(`    ${C.CYAN}init${C.RESET}       Configure MCP client (--client auto|cursor|vscode|claude|windsurf --profile minimal|public|full)`);
   console.log(`    ${C.CYAN}stats${C.RESET}      Show session statistics`);
   console.log(`    ${C.CYAN}value${C.RESET}      Show evidence-classified context value`);
   console.log(`    ${C.CYAN}status${C.RESET}     Check environment status`);
@@ -391,10 +511,11 @@ function cmdHelp() {
   console.log(`    ${C.CYAN}clean${C.RESET}      Clear cached state`);
   console.log();
   console.log(`  ${C.BOLD}Examples:${C.RESET}`);
-  console.log(`    ${C.GRAY}${runnerPrefix} entroly-wasm${C.RESET}                              ${C.GRAY}# auto-detect + start${C.RESET}`);
-  console.log(`    ${C.GRAY}${runnerPrefix} entroly-wasm optimize 8000 "fix the auth bug"${C.RESET}`);
-  console.log(`    ${C.GRAY}${runnerPrefix} entroly-wasm health${C.RESET}`);
-  console.log(`    ${C.GRAY}${runnerPrefix} entroly-wasm gateways${C.RESET}`);
+  console.log(`    ${C.GRAY}${runnerPrefix} ${pkgName}${C.RESET}                              ${C.GRAY}# auto-detect + start${C.RESET}`);
+  console.log(`    ${C.GRAY}${runnerPrefix} ${pkgName} init --client vscode --profile minimal${C.RESET}`);
+  console.log(`    ${C.GRAY}${runnerPrefix} ${pkgName} optimize 8000 "fix the auth bug"${C.RESET}`);
+  console.log(`    ${C.GRAY}${runnerPrefix} ${pkgName} health${C.RESET}`);
+  console.log(`    ${C.GRAY}${runnerPrefix} ${pkgName} gateways${C.RESET}`);
 }
 
 // ── Main ──
@@ -402,12 +523,12 @@ const [,, cmd, ...args] = process.argv;
 
 switch (cmd) {
   case 'go': case undefined: cmdGo(); break;
-  case 'serve': case '--serve': case 'server': cmdServe(); break;
+  case 'serve': case '--serve': case 'server': cmdServe(args); break;
   case 'optimize': case 'opt': cmdOptimize(args); break;
   case 'health': cmdHealth(); break;
   case 'stats': cmdStats(); break;
   case 'value': cmdValue(args); break;
-  case 'init': cmdInit(); break;
+  case 'init': cmdInit(args); break;
   case 'demo': cmdDemo(); break;
   case 'gateways': case 'gateway': cmdGateways(); break;
   case 'clean': cmdClean(); break;

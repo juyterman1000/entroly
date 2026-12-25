@@ -150,6 +150,9 @@ def test_release_version_surfaces_match_package_version() -> None:
     npm_alias = _json(_read("entroly/npm-alias/package.json"))
     assert npm_alias["dependencies"]["entroly-wasm"] == __version__
 
+    npm_mcp = _json(_read("entroly/npm/package.json"))
+    assert npm_mcp["dependencies"]["entroly-wasm"] == __version__
+
     server_manifest = _json(_read("server.json"))
     assert server_manifest["version"] == __version__
     assert {pkg["version"] for pkg in server_manifest["packages"]} == {__version__}
