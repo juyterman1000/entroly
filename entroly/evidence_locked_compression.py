@@ -154,13 +154,34 @@ def compress_evidence_locked(
     content_type: str | None = None,
     context_radius: int = 2,
     min_savings: float = 0.08,
+    required_spans: tuple[tuple[int, int], ...] = (),
 ) -> CompressionResult:
     """Compress heavy text while preserving evidence anchors and receipts."""
+    mandatory = set()
+    fragments = []
+    if required_spans:
+        # Offsets refer to the exact UTF-8 input, including indentation and CRLF.
+        from bisect import bisect_right
+
+        raw = text.encode("utf-8")
+        ends = []
+        pos = 0
+        for line in text.splitlines(keepends=True):
+            pos += len(line.encode("utf-8"))
+            ends.append(pos)
+        for start, end in required_spans:
+            if type(start) is not int or type(end) is not int or not 0 <= start < end <= len(raw):
+                raise ValueError("invalid required span")
+            fragments.append(raw[start:end].decode("utf-8"))
+            mandatory.update(range(bisect_right(ends, start), bisect_right(ends, end - 1) + 1))
     original_tokens = estimate_tokens(text)
     if not text or original_tokens <= max(128, budget_tokens):
         return _unchanged(text, original_tokens, content_type or "short")
 
     ctype = content_type or detect_heavy_content_type(text)
+    if ctype == "json" and mandatory:
+        # A rendered JSON summary can alter escaping or omit a mandatory value.
+        return _unchanged(text, original_tokens, ctype)
     if ctype == "json":
         result = _compress_json(text, query=query, budget_tokens=budget_tokens)
     else:
@@ -170,8 +191,11 @@ def compress_evidence_locked(
             budget_tokens=budget_tokens,
             content_type=ctype,
             context_radius=context_radius,
+            mandatory=mandatory,
         )
 
+    if any(fragment not in result.compressed for fragment in fragments):
+        return _unchanged(text, original_tokens, ctype)
     if result.receipt.savings_ratio < min_savings or not result.compressed.strip():
         return _unchanged(text, original_tokens, ctype)
     return result
@@ -238,13 +262,16 @@ def _compress_lines(
     budget_tokens: int,
     content_type: str,
     context_radius: int,
+    mandatory: set[int] | None = None,
 ) -> CompressionResult:
     raw_lines = text.splitlines()
     query_terms = _query_terms(query)
     scored = [_score_line(i, line, query_terms, len(raw_lines)) for i, line in enumerate(raw_lines)]
 
-    keep: set[int] = set()
+    keep = set(mandatory or ())
     anchor_counts: Counter[str] = Counter()
+    if keep:
+        anchor_counts["mandatory"] = len(keep)
     # A path or id on most lines singles nothing out: every `pytest -v` line
     # names a file, so locking paths kept every line and saved nothing on the
     # most common CI output. Such lines still score; anchors and query terms
@@ -285,8 +312,10 @@ def _compress_lines(
     if not keep and scored:
         keep.update(range(min(3, len(scored))))
 
-    compressed, omitted = _render_kept_lines(raw_lines, keep)
+    compressed, omitted = _render_kept_lines(raw_lines, keep, mandatory)
     original_tokens = estimate_tokens(text)
+    if mandatory and len(omitted) > _MAX_RECEIPT_SPANS:
+        return _unchanged(text, original_tokens, content_type)
     compressed_tokens = estimate_tokens(compressed)
     receipt = CompressionReceipt(
         original_tokens=original_tokens,
@@ -331,7 +360,9 @@ def _score_line(index: int, line: str, query_terms: set[str], total_lines: int) 
     return _LineScore(index, stripped, tokens, score, reasons)
 
 
-def _render_kept_lines(lines: list[str], keep: set[int]) -> tuple[str, list[OmittedSpan]]:
+def _render_kept_lines(
+    lines: list[str], keep: set[int], mandatory: set[int] | None = None,
+) -> tuple[str, list[OmittedSpan]]:
     output: list[str] = []
     omitted: list[OmittedSpan] = []
     sorted_keep = sorted(keep)
@@ -343,7 +374,7 @@ def _render_kept_lines(lines: list[str], keep: set[int]) -> tuple[str, list[Omit
             count = end - start + 1
             output.append(f"  ... ({count} lines omitted; recoverable span {start + 1}-{end + 1})")
             omitted.append(OmittedSpan(start + 1, end + 1, count, "budget"))
-        output.append(lines[idx].strip())
+        output.append(lines[idx] if mandatory and idx in mandatory else lines[idx].strip())
         prev = idx
     if lines and prev < len(lines) - 1:
         start = prev + 1

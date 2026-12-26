@@ -25,6 +25,17 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/verify-completion.mjs\"",
+            "timeout": 15
+          }
+        ]
+      }
     ]
   }
 }

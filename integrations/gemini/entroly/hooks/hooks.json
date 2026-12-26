@@ -14,6 +14,18 @@
           }
         ]
       }
+    ],
+    "AfterAgent": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${extensionPath}/hooks/verify-completion.mjs\"",
+            "timeout": 15000,
+            "name": "entroly-verify-completion"
+          }
+        ]
+      }
     ]
   }
 }

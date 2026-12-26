@@ -49,7 +49,13 @@ class HandoffAcceptanceGate:
     """
 
     def __init__(
-        self, *, checks, verifier: Callable, verifier_id: str, required_capabilities=()
+        self,
+        *,
+        checks,
+        verifier: Callable,
+        verifier_id: str,
+        required_capabilities=(),
+        current: Callable[[], bool] | None = None,
     ):
         if (
             not isinstance(checks, (tuple, list))
@@ -57,6 +63,7 @@ class HandoffAcceptanceGate:
             or any(type(c) is not str or not c.strip() or len(c) > 512 for c in checks)
             or len(set(checks)) != len(checks)
             or not callable(verifier)
+            or (current is not None and not callable(current))
             or type(verifier_id) is not str
             or not verifier_id.strip()
         ):
@@ -67,6 +74,7 @@ class HandoffAcceptanceGate:
         self.checks = tuple(checks)
         self.required_capabilities = frozenset(caps)
         self.verifier = verifier
+        self._current = current
         self.contract_sha256 = stable_hash([self.checks, verifier_id, sorted(caps)])
 
     def verify(
@@ -126,8 +134,13 @@ class HandoffAcceptanceGate:
             return decision(False, "unverifiable_host_evidence")
 
     def is_current(self, decision: HandoffDecision, files: Mapping[str, str]) -> bool:
-        return bool(
-            decision.accepted
-            and decision.contract_sha256 == self.contract_sha256
-            and decision.artifact_sha256 == stable_hash(dict(files))
-        )
+        """Check bindings only. A live API still requires a fresh verify call."""
+        try:
+            return bool(
+                decision.accepted
+                and decision.contract_sha256 == self.contract_sha256
+                and decision.artifact_sha256 == stable_hash(dict(files))
+                and (self._current is None or self._current() is True)
+            )
+        except Exception:
+            return False

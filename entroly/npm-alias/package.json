@@ -20,6 +20,7 @@
     ".codex-plugin/plugin.json",
     ".mcp.json",
     "hooks/hooks.json",
+    "hooks/verify-completion.mjs",
     "scripts/entroly-plugin-launch.mjs",
     "scripts/entroly-read-guard.mjs",
     "skills/entroly-evidence-operations",

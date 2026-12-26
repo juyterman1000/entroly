@@ -16,8 +16,8 @@ finite/piecewise-complete contract schemas are supported:
   `forbidden_shortcuts`, `illegal_events`), plus optional WSGI
   `GET /step?state=..&event=..` probes.
 
-Other business rules, browser automation and remote requirement connectors are
-outside this preview.
+Other business rules require a separate oracle. See [cross-agent review and release](reliability-release.md)
+for optional host-side tracker readers and web, mobile, API and database checks.
 
 ## Try it locally
 

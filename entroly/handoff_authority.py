@@ -627,8 +627,8 @@ def accept_handoff(
         raise AuthorityRefused("wrong-subject", "assertion names a different successor than the offer")
     if (
         require_matching_workspace
-        and offer.get("workspace_commitment") is not None
-        and offer.get("workspace_commitment") != workspace_commitment
+        and (not isinstance(workspace_commitment, str) or not workspace_commitment.strip()
+             or offer.get("workspace_commitment") != workspace_commitment)
     ):
         raise AuthorityRefused(
             "stale-workspace",
@@ -661,9 +661,6 @@ def accept_handoff(
             "reasons": (decision or {}).get("reasons", ["not-assessed"]),
             "changed_count": (decision or {}).get("changed_count", 0),
         })
-    if prior_acceptance is not None:
-        # The epoch is historical. Applicability is a decision about this call's state.
-        return {"outcome": "already-accepted", "epoch": _epoch_summary(prior_acceptance), "evidence": evidence}
     acceptance_summary: dict[str, Any] | None = None
     if acceptance_gate is not None:
         from .handoff_acceptance_gate import HandoffAcceptanceGate
@@ -696,6 +693,18 @@ def accept_handoff(
             "artifact_sha256": gate_dec.artifact_sha256,
             "contract_sha256": gate_dec.contract_sha256,
         }
+    if prior_acceptance is not None:
+        # A retry cannot silently drop a required gate or reuse an earlier approval
+        # for different files. Preserve the historical epoch on every retry.
+        if prior_acceptance.get("acceptance_contract_sha256") is not None:
+            if (acceptance_summary is None
+                    or acceptance_summary["contract_sha256"] != prior_acceptance["acceptance_contract_sha256"]
+                    or acceptance_summary["artifact_sha256"] != prior_acceptance.get("acceptance_artifact_sha256")):
+                raise AuthorityRefused("acceptance-check-failed", "acceptance bindings changed")
+        retried = {"outcome": "already-accepted", "epoch": _epoch_summary(prior_acceptance), "evidence": evidence}
+        if acceptance_summary is not None:
+            retried["acceptance"] = acceptance_summary
+        return retried
     record = {
         "schema": EPOCH_SCHEMA,
         "workstream": offer["workstream"],
