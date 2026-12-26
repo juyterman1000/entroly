@@ -557,3 +557,38 @@ def test_evidence_run_exits_with_the_verifications_own_code(tmp_path: Path, monk
     assert code == 4 and run["verdict"] == "failed"
     code, check = _cli(capsys, "--project", str(repo), "evidence", "check", "--record", run["record_id"])
     assert code == 0 and check["decision"] == "reuse"  # the failure still applies
+
+
+def test_signed_retry_rechecks_current_requirements_without_a_second_epoch(world: World) -> None:
+    from entroly.independent_verification import VerificationConfig, VerificationSession
+
+    artifact = world.repo / "rate.json"
+    artifact.write_text('{"US":[[0,399],[5000,0]]}', encoding="utf-8")
+    contract = world.repo.parent / "contract.json"
+    approved = {"schema": "shipping.v1", "revision": 1, "approved": True,
+                "rules": [{"id": "R7", "region": "US", "free_from": 5000, "fee": 399}]}
+    contract.write_text(json.dumps(approved), encoding="utf-8")
+    session = VerificationSession(world.repo, VerificationConfig(contract, artifact))
+    session.run("begin_task")
+    session.run("handoff")
+    receipt = session.run("verify")
+    gate = session.acceptance_gate(receipt["receipt_id"])
+    assertion = world.assertion()
+
+    def deliver():
+        return accept_handoff(
+            world.store.repo_dir, repo_id=world.store.repo_id, handoff_ref=world.ref,
+            assertion=assertion, trust=world.trust, workspace_commitment=WORKSPACE_COMMITMENT,
+            acceptance_gate=gate, candidate_files={artifact.name: artifact.read_text(encoding="utf-8")},
+            require_matching_workspace=True,
+        )
+
+    assert deliver()["outcome"] == "accepted"
+    assert deliver()["outcome"] == "already-accepted"
+    assert _refusal(world, assertion).code == "acceptance-check-failed"
+    approved["revision"] = 2
+    contract.write_text(json.dumps(approved), encoding="utf-8")
+    with pytest.raises(AuthorityRefused) as refusal:
+        deliver()
+    assert refusal.value.code == "acceptance-check-failed"
+    assert len(world.history()) == 1

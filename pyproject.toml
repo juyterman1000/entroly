@@ -162,6 +162,8 @@ core-metadata-version = "2.4"
 core-metadata-version = "2.4"
 only-include = [
     "entroly",
+    "examples/__init__.py",
+    "examples/reliability_host.py",
     "tests",
     "docs/assets/logo.png",
     "PYPI_README.md",
