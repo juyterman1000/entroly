@@ -164,4 +164,5 @@ export function createEdgeEngineAsync(wasmSource: AsyncWasmSource): Promise<Edge
 `;
 
 fs.writeFileSync(path.join(root, 'js', 'edge.d.ts'), dts, 'utf8');
-console.log(`Generated zero-fs edge glue (js/edge.js, js/edge.mjs, js/edge.d.ts) for entroly-wasm@${pkgJson.version}`);
+// Keep stdout machine-readable when prepack runs under npm pack --json.
+console.error(`Generated zero-fs edge glue (js/edge.js, js/edge.mjs, js/edge.d.ts) for entroly-wasm@${pkgJson.version}`);

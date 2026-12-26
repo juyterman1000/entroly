@@ -302,6 +302,19 @@ def test_root_github_action_schema_and_fail_closed_runner(tmp_path: Path) -> Non
     try:
         os.environ.update(base_env)
         rc, receipt = gate.run_gate(base_env)
+        # Work Graph records require Rust, even when the command itself passes.
+        # Only an absent core is expected here. A broken installation must fail the test.
+        if importlib.util.find_spec("entroly_core") is None:
+            assert rc != 0, receipt
+            assert receipt["verdict"] == "fail"
+            assert "requires the native entroly_core extension" in receipt["error"]
+            assert receipt["record_id"] == receipt["record_digest"] == ""
+            assert receipt["trace_complete"] is False
+            assert Path(receipt["receipt_path"]).is_file()
+            assert gate.main() == rc
+            assert "verdict=fail" in gh_output.read_text(encoding="utf-8").splitlines()
+            return
+
         assert rc == 0, receipt
         assert receipt["verdict"] == "pass"
         assert receipt["record_id"].startswith("evidence:")
