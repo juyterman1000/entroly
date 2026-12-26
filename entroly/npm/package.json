@@ -18,6 +18,9 @@
   "scripts": {
     "test": "node --test launcher.test.js"
   },
+  "dependencies": {
+    "entroly-wasm": "1.0.94"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/juyterman1000/entroly.git"

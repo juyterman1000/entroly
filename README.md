@@ -212,7 +212,7 @@ only optional workspace, offline, provider, and proxy settings.
 | Your situation | Do this | What it gets you |
 |---|---|---|
 | 🟢 **"I control my app's API base URL."** *(pip / Python user)* | `pip install -U entroly && entroly go` | Starts the local proxy and dashboard; point your app at the displayed URL and check observed requests with `entroly value --json` |
-| **"I use Node, not Python."** *(npm user)* | `npm install -g entroly && entroly init` | Node/WASM CLI and local MCP path; use Python for the full proxy and SDK path |
+| **"I use Node, not Python."** *(npm user)* | `npm install -g entroly && entroly init` | Node/WASM CLI, dual ESM/CJS + `./edge` WebAssembly SDK, and local MCP setup (`--client`, `--profile minimal`); use Python for the full proxy path |
 | **"I want one binary, no runtime."** *(Rust user)* | `cargo build --release --bin entroly-rs --features proxy` (from `entroly-core/`) | A single native program with no dependencies |
 | **"I use Claude Code, Codex, Gemini CLI, or VS Code agent plugins."** *(plugin user)* | Install the Entroly plugin/extension for that host, submit one prompt, then run `entroly activation status --json` | A trusted prompt hook performs bounded local selection before planning; a receipt proves the hook ran |
 | **"I use Cursor with third-party configs enabled."** | `entroly activation install --host cursor --project .` | Merges a reversible Claude-compatible prompt hook; native Cursor MCP remains advisory |
@@ -220,6 +220,7 @@ only optional workspace, offline, provider, and proxy settings.
 | **"I use another MCP host."** | `entroly attach create --client claude --project . --ttl 4h --install` or the client-specific command in the compatibility matrix | Scoped Entroly tools and receipts; the model can still skip MCP unless the host has a verified lifecycle hook |
 | **"I'm building my own app in Python."** *(SDK user)* | `from entroly import compress, compress_messages, optimize` | Call it straight from your code, anywhere you assemble a prompt |
 | **"I have an API key and my own app."** *(proxy user)* | `entroly proxy` → point `ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL` / `GOOGLE_GEMINI_BASE_URL` at `localhost:9377` | Requests sent through the proxy are eligible for optimization; inspect receipts and provider-observed usage after a real request |
+| **"I want fail-closed verification in GitHub Actions."** *(CI user)* | `uses: juyterman1000/entroly@main` with `with: { verify-command: "pytest -q" }` | Runs `entroly verify-claims` and input-traced `entroly-work evidence run`, emitting content-addressed receipts to your workflow summary |
 
 Cursor MCP users can also use this one-click install link (no marketplace
 account required): [Add Entroly to Cursor](cursor://anysphere.cursor-deeplink/mcp/install?name=entroly&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImVudHJvbHktbWNwQDEuMC45NCIsInNlcnZlIl0sImVudiI6eyJFTlRST0xZX05PX0RPQ0tFUiI6IjEiLCJFTlRST0xZX01DUF9QQVNTSVZFIjoiMSIsIkVOVFJPTFlfTUNQX1BST0ZJTEUiOiJwdWJsaWMiLCJFTlRST0xZX01BWF9GSUxFUyI6IjIwMCJ9fQ).

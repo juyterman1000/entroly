@@ -19,6 +19,24 @@ def _add_core_commands(subparsers) -> None:
         "--yes", "-y", action="store_true",
         help="Non-interactive mode; accept defaults (no-op today; reserved for future prompts)",
     )
+    init_parser.add_argument(
+        "--client",
+        choices=["auto", "cursor", "vscode", "windsurf", "claude", "codex"],
+        default="auto",
+        help="Target an explicit AI client instead of auto-detecting project directories",
+    )
+    init_parser.add_argument(
+        "--profile",
+        choices=["full", "public", "minimal"],
+        default=None,
+        help="MCP tool profile (minimal: 7 core tools, public: 22 marketplace tools, full: all tools)",
+    )
+    init_parser.add_argument(
+        "--json",
+        dest="json_output",
+        action="store_true",
+        help="Emit machine-readable setup and self-check summary as JSON",
+    )
 
     # entroly serve
     serve_parser = subparsers.add_parser(
@@ -28,6 +46,12 @@ def _add_core_commands(subparsers) -> None:
     serve_parser.add_argument(
         "--debug", action="store_true",
         help="Enable debug-level logging (all subsystem details to stderr)",
+    )
+    serve_parser.add_argument(
+        "--profile",
+        choices=["full", "public", "minimal"],
+        default=None,
+        help="MCP tool profile (minimal: 7 core tools, public: 22 marketplace tools, full: all tools)",
     )
 
     # entroly attach

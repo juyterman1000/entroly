@@ -1,0 +1,102 @@
+name: "Entroly Context & Verification Gate"
+description: "Run fail-closed, input-traced verification and local Context Assurance checks with auditable receipts (zero LLM calls)."
+author: "entroly"
+
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  verify-command:
+    description: "Optional test or verification command to execute under input-traced 'entroly-work evidence run' (for example, 'pytest -q')."
+    required: false
+    default: ""
+  check-name:
+    description: "Label recorded on the verification evidence artifact."
+    required: false
+    default: "ci-verification"
+  working-directory:
+    description: "Repository directory to inspect and verify."
+    required: false
+    default: "."
+  self-check:
+    description: "Run 'entroly verify-claims' local Context Assurance self-check before the command."
+    required: false
+    default: "true"
+  timeout-seconds:
+    description: "Optional timeout in seconds for verify-command."
+    required: false
+    default: ""
+  python-version:
+    description: "Python version used to run Entroly when setup-python is enabled."
+    required: false
+    default: "3.12"
+  setup-python:
+    description: "Set up Python via actions/setup-python@v5 (set 'false' if your workflow already configured Python)."
+    required: false
+    default: "true"
+  entroly-version:
+    description: "Optional PyPI version pin (defaults to installing from the checked-out action revision so tags/SHAs stay exact)."
+    required: false
+    default: ""
+
+outputs:
+  verdict:
+    description: "Gate verdict: 'pass' or 'fail'."
+    value: ${{ steps.gate.outputs.verdict }}
+  exit-code:
+    description: "Process exit code recorded by the verification gate."
+    value: ${{ steps.gate.outputs.exit-code }}
+  self-check:
+    description: "Outcome of 'entroly verify-claims': 'pass', 'fail', or 'skipped'."
+    value: ${{ steps.gate.outputs.self-check }}
+  record-id:
+    description: "Content-addressed verification evidence record ID (evidence:<id>)."
+    value: ${{ steps.gate.outputs.record-id }}
+  record-digest:
+    description: "Canonical SHA-256 digest of the recorded verification evidence."
+    value: ${{ steps.gate.outputs.record-digest }}
+  trace-complete:
+    description: "'true' when input file tracing completed without untraced escapes."
+    value: ${{ steps.gate.outputs.trace-complete }}
+  receipt-path:
+    description: "Filesystem path to the JSON receipt emitted by this gate."
+    value: ${{ steps.gate.outputs.receipt-path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      if: ${{ inputs.setup-python == 'true' }}
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install Entroly
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_ENTROLY_VERSION: ${{ inputs.entroly-version }}
+      run: |
+        set -euo pipefail
+        python -m pip install --upgrade pip
+        if [ -n "${INPUT_ENTROLY_VERSION}" ]; then
+          python -m pip install "entroly==${INPUT_ENTROLY_VERSION}"
+        elif [ -f "${ACTION_PATH}/pyproject.toml" ]; then
+          python -m pip install "${ACTION_PATH}"
+        else
+          python -m pip install --upgrade entroly
+        fi
+
+    - name: Run Entroly verification gate
+      id: gate
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_VERIFY_COMMAND: ${{ inputs.verify-command }}
+        INPUT_CHECK_NAME: ${{ inputs.check-name }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        INPUT_SELF_CHECK: ${{ inputs.self-check }}
+        INPUT_TIMEOUT_SECONDS: ${{ inputs.timeout-seconds }}
+      run: |
+        python "${ACTION_PATH}/scripts/github_action_gate.py"
