@@ -9,6 +9,16 @@ short `entroly` binary that delegates to `entroly-wasm`. It is also the portable
 Codex plugin package: the hook, MCP manifest, launcher, and skill ship together
 with that local runtime dependency.
 
+## Choose your path
+
+| Goal | Command |
+|---|---|
+| **One-command IDE / MCP setup** (`cursor`, `vscode`, `claude`, `windsurf`, `codex`) | `npx -y entroly init --client auto --profile minimal` |
+| **Node / TypeScript SDK** (ESM & CommonJS) | `npm install entroly` → `import { EntrolyEngine, createContextReceipt } from "entroly"` |
+| **Cloudflare Workers / Edge / Browser WASM** (zero Node `fs`) | `import { createEdgeEngine } from "entroly/edge"` |
+| **Zero-install MCP server** | `npx -y entroly-mcp serve` |
+| **Full Python CLI, SDK & Proxy** | `pip install -U entroly` |
+
 ## Codex plugin
 
 ```console
@@ -66,7 +76,40 @@ entroly value
 runtime. npm/MCP/local reductions report tokens with `$0` claimed unless a
 provider-bound path is explicitly observed.
 
+## SDK usage (ESM, CommonJS, and Edge / Workers)
+
+```ts
+// Node.js / Bun / TypeScript (ESM or CommonJS)
+import { EntrolyEngine, createContextReceipt } from "entroly";
+
+const engine = new EntrolyEngine();
+engine.ingest("export function verifyToken(t: string) { return t.length >= 32; }", "src/auth.ts", 0, false);
+engine.advance_turn();
+const bundle = engine.optimize(4000, "verify auth token");
+```
+
+```ts
+// Cloudflare Workers / Vercel Edge / Browser (zero Node fs/path builtins)
+import wasmModule from "entroly-wasm/pkg/entroly_wasm_bg.wasm";
+import { createEdgeEngine } from "entroly/edge";
+
+const edge = createEdgeEngine(wasmModule);
+const selected = edge.qccrSelect(
+  [{ source: "auth.ts", content: "export function verifyToken(t) { return t.length >= 32; }" }],
+  "verify auth token",
+  512,
+);
+```
+
 ## MCP setup
+
+Auto-configure Cursor, VS Code (`.vscode/mcp.json` `"servers"` schema), Claude Code (`.mcp.json`), or Windsurf:
+
+```bash
+npx -y entroly init
+# Or target an explicit client and the compact 7-tool minimal profile:
+npx -y entroly init --client vscode --profile minimal
+```
 
 For Node.js MCP clients that accept JSON config:
 

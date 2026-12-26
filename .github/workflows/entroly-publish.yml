@@ -400,7 +400,7 @@ jobs:
           npm publish --access public
 
   publish-npm-mcp:
-    needs: [release-metadata, build-and-push, quality-gate]
+    needs: [release-metadata, build-and-push, quality-gate, publish-npm]
     if: needs.release-metadata.outputs.should_publish == 'true'
     permissions:
       # npm exchanges the workflow identity for a short-lived publish token.
@@ -424,7 +424,7 @@ jobs:
       - name: Update package.json version
         working-directory: entroly/npm
         run: |
-          node -e "const p=require('./package.json'); p.version=process.env.RELEASE_VERSION; require('fs').writeFileSync('package.json', JSON.stringify(p, null, 2)+'\n')"
+          node -e "const p=require('./package.json'); p.version=process.env.RELEASE_VERSION; p.dependencies=p.dependencies||{}; p.dependencies['entroly-wasm']=process.env.RELEASE_VERSION; require('fs').writeFileSync('package.json', JSON.stringify(p, null, 2)+'\n')"
 
       - name: Publish entroly-mcp to npm
         working-directory: entroly/npm

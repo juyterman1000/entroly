@@ -27,12 +27,27 @@ const { acknowledge: acknowledgeRecovery, arm: armRecovery, requireAcknowledged 
 const path = require('path');
 const fs = require('fs');
 
+const PUBLIC_PROFILES = new Set(['public', 'marketplace', 'core']);
+const MINIMAL_PROFILES = new Set(['minimal', 'starter', 'compact']);
+
+const MINIMAL_TOOLS = new Set([
+  'optimize_context', 'recall_relevant', 'remember_fragment',
+  'explain_context', 'verify_response', 'work_state', 'work_handoff',
+]);
+
 const PUBLIC_TOOLS = new Set([
   'checkpoint_state', 'get_stats', 'optimize_context', 'recall_relevant',
   'remember_fragment', 'resume_state', 'verify_response',
   'work_capabilities', 'work_state', 'work_claim', 'work_resume', 'work_acknowledge_recovery',
   'work_handoff', 'work_pending_handoffs', 'work_record_review', 'work_reviews',
 ]);
+
+function resolveMcpProfile(raw = process.env.ENTROLY_MCP_PROFILE) {
+  const normalized = String(raw || 'full').trim().toLowerCase();
+  if (MINIMAL_PROFILES.has(normalized)) return 'minimal';
+  if (PUBLIC_PROFILES.has(normalized)) return 'public';
+  return 'full';
+}
 
 function resolveProjectDirectory(root, candidate = '.') {
   try {
@@ -235,8 +250,10 @@ class EntrolyMCPServer {
       // ── Hallucination Detection Tool ──
       { name: 'verify_response', description: 'Verify an AI-generated response for hallucination. Computes entity coverage gap, hedging curvature, and entropy consistency. Returns fused_risk [0.0=safe, 1.0=hallucinated], verdict (pass/warn/flag), and flagged claims. All local — zero LLM calls.', inputSchema: { type: 'object', properties: { response: { type: 'string', description: 'The AI-generated text to verify' }, context: { type: 'string', description: 'Source context provided to the AI', default: '' }, prompt: { type: 'string', description: 'Original user prompt', default: '' } }, required: ['response'] } },
     ];
-    return process.env.ENTROLY_MCP_PROFILE === 'public'
-      ? all.filter((tool) => PUBLIC_TOOLS.has(tool.name)) : all;
+    const profile = resolveMcpProfile();
+    if (profile === 'minimal') return all.filter((tool) => MINIMAL_TOOLS.has(tool.name));
+    if (profile === 'public') return all.filter((tool) => PUBLIC_TOOLS.has(tool.name));
+    return all;
   }
 
   // ── Tool Handlers (36 tools) ──
@@ -795,4 +812,11 @@ if (require.main === module) {
   server.run();
 }
 
-module.exports = { EntrolyMCPServer, resolveProjectDirectory, resolveProjectOutput };
+module.exports = {
+  EntrolyMCPServer,
+  PUBLIC_TOOLS,
+  MINIMAL_TOOLS,
+  resolveMcpProfile,
+  resolveProjectDirectory,
+  resolveProjectOutput,
+};

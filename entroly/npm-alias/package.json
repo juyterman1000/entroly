@@ -3,7 +3,30 @@
   "version": "1.0.94",
   "description": "Node/WASM Context Assurance for AI agents: reduce avoidable token usage with local evidence selection, receipts, exact recovery, and verification.",
   "main": "index.js",
+  "module": "index.mjs",
   "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs",
+      "require": "./index.js",
+      "default": "./index.js"
+    },
+    "./edge": {
+      "types": "./edge.d.ts",
+      "import": "./edge.mjs",
+      "require": "./edge.js",
+      "default": "./edge.mjs"
+    },
+    "./adapters": "./adapters.js",
+    "./package.json": "./package.json",
+    "./plugin.json": "./plugin.json",
+    "./mcp.json": "./mcp.json",
+    "./.mcp.json": "./.mcp.json",
+    "./.codex-plugin/plugin.json": "./.codex-plugin/plugin.json",
+    "./hooks/hooks.json": "./hooks/hooks.json",
+    "./scripts/*": "./scripts/*"
+  },
   "bin": {
     "entroly": "./bin/entroly.js"
   },
@@ -11,7 +34,11 @@
     "LICENSE",
     "NOTICE",
     "index.js",
+    "index.mjs",
     "index.d.ts",
+    "edge.js",
+    "edge.mjs",
+    "edge.d.ts",
     "adapters.js",
     "bin/entroly.js",
     "README.md",

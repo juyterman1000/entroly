@@ -80,8 +80,6 @@ JSON_TOP_LEVEL_VERSION_SURFACES = {
     "packaging/mcpb/manifest.json",
     "codemeta.json",
     "entroly-wasm/package.json",
-    "entroly/npm-alias/package.json",
-    "entroly/npm/package.json",
     "integrations/openclaw/package.json",
 }
 
@@ -331,7 +329,7 @@ def _transform_surface(surface: str, text: str, target: str) -> str:
             updated = _replace_native_dependency_minimums(updated, target, surface)
         return updated
 
-    if surface == "entroly/npm-alias/package.json":
+    if surface in {"entroly/npm-alias/package.json", "entroly/npm/package.json"}:
         return _replace_npm_alias_versions(text, target, surface)
 
     if surface in JSON_TOP_LEVEL_VERSION_SURFACES:
