@@ -60,6 +60,17 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/verify-completion.mjs\"",
+            "timeout": 15
+          }
+        ]
+      }
     ]
   }
 }

@@ -21,7 +21,10 @@ import threading
 import uuid
 from functools import wraps
 from pathlib import Path
-from typing import Annotated, Any, Callable
+from typing import TYPE_CHECKING, Annotated, Any, Callable
+
+if TYPE_CHECKING:
+    from .independent_verification import VerificationConfig
 
 from pydantic import Field, StrictInt, StrictStr
 
@@ -814,6 +817,7 @@ def _apply_mcp_access_policy(
 def create_mcp_server(
     engine: EntrolyEngine | None = None,
     *,
+    verification: VerificationConfig | None = None,
     allowed_tools: set[str] | None = None,
     authorize_tool: Callable[[str], None] | None = None,
 ):
@@ -831,6 +835,19 @@ def create_mcp_server(
         logger.error(str(exc))
         raise
     profile = _mcp_profile_name()
+    enable_verification = verification is not None and (
+        allowed_tools is None or "verify_handoff" in allowed_tools
+    )
+    if enable_verification:
+        from .independent_verification import VerificationConfig, register_verification
+        from .server_source_root import source_root_is_configured_but_unusable
+
+        if not isinstance(verification, VerificationConfig):
+            raise TypeError("verification requires trusted VerificationConfig")
+        if (os.environ.get("ENTROLY_MCP_TRANSPORT", "stdio") != "stdio"
+                or "--sse" in sys.argv or source_root_is_configured_but_unusable()):
+            raise ValueError("verification requires private stdio and a valid project root")
+
 
     instructions = (
         _PUBLIC_MCP_INSTRUCTIONS if profile == "public" else _FULL_MCP_INSTRUCTIONS
@@ -5050,12 +5067,18 @@ def create_mcp_server(
             "report": learning_report(patterns, corrections),
         })
 
+    if enable_verification:
+        # A fresh verification session belongs to this server, never the shared engine.
+        register_verification(mcp, _project_root, verification)
+
     effective_allowed_tools = allowed_tools
     profile_limited = False
     if effective_allowed_tools is None:
         if profile == "public":
             _prepare_public_mcp_surface(mcp)
         effective_allowed_tools = _mcp_profile_allowed_tools(profile)
+        if enable_verification and effective_allowed_tools is not None:
+            effective_allowed_tools.add("verify_handoff")
         if _preview is not None and effective_allowed_tools is not None:
             effective_allowed_tools.add("closed_rsi_status")
         profile_limited = effective_allowed_tools is not None
@@ -5463,6 +5486,22 @@ def _watch_signals(stop) -> tuple | None:
     return reader, writer
 
 
+def _verification_from_env():
+    """Private process startup only. An incomplete configuration must be visible."""
+    contract = os.environ.get("ENTROLY_VERIFICATION_CONTRACT")
+    artifact = os.environ.get("ENTROLY_VERIFICATION_ARTIFACT")
+    source = os.environ.get("ENTROLY_VERIFICATION_EVIDENCE")
+    if source is not None and not source.strip():
+        raise ValueError("empty verification evidence path")
+    if contract is None and artifact is None and source is None:
+        return None
+    if not (contract and contract.strip() and artifact and artifact.strip()):
+        raise ValueError("configure both verification contract and artifact")
+    from .independent_verification import VerificationConfig
+
+    return VerificationConfig(Path(contract), Path(artifact), evidence_source=Path(source) if source else None)
+
+
 def main():
     """Entry point for the entroly MCP server.
 
@@ -5525,7 +5564,8 @@ def main():
             pass  # unavailable on this platform, or not the main thread
     shutdown["signal_watch"] = _watch_signals(_stop_now)
 
-    mcp, engine = create_mcp_server()
+    config = _verification_from_env()
+    mcp, engine = create_mcp_server() if config is None else create_mcp_server(verification=config)
     shutdown["engine"] = engine
     atexit.register(_shutdown_handler)
 
