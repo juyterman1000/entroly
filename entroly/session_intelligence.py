@@ -26,7 +26,11 @@ _DECISION_RE = re.compile(
 _PATH_RE = re.compile(r"(?<![A-Za-z0-9_])(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+")
 _TAINT_ENTITY_RE = re.compile(
     r"(?<![A-Za-z0-9_./:-])"
-    r"(?:[A-Za-z_][A-Za-z0-9_]*(?:[./:-][A-Za-z0-9_.:-]+)+|"
+    # Separate slash-delimited segments from punctuation inside a segment.
+    # Repeating overlapping [./:-] and [A-Za-z0-9_.:-] groups allowed an
+    # exponential number of partitions on a rejected punctuation-heavy token.
+    r"(?:[A-Za-z_][A-Za-z0-9_]*[./:-][A-Za-z0-9_.:-]+"
+    r"(?:/[A-Za-z0-9_.:-]+)*|"
     r"[A-Za-z_][A-Za-z0-9_]{4,}|"
     r"[A-Z][A-Za-z0-9_]{2,})"
     r"(?![A-Za-z0-9_/:-])"

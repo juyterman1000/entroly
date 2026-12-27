@@ -1,5 +1,8 @@
 name: Code Intelligence Optional Extra
 
+permissions:
+  contents: read
+
 on:
   pull_request:
     branches: [main]

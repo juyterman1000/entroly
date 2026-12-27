@@ -1666,7 +1666,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         try:
             self._dispatch_get()
         except Exception as exc:  # noqa: BLE001 - a failed panel must still reply
-            logger.warning("dashboard GET %s failed: %s", self.path, exc)
+            logger.warning("dashboard GET %s failed: %s", repr(self.path[:1024]), repr(str(exc)[:1024]))
             if not self._response_started:
                 self._send_json(500, {
                     "error": f"{type(exc).__name__}: {exc}",

@@ -1190,7 +1190,7 @@ class EntrolyDaemon:
         if path:
             resolved = str(Path(path).resolve())
             if resolved not in registered:
-                logger.warning("Rejected reindex request for unregistered repo: %s", path)
+                logger.warning("Rejected reindex request for unregistered repo: %s", repr(path[:1024]))
                 return False
             targets = [registered[resolved]]
         else:

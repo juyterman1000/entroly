@@ -18,6 +18,7 @@ import urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -175,7 +176,21 @@ class _BadgeParser(HTMLParser):
             self._href = values.get("href")
         elif tag == "img":
             source = values.get("src") or ""
-            if "img.shields.io" in source or "lobehub.com/badge/" in source:
+            try:
+                parsed = urlsplit(source)
+                trusted = (
+                    parsed.scheme == "https"
+                    and parsed.username is None
+                    and parsed.password is None
+                    and parsed.port in (None, 443)
+                    and (
+                        parsed.hostname == "img.shields.io"
+                        or (parsed.hostname == "lobehub.com" and parsed.path.startswith("/badge/"))
+                    )
+                )
+            except ValueError:
+                trusted = False
+            if trusted:
                 self.badges[values.get("alt") or source] = self._href
 
     def handle_endtag(self, tag: str) -> None:
