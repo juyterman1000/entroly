@@ -12,12 +12,14 @@ import asyncio
 import collections
 import copy
 import hashlib
+import hmac
 import ipaddress
 import json
 import logging
 import math
 import os
 import re
+import secrets
 import sys
 import threading
 import time
@@ -945,6 +947,10 @@ class PromptCompilerProxy:
         self.engine = engine
         self.config = config or ProxyConfig()
         self._client: httpx.AsyncClient | None = None
+        # Client trajectory namespaces live only for this proxy instance.
+        # A process-local HMAC avoids a reusable digest of provider credentials;
+        # it is an internal namespace, never a password verifier or auth token.
+        self._client_namespace_secret = secrets.token_bytes(32)
 
         # ── System 1 ↔ System 2 coupling (opt-in via ENTROLY_VAULT_COUPLING=1) ──
         # When enabled, the proxy reads verified beliefs from the vault on each
@@ -1463,6 +1469,12 @@ class PromptCompilerProxy:
                 self._escalation_mode,
                 len(self._escalation_ladder),
             )
+
+    def _client_namespace(self, credential: str) -> str:
+        """Return a stable in-memory namespace without retaining a credential."""
+        if not credential:
+            return "_default"
+        return hmac.digest(self._client_namespace_secret, credential.encode("utf-8"), "sha256").hex()
 
     def proof_runtime(self):
         """Lazily create the local, provider-neutral proof-guided state store."""
@@ -2818,7 +2830,7 @@ class PromptCompilerProxy:
         auth_raw = (headers.get("authorization", "")
                     or headers.get("x-api-key", "")
                     or headers.get("x-goog-api-key", ""))
-        client_key = hashlib.sha256(auth_raw.encode()).hexdigest()[:12] if auth_raw else "_default"
+        client_key = self._client_namespace(auth_raw)
 
         if (
             _is_responses_api and provider == "openai" and path.rstrip("/").endswith("/responses")

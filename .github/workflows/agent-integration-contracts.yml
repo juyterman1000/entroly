@@ -107,7 +107,7 @@ jobs:
       - name: Test the Python bridge launcher
         working-directory: entroly/npm
         run: npm test
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: wasm32-unknown-unknown
       - name: Install wasm-pack
