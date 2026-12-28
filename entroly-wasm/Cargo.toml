@@ -27,7 +27,7 @@ js-sys = "0.3"
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde_json = "1.0.157"
 
 # QCCR retrieval single source of truth — the exact same crate the PyO3 build
 # uses, here with the dependency-free `regex-lite` backend to keep the WASM

@@ -19,6 +19,6 @@ regex-lite = ["dep:regex-lite"]
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde_json = "1.0.157"
 regex = { version = "1.11", optional = true }
 regex-lite = { version = "0.1", optional = true }
