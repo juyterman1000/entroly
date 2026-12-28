@@ -103,8 +103,8 @@
     "test": "tsc -p ./ && node --test \"out/**/*.test.js\""
   },
   "devDependencies": {
-    "@types/node": "^18.11.18",
-    "@types/vscode": "^1.75.0",
-    "typescript": "^5.0.4"
+    "@types/node": "^26.6.12",
+    "@types/vscode": "^1.150.0",
+    "typescript": "^7.1.2"
   }
 }
