@@ -26,8 +26,10 @@ def assess(report):
             deny = item["Severity"] in {"HIGH", "CRITICAL"}
             findings.append({"id": item["ID"], "severity": item["Severity"], "blocking": deny})
             blocked += int(deny)
-        for item in result.get("Secrets") or []:
-            findings.append({"rule": item["RuleID"], "blocking": True})
+        # Only retain a count and a fixed label. Even scanner metadata
+        # must never copy arbitrary strings from a matched credential.
+        for _ in range(len(result.get("Secrets") or [])):
+            findings.append({"kind": "credential_match", "blocking": True})
             blocked += 1
     return {"blocked": blocked, "findings": findings}
 

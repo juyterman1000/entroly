@@ -319,6 +319,7 @@ ECOSYSTEM_MANIFESTS = {
     "pip": ("pyproject.toml", "requirements.txt"),
     "cargo": ("Cargo.toml", "Cargo.lock"),
     "npm": ("package.json", "package-lock.json"),
+    "docker": ("Dockerfile", "Dockerfile.entroly"),
     "github-actions": (".github/workflows/ci.yml",),
     "gradle": (
         "build.gradle.kts",
@@ -335,6 +336,11 @@ def _ecosystem_paths(ecosystem: str, directory: str) -> list[str]:
     """Repository-relative paths Dependabot rewrites for one configured update."""
 
     base = directory.strip("/")
+    if ecosystem == "docker":
+        manifests = [p.relative_to(ROOT).as_posix() for p in (ROOT / base).glob("Dockerfile*")
+                     if p.name in ECOSYSTEM_MANIFESTS[ecosystem]]
+        assert manifests, f"No Dockerfile tracked in {directory}"
+        return manifests
     paths = []
     for name in ECOSYSTEM_MANIFESTS[ecosystem]:
         # Workflow bumps are written where the workflows live, not under the
@@ -381,7 +387,9 @@ def test_every_configured_dependabot_ecosystem_has_trusted_paths(tmp_path: Path)
 
     paths: list[str] = []
     for update in updates:
-        paths.extend(_ecosystem_paths(update["package-ecosystem"], update["directory"]))
+        directories = update.get("directories") or [update["directory"]]
+        for directory in directories:
+            paths.extend(_ecosystem_paths(update["package-ecosystem"], directory))
 
     repo, before = _init_repo(tmp_path)
     after = _dependabot_commit_touching(

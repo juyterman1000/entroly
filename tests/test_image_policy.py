@@ -26,3 +26,5 @@ def test_promotion_keeps_unfixed_findings_visible_but_blocks_secrets_and_fixes()
     assert len(result["findings"]) == 6
     assert result["blocked"] == 4
     assert "sensitive value" not in json.dumps(result)
+    assert "demo" not in json.dumps(result)
+    assert {"kind": "credential_match", "blocking": True} in result["findings"]
