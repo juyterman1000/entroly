@@ -4,7 +4,7 @@
 # This is the canonical, published image. `Dockerfile` at the repository root
 # is a minimal local-build fallback and is not what ships.
 #
-# Build: docker build -f Dockerfile.entroly -t entroly .
+# Build: docker build -f deploy/Dockerfile.entroly -t entroly .
 # Default stdio MCP:
 #   docker run --rm -i entroly
 # Linux loopback proxy:
@@ -18,7 +18,7 @@
 # ═══════════════════════════════════════════════════════════════════════════
 
 # Stage 1: Build Rust extension
-FROM python:3.13 AS builder
+FROM python:3.13@sha256:c755b9da2bbf247d2ee0b9ea65436657f28b6e16fe086a8f5a3db99eea1d46de AS builder
 
 WORKDIR /build
 
@@ -26,7 +26,7 @@ ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
     PATH=/usr/local/cargo/bin:$PATH
 
-RUN apt-get update && apt-get install -y curl build-essential libssl-dev pkg-config \
+RUN apt-get update && apt-get install -y --no-install-recommends curl build-essential libssl-dev pkg-config \
     && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable \
     && rm -rf /var/lib/apt/lists/*
 
@@ -41,10 +41,10 @@ RUN pip install --no-cache-dir maturin
 COPY entroly-qccr/ ./entroly-qccr/
 COPY entroly-engine/ ./entroly-engine/
 COPY entroly-core/ ./entroly-core/
-RUN cd entroly-core && maturin build --release -o /build/wheels/
+RUN cd entroly-core && maturin build --locked --release -o /build/wheels/
 
 # ── Stage 2: Runtime ─────────────────────────────────────────────────────────
-FROM python:3.13-slim
+FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
 
 LABEL io.modelcontextprotocol.server.name="io.github.juyterman1000/entroly"
 
@@ -56,21 +56,28 @@ WORKDIR /app
 COPY --from=builder /build/wheels/*.whl /tmp/wheels/
 RUN pip install --no-cache-dir /tmp/wheels/*.whl \
     "mcp>=1.28.1,<2" "httpx>=0.28.1" "starlette>=1.3.1" "uvicorn>=0.51.0" \
-    "pyyaml>=6.0,<7" "truststore>=0.10,<1" \
+    "pyyaml>=6.0,<7" "truststore>=0.10,<1" "cryptography>=42" \
     && rm -rf /tmp/wheels
 
 # Copy entroly Python package (all modules — glob avoids missing new files)
 COPY entroly/ /app/entroly/
 
-# Copy bench directory (tuning_config.json + benchmark cases for autotune)
-COPY bench/ /app/bench/
-
+# Runtime defaults ship in entroly/data. Keep the development harness out.
 COPY pyproject.toml /app/
 COPY README.md /app/
 COPY LICENSE NOTICE /app/
 
 ENV PYTHONPATH=/app
 ENV PYTHONUNBUFFERED=1
+
+# The runtime has no installer, writable application code or root privileges.
+RUN python -m pip uninstall -y pip \
+    && rm -rf /usr/local/lib/python3.13/ensurepip \
+    && groupadd --gid 10001 entroly \
+    && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin entroly \
+    && install -d -o 10001 -g 10001 -m 0700 /home/entroly/.entroly
+ENV HOME=/home/entroly PYTHONDONTWRITEBYTECODE=1 ENTROLY_NO_SELF_HEAL=1
+USER 10001:10001
 
 EXPOSE 9377
 

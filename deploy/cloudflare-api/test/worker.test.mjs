@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const engine = require('entroly-wasm');
-const key = 'local-test-key-never-valid-in-production';
+const key = crypto.randomUUID();
 const hash = createHash('sha256').update(key).digest('hex');
 let worker;
 const fixture = {
@@ -24,7 +24,9 @@ function post(input = fixture, options = {}) {
 before(async () => {
   worker = await unstable_dev('src/index.ts', { config: 'wrangler.jsonc', local: true,
     ip: '127.0.0.1', port: 0, inspectorPort: 0, logLevel: 'none',
-    vars: { ENTROLY_API_KEY_HASHES: JSON.stringify([hash]) },
+    vars: { ENTROLY_API_KEY_HASHES: JSON.stringify([hash,
+      { sha256: createHash('sha256').update('expired').digest('hex'), expires_at: 1 },
+      { sha256: createHash('sha256').update('rotating').digest('hex'), expires_at: Math.floor(Date.now()/1000) + 600 }]) },
     experimental: { disableExperimentalWarning: true, watch: false, disableDevRegistry: true } });
 });
 after(async () => { await worker?.stop(); });
@@ -37,6 +39,13 @@ test('authentication rejects absent and incorrect bearer keys', async () => {
   assert.equal((await post(fixture, { headers: { 'content-type': 'application/json' } })).status, 401);
   assert.equal((await post(fixture, { headers: { authorization: 'Bearer incorrect' } })).status, 401);
 });
+test('rejects query credentials and respects bounded rotation overlap', async () => {
+  assert.equal((await worker.fetch('http://localhost/v1/optimize?unexpected=1', { method: 'POST' })).status, 400);
+  for (const [credential, status] of [['expired', 401], ['rotating', 200]]) {
+    const headers = { authorization: 'Bearer ' + credential, 'content-type': 'application/json' };
+    assert.equal((await post(fixture, { headers })).status, status);
+  }
+});
 test('real Workers WASM selection matches the pinned published engine', async () => {
   const response = await post();
   assert.equal(response.status, 200);
@@ -45,7 +54,7 @@ test('real Workers WASM selection matches the pinned published engine', async ()
   const body = await response.json();
   assert.deepEqual(body.selected, JSON.parse(engine.qccr_select(JSON.stringify(fixture.fragments), fixture.token_budget, fixture.query, '{}', '[]')));
   assert.ok(body.selected.length > 0);
-  assert.equal(body.engine_version, '1.0.93');
+  assert.equal(body.engine_version, '1.0.94');
   assert.deepEqual(body.sources, fixture.fragments.map(f => ({ source: f.source,
     sha256: createHash('sha256').update(f.content).digest('hex') })));
 });
@@ -99,4 +108,15 @@ test('invalid credential configuration fails closed', async () => {
     assert.equal((await unconfigured.fetch('http://localhost/readyz')).status, 503);
     assert.equal((await unconfigured.fetch('http://localhost/v1/optimize', { method: 'POST' })).status, 503);
   } finally { await unconfigured.stop(); }
+});
+
+test('anonymous traffic is throttled independently of authenticated limits', async () => {
+  let response;
+  for (let i = 0; i < 125; i++) {
+    response = await post(fixture, { headers: { 'cf-connecting-ip': '192.0.2.10' } });
+    if (response.status === 429) break;
+    assert.equal(response.status, 401);
+  }
+  assert.equal(response.status, 429);
+  assert.equal(response.headers.get('retry-after'), '60');
 });

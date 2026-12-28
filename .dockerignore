@@ -35,7 +35,6 @@ MANIFEST
 # the builder stage recompiles from source anyway.
 **/target/
 **/.cargo/
-Cargo.lock
 
 # Node
 # Both npm packages carry their own tree, and a vendored dependency directory
@@ -44,10 +43,7 @@ Cargo.lock
 **/.npm/
 
 # Credential-shaped files.
-# Not a security boundary -- a build context should not be where secrets are
-# caught -- but COPY . /app takes whatever is in the working tree, and a key
-# dropped there for one test would otherwise be baked into a layer that
-# survives deletion of the file.
+# Keep private files out of the build context, including intermediate layers.
 id_rsa*
 id_dsa*
 id_ecdsa*
@@ -100,3 +96,22 @@ test_out*.txt
 .vscode/
 *.swp
 *.swo
+
+**/.env*
+**/.dev.vars*
+**/*.secret.*
+**/*.pem
+**/*.key
+**/*.pfx
+**/*.p12
+**/.aws/
+**/.ssh/
+**/.npmrc
+**/.pypirc
+**/.netrc
+**/credentials.json
+**/.entroly/
+**/__pycache__/
+**/.venv/
+**/client.env
+bench/

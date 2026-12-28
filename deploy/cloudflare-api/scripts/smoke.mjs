@@ -19,7 +19,13 @@ assert.equal(response.status, 200);
 assert.equal(response.headers.get('cache-control'), 'no-store');
 const result = await response.json();
 assert.equal(result.schema_version, 'entroly-hosted-selection.v1');
-assert.equal(result.engine_version, '1.0.93');
+if (process.env.ENTROLY_ROLLBACK_CHECK === 'true') {
+  // A successful rollback may restore an earlier engine.
+  assert.match(result.engine_version, /^\d+\.\d+\.\d+$/);
+  assert.equal(result.engine_version, (await ready.json()).engine_version);
+} else {
+  assert.equal(result.engine_version, '1.0.94');
+}
 assert.ok(result.selected.some(f => f.source === 'auth.ts' && f.content.includes('verifyBearer')));
 assert.equal(result.sources[0].sha256, createHash('sha256').update(input.fragments[0].content).digest('hex'));
 console.log(JSON.stringify({ smoke: 'passed', release_revision: result.release_revision,

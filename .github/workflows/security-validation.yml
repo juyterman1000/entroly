@@ -1,0 +1,67 @@
+name: Security validation
+on:
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '37 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: security-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: bash scripts/install_trivy.sh
+      - name: Scan tracked files for credentials without printing matches
+        run: |
+          mkdir "$RUNNER_TEMP/source"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/source"
+          trivy fs --scanners secret --exit-code 1 --format json --output "$RUNNER_TEMP/source.json" "$RUNNER_TEMP/source"
+      - name: Check deployment configuration and lockfiles
+        run: |
+          trivy fs --scanners vuln,misconfig --include-dev-deps --severity HIGH,CRITICAL --exit-code 1 .
+          docker compose -f deploy/docker-compose.yml config -q
+          docker buildx build --check -f deploy/Dockerfile.entroly .
+          docker buildx build --check .
+      - name: Audit npm locks including development tooling
+        run: |
+          npm --prefix deploy/cloudflare-api audit --audit-level=high
+          npm --prefix extensions/vscode audit --audit-level=high
+      - name: Report outdated tooling and adapter versions weekly
+        if: github.event_name == 'schedule'
+        run: |
+          if [[ $(date -u +%u) == 1 ]]; then
+            for project in deploy/cloudflare-api extensions/vscode; do
+              npm --prefix "$project" outdated --package-lock-only --long || test "$?" = 1
+            done
+          fi
+
+  published-images:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: bash scripts/install_trivy.sh
+      - name: Rescan both published platforms from one resolved digest
+        run: bash scripts/scan_image.sh docker://ghcr.io/juyterman1000/entroly:latest
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: daily-image-evidence
+          path: ${{ runner.temp }}/image-evidence/
+          retention-days: 3
+          if-no-files-found: error

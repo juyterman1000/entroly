@@ -658,7 +658,7 @@
     "query": "fix the hardcoded API key in the configuration",
     "fragments": [
       {
-        "content": "STRIPE_API_KEY = \"sk_live_abc123def456\"\nDATABASE_URL = \"postgresql://user:pass@localhost/db\"",
+        "content": "STRIPE_API_KEY = \"EXAMPLE_ONLY\"\nDATABASE_URL = \"postgresql://localhost/example\"",
         "source": "config/settings.py",
         "token_count": 15,
         "expected_selected": true

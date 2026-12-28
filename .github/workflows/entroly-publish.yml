@@ -121,9 +121,11 @@ jobs:
   build-and-push:
     needs: [release-metadata, quality-gate, release-anchor]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: read
+      id-token: write
+      attestations: write
       packages: write
 
     steps:
@@ -131,13 +133,6 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ needs.release-metadata.outputs.source_sha }}
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Extract metadata (tags, labels)
         id: meta
@@ -154,17 +149,53 @@ jobs:
       - name: Set up QEMU for ARM64
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
 
-      - name: Build and push
+      - name: Build a local OCI index before granting registry access
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: ./deploy/Dockerfile.entroly
-          push: true
+          outputs: type=oci,dest=${{ runner.temp }}/candidate.tar
           platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: localhost/entroly:candidate
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - run: bash scripts/install_trivy.sh
+      - name: Scan both platforms before promotion
+        id: inspected
+        run: bash scripts/scan_image.sh "oci-archive:$RUNNER_TEMP/candidate.tar"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: image-security-evidence
+          path: ${{ runner.temp }}/image-evidence/
+          retention-days: 7
+          if-no-files-found: error
+      - name: Attest the scanned index
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          subject-digest: ${{ steps.inspected.outputs.digest }}
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish the scanned bytes and verify each registry digest
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          EXPECTED: ${{ steps.inspected.outputs.digest }}
+        run: |
+          set -euo pipefail
+          test -n "$TAGS"
+          while IFS= read -r tag; do
+            skopeo copy --all --preserve-digests "oci-archive:$RUNNER_TEMP/candidate.tar" "docker://$tag"
+            actual=$(skopeo inspect --raw "docker://$tag" | sha256sum | cut -d' ' -f1)
+            test "sha256:$actual" = "$EXPECTED"
+          done <<< "$TAGS"
 
   quality-gate:
     needs: release-metadata
@@ -287,6 +318,13 @@ jobs:
           pip install build
           python -m build
 
+      - run: bash scripts/install_trivy.sh
+      - name: Scan release payloads without disclosing matches
+        run: |
+          mkdir "$RUNNER_TEMP/contents"
+          unzip -q dist/*.whl -d "$RUNNER_TEMP/contents/wheel"
+          tar xzf dist/*.tar.gz -C "$RUNNER_TEMP/contents"
+          trivy fs --scanners secret --format json --output "$RUNNER_TEMP/package.json" --exit-code 1 "$RUNNER_TEMP/contents"
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:

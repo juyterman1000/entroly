@@ -3,19 +3,16 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.entroly
-    ports:
-      - "9377:9377"
-      - "9378:9378"
+    # Default MCP transport is stdio. No listeners or host workspace required.
+    stdin_open: true
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+      - /home/entroly/.entroly:rw,noexec,nosuid,nodev,size=64m,uid=10001,gid=10001,mode=0700
     environment:
-      - ENTROLY_NO_DOCKER=1
-    volumes:
-      - ..:/workspace:ro
-      - entroly-data:/root/.entroly
-    healthcheck:
-      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:9377/health')"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-
-volumes:
-  entroly-data:
+      ENTROLY_NO_DOCKER: "1"
+      ENTROLY_DISABLE_UPDATE_CHECK: "1"

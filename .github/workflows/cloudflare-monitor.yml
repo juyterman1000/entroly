@@ -17,23 +17,24 @@ concurrency:
   cancel-in-progress: false
 jobs:
   probe:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: cloudflare-production
     timeout-minutes: 4
     defaults:
       run:
         working-directory: deploy/cloudflare-api
-    env:
-      GH_TOKEN: ${{ github.token }}
-      ENTROLY_API_URL: ${{ vars.ENTROLY_API_URL }}
-      ENTROLY_API_KEY: ${{ secrets.ENTROLY_API_KEY }}
-      ENTROLY_NOTIFICATION_TEST: ${{ inputs.notification_test }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
       - run: python scripts/monitor.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENTROLY_API_URL: ${{ vars.ENTROLY_API_URL }}
+          ENTROLY_API_KEY: ${{ secrets.ENTROLY_API_KEY }}
+          ENTROLY_NOTIFICATION_TEST: ${{ inputs.notification_test }}
       - name: Preserve rolling synthetic samples
         if: always()
         uses: actions/upload-artifact@v6
@@ -41,4 +42,4 @@ jobs:
           name: entroly-api-slo-state
           path: deploy/cloudflare-api/state.json
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 2

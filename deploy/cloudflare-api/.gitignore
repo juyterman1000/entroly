@@ -10,3 +10,4 @@ __pycache__/
 state.json
 prior-state/
 previous-deployment.json
+client.env

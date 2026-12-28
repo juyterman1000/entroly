@@ -68,6 +68,12 @@ jobs:
       - name: Package
         run: npx --yes @vscode/vsce package --no-dependencies --out entroly-vscode.vsix
 
+      - run: bash ../../scripts/install_trivy.sh
+      - name: Scan the packaged extension
+        run: |
+          unzip -q entroly-vscode.vsix -d "$RUNNER_TEMP/extension"
+          trivy fs --scanners secret --format json --output "$RUNNER_TEMP/extension.json" --exit-code 1 "$RUNNER_TEMP/extension"
+
       - name: Upload packaged extension
         uses: actions/upload-artifact@v7
         with:
