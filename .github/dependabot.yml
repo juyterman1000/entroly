@@ -21,7 +21,7 @@ updates:
           - "version-update:semver-major"
 
   - package-ecosystem: "cargo"
-    directory: "/entroly-core"
+    directories: ["/entroly-core", "/entroly-engine", "/entroly-qccr", "/entroly-wasm", "/ui/desktop"]
     schedule:
       interval: "weekly"
 
@@ -36,5 +36,21 @@ updates:
   # fixed in 2.19.0, and nothing surfaced the available upgrade.
   - package-ecosystem: "gradle"
     directory: "/extensions/jetbrains"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "npm"
+    directories: ["/deploy/cloudflare-api", "/extensions/vscode"]
+    schedule:
+      interval: "weekly"
+    groups:
+      tooling:
+        dependency-type: "development"
+    ignore:
+      # Engine and loader guards must be upgraded and tested together.
+      - dependency-name: "entroly-wasm"
+
+  - package-ecosystem: "docker"
+    directories: ["/", "/deploy"]
     schedule:
       interval: "weekly"

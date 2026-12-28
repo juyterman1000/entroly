@@ -157,6 +157,7 @@ jobs:
                   or path.startswith(".github/workflows/")
                   and Path(path).suffix in {".yml", ".yaml"}
                   or path == ".github/dependabot.yml"
+                  or path in {"Dockerfile", "deploy/Dockerfile.entroly"}
                   # The Gradle wrapper jar is a binary. It is accepted only in the
                   # canonical wrapper directory, and never on trust alone: the
                   # JetBrains workflow runs gradle/actions/setup-gradle with

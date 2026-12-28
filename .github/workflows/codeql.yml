@@ -10,9 +10,6 @@ name: CodeQL
 # `github.event` field is a supply-chain compromise of every artifact this
 # project publishes.
 #
-# Rust is analysed by `cargo clippy -D warnings` and `cargo audit` in
-# deep-dogfood.yml rather than here.
-
 on:
   push:
     branches: [main]
@@ -45,7 +42,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [python, actions]
+        language: [python, actions, javascript-typescript, java-kotlin, rust]
 
     steps:
       - uses: actions/checkout@v6
@@ -62,6 +59,7 @@ jobs:
           # security-extended adds lower-severity and higher-precision-cost
           # queries. The default suite alone would leave this repository with
           # roughly the coverage bandit already provides.
+          build-mode: none
           queries: security-extended
 
       - name: Analyze

@@ -19,12 +19,72 @@ class MonitorTests(unittest.TestCase):
         samples[-2][1] = False
         self.assertFalse(monitor.evaluate(samples, 10000)[0])
 
-    def test_two_recent_failures_alert_without_a_fake_full_window(self):
+    def test_two_failures_alert_even_with_sparse_sampling(self):
         self.assertTrue(monitor.evaluate([[9700, False, 10000], [10000, False, 10000]], 10000)[0])
-        self.assertFalse(monitor.evaluate([[1000, False, 10000], [10000, False, 10000]], 10000)[0])
+        self.assertTrue(monitor.evaluate([[1000, False, 10000], [10000, False, 10000]], 10000)[0])
 
     def test_latency_requires_sustained_sample_coverage(self):
         self.assertTrue(monitor.evaluate([[30000 - i * 300, True, 1200] for i in range(72)][::-1], 30000)[0])
+
+
+    def exercise(self, samples, good, opened=True):
+        import contextlib
+        import io
+        import os
+        import json
+        from unittest.mock import patch
+        state = {'schema': 1, 'samples': samples, 'alert': opened}
+        issue = {'title': monitor.TITLE, 'body': monitor.MARKER, 'number': 1}
+        output = io.StringIO()
+        with (patch.dict(os.environ, {'GITHUB_REPOSITORY': 'test/repo', 'GITHUB_RUN_ID': '42',
+                                      'ENTROLY_API_URL': 'https://example.invalid', 'ENTROLY_API_KEY': 'private',
+                                      'ENTROLY_NOTIFICATION_TEST': 'false'}),
+              patch.object(monitor, 'previous_state', return_value=state),
+              patch.object(monitor, 'probe', return_value=([100000, good, 50], 'ok' if good else 'http_401')),
+              patch.object(monitor, 'gh', return_value=[issue] if opened else []) as api,
+              patch.object(Path, 'write_text') as write, contextlib.redirect_stdout(output)):
+            if good:
+                monitor.main()
+            else:
+                with self.assertRaises(SystemExit) as cm:
+                    monitor.main()
+                self.assertEqual(cm.exception.code, 1)
+            self.assertEqual(json.loads(write.call_args.args[0])['samples'][-1][1], good)
+            self.assertNotIn('private', output.getvalue())
+            self.assertNotIn('private', str(api.call_args_list))
+            return [c.kwargs['payload'] for c in api.call_args_list if 'payload' in c.kwargs]
+
+    def test_single_failure_fails_job_without_paging(self):
+        self.assertEqual(self.exercise([], False, False), [])
+
+    def test_sparse_failures_page_once(self):
+        samples = [[100000 - i * 10800, False, 50] for i in range(6, 0, -1)]
+        actions = self.exercise(samples, False, False)
+        self.assertEqual(len(actions), 1)
+        self.assertIn('http_401', actions[0]['body'])
+        self.assertIn('"stale_interval": true', actions[0]['body'])
+        self.assertEqual(self.exercise(samples, False), [])
+
+    def test_close_only_after_two_fresh_successes(self):
+        for samples in ([], [[99000, True, 50]], [[99700, False, 50]]):
+            self.assertEqual(self.exercise(samples, True), [])
+        self.assertEqual(self.exercise([[99700, True, 50]], True)[-1], {'state': 'closed'})
+
+    def test_bad_responses_emit_only_fixed_categories(self):
+        from unittest.mock import patch
+        import urllib.error
+        with patch('urllib.request.build_opener') as opener:
+            call = opener.return_value.open
+            response = call.return_value.__enter__.return_value
+            response.status = 200
+            for body, category in [(b'private', 'invalid_json'), (b'x'*65537, 'response_too_large'),
+                                   (b'{}', 'version_mismatch')]:
+                response.read.return_value = body
+                sample, result = monitor.probe('https://example.invalid', 'private')
+                self.assertFalse(sample[1])
+                self.assertEqual(result, category)
+            call.side_effect = urllib.error.HTTPError('https://example.invalid', 401, 'private', {}, None)
+            self.assertEqual(monitor.probe('https://example.invalid', 'private')[1], 'http_401')
 
 
 if __name__ == '__main__':

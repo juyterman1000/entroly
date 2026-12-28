@@ -351,23 +351,13 @@ jobs:
       - name: Rust dependency advisory audit
         run: |
           set +e
-          # Both lock files, because entroly-engine has its own dependency
-          # closure and holds the SAST and selection code.
-          #
-          # RUSTSEC-2026-0176 and -0177 are open against pyo3 0.25.1 and are
-          # fixed only in 0.29.0, which is a breaking API migration across the
-          # PyO3 bindings. They are deferred here deliberately and visibly
-          # rather than left to fail the gate for everyone: an always-red gate
-          # gets bypassed, and then a genuinely new advisory arrives unnoticed.
-          # Remove these two flags with the PyO3 upgrade.
-          for lock in entroly-core/Cargo.lock entroly-engine/Cargo.lock; do
+          # Independent release surfaces use separate lockfiles.
+          for lock in entroly-{core,engine,qccr,wasm}/Cargo.lock ui/desktop/Cargo.lock; do
             echo "== $lock =="
-            cargo audit --file "$lock" --deny warnings \
-              --ignore RUSTSEC-2026-0176 \
-              --ignore RUSTSEC-2026-0177
+            cargo audit --file "$lock" --deny warnings
             echo "$? $lock" >> "$RUNNER_TEMP/cargo-audit.exits"
           done 2>&1 | tee "$RUNNER_TEMP/cargo-audit.log"
-          # Worst exit across both locks, so a finding in either one counts.
+          # Every lockfile contributes to the verdict.
           awk '{ if ($1 > worst) worst = $1 } END { print worst + 0 }' \
             "$RUNNER_TEMP/cargo-audit.exits" > "$RUNNER_TEMP/cargo-audit.status"
           exit 0

@@ -43,8 +43,33 @@ fallback is announced with a warning. The compression-retrieval API separately v
 Scope filtering prevents accidental cross-workspace API retrieval; a scope string
 is not an OS identity or a secret capability. Anyone who can read the backing
 files can read their contents. Use separate service identities and private stores
-for different tenants. These changes do not encrypt the data at rest or provide
-protection from a compromised account running Entroly.
+for different tenants. File permissions alone provide no encryption or protection from a compromised
+process running as the same account.
+
+## Optional encryption for Python compression recovery
+
+For a new file-backed Python compression recovery store, install
+`cryptography>=42` and set `ENTROLY_RECOVERY_KEY_FILE` to the absolute path
+of a separate private file provided by your secret manager. Use one to eight
+Fernet keys, one per line, generated with `Fernet.generate_key()`. Keep it
+outside the workspace and build context. On POSIX the effective user must own
+the file and group and other permissions must be zero. On Windows restrict its
+ACL. Losing every valid key makes the data unrecoverable.
+
+The first key encrypts each atomic write. The others only decrypt. To rotate,
+stop writers, back up the encrypted data securely, provision the new key first
+and retain the old key below it. In a fresh Python process use
+`CompressionRetrievalStore(path).rotate_recovery_key()` from
+`entroly.compression_retrieval_store_secure`. Reopen and verify recovery with
+only the new key before retiring the old one. Include backups in the rotation
+plan. Ciphertext counts toward the byte cap.
+
+Without configuration new stores remain plaintext. Existing plaintext stores
+are refused when encryption is required. Start a separate store and keep the
+original protected until its retention period ends. Encryption covers this
+Python store only. Receipts, commits, exports, other runtimes, logs and
+backups need separate protection. Authenticated encryption does not prevent
+replacement by an older authentic file.
 
 ## Retention and deletion
 

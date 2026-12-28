@@ -6,7 +6,7 @@ const require = createRequire(import.meta.url);
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const packageRoot = dirname(require.resolve('entroly-wasm/package.json'));
 const version = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).version;
-if (version !== '1.0.93') throw new Error('Revalidate the WASM adapter before upgrading the engine');
+if (version !== '1.0.94') throw new Error('Revalidate the WASM adapter before upgrading the engine');
 const source = readFileSync(join(packageRoot, 'pkg/entroly_wasm.js'), 'utf8');
 const marker = 'const wasmPath = `${__dirname}/entroly_wasm_bg.wasm`;';
 if (source.split(marker).length !== 2) throw new Error('Unexpected upstream WASM loader; refusing to patch');

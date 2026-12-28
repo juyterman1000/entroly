@@ -2,7 +2,7 @@ import compiledEngine from '../generated/engine.wasm';
 import createEngine from '../generated/engine.cjs';
 
 const MAX_BODY_BYTES = 16 * 1024;
-const ENGINE_VERSION = '1.0.93';
+const ENGINE_VERSION = '1.0.94';
 // Reuse only the synchronous stateless selector and its compiled-regex cache.
 // No request object, fragment, key or result is assigned to module-level state.
 // Warm its lazy tables at startup rather than spending Free-plan request CPU.
@@ -38,9 +38,26 @@ function reply(status: number, body: unknown): Response {
 function hashes(env: Env): string[] | null {
   try {
     const value: unknown = JSON.parse(env.ENTROLY_API_KEY_HASHES);
-    if (!Array.isArray(value) || value.length < 1 || value.length > 32
-      || !value.every(h => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h))) return null;
-    return value;
+    if (!Array.isArray(value) || value.length < 1 || value.length > 32) return null;
+    const active: string[] = [];
+    const seen = new Set<string>();
+    const now = Math.floor(Date.now() / 1000);
+    for (const record of value) {
+      // Existing deployments use digest strings. New rotations can bound
+      // the overlap with an absolute Unix expiration in seconds.
+      const legacy = typeof record === 'string';
+      if (!legacy && !object(record)) return null;
+      const hash = legacy ? record : record.sha256;
+      const expiry = legacy ? null : record.expires_at;
+      if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash) || seen.has(hash)) return null;
+      seen.add(hash);
+      if (!legacy) {
+        if (typeof expiry !== 'number' || !Number.isSafeInteger(expiry) || expiry <= 0 || expiry > 253402300799) return null;
+        if (expiry <= now) continue;
+      }
+      active.push(hash);
+    }
+    return active.length ? active : null;
   } catch { return null; }
 }
 function unhex(value: string): Uint8Array {
@@ -88,6 +105,11 @@ function select(input: Input): Fragment[] {
   return selected;
 }
 
+function unauthorized(): Response {
+  console.warn(JSON.stringify({ event: 'authentication_failed', status: 401 }));
+  return reply(401, { error: 'unauthorized' });
+}
+
 export default {
   async fetch(request, env): Promise<Response> {
     const url = new URL(request.url);
@@ -95,17 +117,32 @@ export default {
       return reply(hashes(env) ? 200 : 503, { ready: Boolean(hashes(env)), engine_version: ENGINE_VERSION });
     }
     if (request.method !== 'POST' || url.pathname !== '/v1/optimize') return reply(404, { error: 'not_found' });
+    if (url.search) return reply(400, { error: 'unexpected_query' });
+    // This header is populated at the Cloudflare edge. Never use forwarded
+    // IPs for authorization or copy them into application logs.
+    const client = request.headers.get('cf-connecting-ip');
+    if (client) {
+      try {
+        if (!(await env.INGRESS_RATE_LIMITER.limit({ key: client })).success) {
+          console.warn(JSON.stringify({ event: 'ingress_throttled', status: 429 }));
+          return reply(429, { error: 'rate_limit_exceeded' });
+        }
+      } catch { return reply(503, { error: 'limiter_unavailable' }); }
+    }
     const allowed = hashes(env);
     if (!allowed) return reply(503, { error: 'service_not_configured' });
     const authorization = request.headers.get('authorization') || '';
-    if (!authorization.startsWith('Bearer ') || authorization.length > 256) return reply(401, { error: 'unauthorized' });
+    if (!authorization.startsWith('Bearer ') || authorization.length > 256) return unauthorized();
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(authorization.slice(7)));
     let authorized = 0;
     for (const candidate of allowed) authorized |= Number(crypto.subtle.timingSafeEqual(digest, unhex(candidate)));
-    if (!authorized) return reply(401, { error: 'unauthorized' });
+    if (!authorized) return unauthorized();
     try {
       if (!(await env.CLIENT_RATE_LIMITER.limit({ key: hex(digest) })).success
-        || !(await env.SERVICE_RATE_LIMITER.limit({ key: 'all-clients' })).success) return reply(429, { error: 'rate_limit_exceeded' });
+        || !(await env.SERVICE_RATE_LIMITER.limit({ key: 'all-clients' })).success) {
+        console.warn(JSON.stringify({ event: 'authenticated_throttled', status: 429 }));
+        return reply(429, { error: 'rate_limit_exceeded' });
+      }
       if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type') || '')) return reply(415, { error: 'json_required' });
       const parsed = await readInput(request);
       if (parsed === 'large') return reply(413, { error: 'body_too_large', max_bytes: MAX_BODY_BYTES });

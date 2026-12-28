@@ -17,6 +17,7 @@
     "logs": { "enabled": true, "invocation_logs": false }
   },
   "ratelimits": [
+    { "name": "INGRESS_RATE_LIMITER", "namespace_id": "11005", "simple": { "limit": 120, "period": 60 } },
     { "name": "CLIENT_RATE_LIMITER", "namespace_id": "11003", "simple": { "limit": 30, "period": 60 } },
     { "name": "SERVICE_RATE_LIMITER", "namespace_id": "11004", "simple": { "limit": 300, "period": 60 } }
   ]

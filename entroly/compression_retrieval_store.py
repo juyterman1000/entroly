@@ -155,7 +155,10 @@ class CompressionRetrievalStore:
         optimization_ledger: OptimizationLedger | None = None,
         max_bytes: int | None = None,
     ) -> None:
+        from .recovery_encryption import keyring
+
         self.path = Path(path) if path is not None else None
+        self._recovery_keys = keyring() if self.path is not None else None
         self.optimization_ledger = optimization_ledger
         if max_bytes is not None and int(max_bytes) < 1:
             raise ValueError("max_bytes must be positive when configured")
@@ -819,7 +822,9 @@ class CompressionRetrievalStore:
     def _load(self) -> None:
         assert self.path is not None
         with self.path.open("r", encoding="utf-8") as handle:
-            raw = json.load(handle)
+            from .recovery_encryption import unseal
+
+            raw = json.loads(unseal(handle.read(), self._recovery_keys))
             signature = self._signature(os.fstat(handle.fileno()))
         schema_version = int(raw.get("schema_version", 1))
         if schema_version not in {1, 2, 3}:
@@ -887,6 +892,14 @@ class CompressionRetrievalStore:
         self._items = loaded
         self._disk_signature = signature
 
+    def rotate_recovery_key(self) -> None:
+        """Re-encrypt the existing store with the first configured key under lock."""
+        if self.path is None or self._recovery_keys is None:
+            raise ValueError("Key rotation requires an encrypted file-backed store")
+        with self._lock, self._interprocess_lock():
+            self._load()
+            self._persist()
+
     def _persist(self) -> None:
         if self.path is None:
             return
@@ -901,6 +914,9 @@ class CompressionRetrievalStore:
             ],
         }
         serialized = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+        from .recovery_encryption import seal
+
+        serialized = seal(serialized, self._recovery_keys)
         serialized_bytes = len(serialized.encode("utf-8"))
         if self.max_bytes is not None and serialized_bytes > self.max_bytes:
             raise OSError(
