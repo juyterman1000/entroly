@@ -7,6 +7,16 @@
 <p align="center">Select context for coding agents and LLM apps, recover omitted evidence, check answers
 against source, and pick up work in another agent.</p>
 
+**The math was right. Five extra words made the answer fail.**
+
+In a small [RSI pilot](#rsi-pilot-on-llama-31-8b), Entroly learned which hint
+to give a local 8B model. On four new synthetic JSON tasks, the score went
+from **0/4 to 3/4** without changing the model. The fourth reply started with
+`Here is the JSON output:`. Our parser needed the JSON alone.
+
+**Can GPT-6.3 Astra or Muse Spark go 4/4 without the hint?**
+[Take the five-word test](#the-five-word-test) · [Share your score](https://github.com/juyterman1000/entroly/discussions)
+
 **Your agent saw `checkout.py`. The answer was in `tax.py`.**
 
 Where does checkout round the invoice? In this two-file demo, a 20-token budget
@@ -24,11 +34,6 @@ python missing_line_demo.py
 Look for `Omitted: tax.py (budget_limit)`, then `Recovered tax.py exactly`.
 The recovered line is `return round(subtotal * (1 + rate), 2)`.
 [Try it on your own code](#install).
-
-**Same Llama. Different hint.** In a small RSI pilot, Llama 3.1 8B passed
-**3 of 4** held-out synthetic JSON tasks with the hint Entroly picked,
-up from **0 of 4** with either the original hint or no hint.
-[See the five words that broke the fourth answer](#rsi-pilot-on-llama-31-8b).
 
 **On this repository**, Entroly 1.0.93 recovered **9,469 of 9,469 omitted code
 chunks** byte for byte. The native SDK test used 340 files, a 256-token budget
@@ -431,14 +436,66 @@ be extrapolated to more aggressive compression or other models.</sub>
 
 ## Research
 
+### The five-word test
+
+**Does one example change your score?** Try GPT-6.3 Astra, Muse Spark or
+your usual model in ChatGPT. Use two fresh chats with the same model and
+settings. Keep each first reply exactly as it came back. No retries or JSON mode.
+
+**A · No hint**
+
+```text
+Return only a JSON object. No prose or Markdown.
+Shipping costs 475 cents below a subtotal of 6250 cents.
+At 6250 cents and above, shipping is free.
+Map these four subtotals in cents to the shipping fee in integer cents.
+Use exactly these keys: "0", "6249", "6250", "6251".
+```
+
+**B · One extra line** — the same kind of example Entroly picked in the pilot.
+
+```text
+Return only a JSON object. No prose or Markdown.
+Shipping costs 475 cents below a subtotal of 6250 cents.
+At 6250 cents and above, shipping is free.
+Map these four subtotals in cents to the shipping fee in integer cents.
+Use exactly these keys: "0", "6249", "6250", "6251".
+Example for a DIFFERENT rule: {"0":200,"5999":200,"6000":0,"6001":0}. Use the current rule.
+```
+
+<details>
+<summary>Reveal the answer and score both replies</summary>
+
+```json
+{"0":475,"6249":475,"6250":0,"6251":0}
+```
+
+Each unedited reply must parse as a single JSON object with exactly the four
+keys, each appearing once. Otherwise it scores **0/4**. Prose or code fences
+fail that check. Ignore key order and whitespace. Give one point per correct
+integer fee. The boundary case is `6250`, where free shipping starts.
+
+</details>
+
+[Post your result in Discussions](https://github.com/juyterman1000/entroly/discussions).
+A tie is useful too. Did the example help, hurt, or make no difference?
+
+```text
+Model + version | No hint __/4 → With hint __/4 | What failed, if anything?
+```
+
+This new community challenge scores four values per reply. The experiment
+below scored four separate tasks. Neither GPT-6.3 Astra nor Muse Spark was
+part of that run.
+
 ### RSI pilot on Llama 3.1 8B
 
 **A longer hint led to shorter answers.** We asked a local model to turn
 shipping rules into strict JSON. After eight practice tasks, the pilot used
 [OnlinePrism](entroly/online_learner.py) weights to choose one of four
 prewritten hints based on which answers passed. It picked an example showing
-the JSON format with different prices. We froze that choice and tried all three prompts on
-the same four new rules.
+the JSON format with different prices. We froze that choice and tried all
+three prompts on the same four new rules.
 
 | Prompt on the four held-out tasks | Strict passes | Input tokens | Output tokens | Total tokens | Time across calls |
 |---|---:|---:|---:|---:|---:|
