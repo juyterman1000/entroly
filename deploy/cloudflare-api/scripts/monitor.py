@@ -51,7 +51,7 @@ def gh(*args, payload=None):
 def previous_state(repo):
     runs = gh('api', f'repos/{repo}/actions/workflows/cloudflare-monitor.yml/runs?branch=main&status=completed&per_page=20')
     for run in runs['workflow_runs']:
-        if run['event'] not in ('schedule', 'workflow_dispatch'):
+        if run['event'] not in ('schedule', 'workflow_dispatch', 'workflow_run'):
             continue
         artifacts = gh('api', f"repos/{repo}/actions/runs/{run['id']}/artifacts")['artifacts']
         if any(a['name'] == 'entroly-api-slo-state' and not a['expired'] for a in artifacts):
@@ -70,7 +70,9 @@ def probe(url, key):
                'fragments': [{'source': 'auth.ts', 'content': 'The bearer token is checked by verifyBearer before accepting a request.'}]}
     request = urllib.request.Request(url.rstrip('/') + '/v1/optimize',
                                      data=json.dumps(payload).encode(),
-                                     headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {key}'})
+                                     headers={'Content-Type': 'application/json', 'Accept': 'application/json',
+                                              'User-Agent': 'Entroly-SLO/1.0 (+https://github.com/juyterman1000/entroly)',
+                                              'Authorization': f'Bearer {key}'})
     start = time.monotonic()
     try:
         # HTTPS only; disallow redirects so the credential stays at its configured origin.
@@ -115,6 +117,12 @@ def main():
         raise ValueError('Configured HTTPS URL and synthetic client key required')
     state = previous_state(repo)
     sample, category = probe(url, key)
+    # Scheduled jobs can arrive hours apart. After a successful deployment
+    # take two independent observations. Never retry a failed probe into green.
+    if os.environ.get('GITHUB_EVENT_NAME') == 'workflow_run' and sample[1]:
+        state['samples'].append(sample)
+        time.sleep(60)
+        sample, category = probe(url, key)
     now = sample[0]
     state['samples'] = [s for s in state['samples'] if s[0] > now - 30 * 86400] + [sample]
     alert, metrics = evaluate(state['samples'], now)

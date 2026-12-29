@@ -27,7 +27,7 @@ class MonitorTests(unittest.TestCase):
         self.assertTrue(monitor.evaluate([[30000 - i * 300, True, 1200] for i in range(72)][::-1], 30000)[0])
 
 
-    def exercise(self, samples, good, opened=True):
+    def exercise(self, samples, good, opened=True, post_deploy=False, confirm=True):
         import contextlib
         import io
         import os
@@ -36,23 +36,40 @@ class MonitorTests(unittest.TestCase):
         state = {'schema': 1, 'samples': samples, 'alert': opened}
         issue = {'title': monitor.TITLE, 'body': monitor.MARKER, 'number': 1}
         output = io.StringIO()
+        responses = [([100000, good, 50], 'ok' if good else 'http_401')]
+        if post_deploy and good:
+            responses.append(([100060, confirm, 50], 'ok' if confirm else 'http_403'))
         with (patch.dict(os.environ, {'GITHUB_REPOSITORY': 'test/repo', 'GITHUB_RUN_ID': '42',
                                       'ENTROLY_API_URL': 'https://example.invalid', 'ENTROLY_API_KEY': 'private',
+                                      'GITHUB_EVENT_NAME': 'workflow_run' if post_deploy else 'schedule',
                                       'ENTROLY_NOTIFICATION_TEST': 'false'}),
+              patch.object(monitor.time, 'sleep') as delay,
               patch.object(monitor, 'previous_state', return_value=state),
-              patch.object(monitor, 'probe', return_value=([100000, good, 50], 'ok' if good else 'http_401')),
+              patch.object(monitor, 'probe', side_effect=responses) as probe,
               patch.object(monitor, 'gh', return_value=[issue] if opened else []) as api,
               patch.object(Path, 'write_text') as write, contextlib.redirect_stdout(output)):
-            if good:
+            if responses[-1][0][1]:
                 monitor.main()
             else:
                 with self.assertRaises(SystemExit) as cm:
                     monitor.main()
                 self.assertEqual(cm.exception.code, 1)
-            self.assertEqual(json.loads(write.call_args.args[0])['samples'][-1][1], good)
+            recorded = json.loads(write.call_args.args[0])['samples']
+            self.assertEqual(recorded[-len(responses):], [r[0] for r in responses])
+            self.assertEqual(probe.call_count, len(responses))
+            if post_deploy and good:
+                delay.assert_called_once_with(60)
+            else:
+                delay.assert_not_called()
             self.assertNotIn('private', output.getvalue())
             self.assertNotIn('private', str(api.call_args_list))
             return [c.kwargs['payload'] for c in api.call_args_list if 'payload' in c.kwargs]
+
+    def test_deployment_requires_independent_successes_and_never_masks_failure(self):
+        history = [[90000, False, 100]]
+        self.assertEqual(self.exercise(history, True, post_deploy=True)[-1], {'state': 'closed'})
+        self.assertEqual(self.exercise(history, True, post_deploy=True, confirm=False), [])
+        self.assertEqual(self.exercise(history, False, post_deploy=True), [])
 
     def test_single_failure_fails_job_without_paging(self):
         self.assertEqual(self.exercise([], False, False), [])
@@ -83,6 +100,11 @@ class MonitorTests(unittest.TestCase):
                 sample, result = monitor.probe('https://example.invalid', 'private')
                 self.assertFalse(sample[1])
                 self.assertEqual(result, category)
+            request = call.call_args.args[0]
+            self.assertTrue(request.get_header('User-agent').startswith('Entroly-SLO/'))
+            self.assertEqual(request.get_header('Accept'), 'application/json')
+            call.side_effect = urllib.error.HTTPError('https://example.invalid', 403, 'private', {}, None)
+            self.assertEqual(monitor.probe('https://example.invalid', 'private')[1], 'http_403')
             call.side_effect = urllib.error.HTTPError('https://example.invalid', 401, 'private', {}, None)
             self.assertEqual(monitor.probe('https://example.invalid', 'private')[1], 'http_401')
 
