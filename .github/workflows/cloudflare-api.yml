@@ -66,9 +66,11 @@ jobs:
         run: npx wrangler deployments status --json > previous-deployment.json
       - run: npm run deploy
         env:
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/worker-deploy.jsonl
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - id: smoke
         env:
+          ENTROLY_DEPLOY_OUTPUT: ${{ runner.temp }}/worker-deploy.jsonl
           ENTROLY_API_URL: ${{ vars.ENTROLY_API_URL }}
           ENTROLY_API_KEY: ${{ secrets.ENTROLY_API_KEY }}
         run: node scripts/smoke.mjs
@@ -81,4 +83,4 @@ jobs:
         run: |
           previous=$(node -e "const d=require('./previous-deployment.json'); if(d.versions?.length!==1||d.versions[0].percentage!==100) process.exit(1); process.stdout.write(d.versions[0].version_id)")
           npx wrangler rollback "$previous" --message "Automatic rollback after failed deployment smoke check" --yes
-          ENTROLY_ROLLBACK_CHECK=true node scripts/smoke.mjs
+          ENTROLY_PREVIOUS_REVISION="$previous" ENTROLY_ROLLBACK_CHECK=true node scripts/smoke.mjs

@@ -64,7 +64,12 @@ consumes the account request allowance. Use only synthetic fixtures for probes.
 
 The Cloudflare API workflow validates PRs. After merge, main deploys from Git,
 runs an authenticated smoke check and restores the previous single-version
-deployment on smoke failure. Configure the `cloudflare-production` GitHub
+deployment on smoke failure. The smoke check verifies the Worker revision
+from Wrangler's structured deployment output and the pinned engine. During
+rollout and rollback, it allows up to 12 observations within 90 seconds for
+healthy responses to converge. Authentication, cache and integrity failures
+stop the check immediately. Rollback must serve the saved Worker revision.
+Configure the `cloudflare-production` GitHub
 environment with `CLOUDFLARE_API_TOKEN` (Workers edit scoped as narrowly as possible),
 `ENTROLY_API_KEY` (dedicated synthetic-monitor client), and variable
 `ENTROLY_API_URL`. Provision server digests separately. Never reuse the local
@@ -87,6 +92,9 @@ The separate Cloudflare API SLO monitor workflow requests a real selection check
 schedule, carries 30 days of synthetic samples in rolling
 two-day artifacts, and opens an issue assigned to the repository owner on 14.4×
 availability burn in both 1 hour and 5 minutes, or 6× in both 6 hours and 30 minutes.
+After a successful main push deployment, the monitor also runs a pair of
+authenticated checks 60 seconds apart. A failed first check stops the pair.
+The monitor identifies itself as Entroly-SLO and requests JSON.
 Each failed probe fails its job and reports a fixed category or status code.
 Two consecutive failed observations open an incident even after a scheduling
 gap. A gap of at least 15 minutes emits a warning. Two successes less than

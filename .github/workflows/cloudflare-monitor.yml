@@ -1,5 +1,9 @@
 name: Cloudflare API SLO monitor
 on:
+  workflow_run:
+    workflows: ['Cloudflare API']
+    types: [completed]
+    branches: [main]
   schedule:
     - cron: '*/5 * * * *'
   workflow_dispatch:
@@ -17,7 +21,12 @@ concurrency:
   cancel-in-progress: false
 jobs:
   probe:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-latest
     environment: cloudflare-production
     timeout-minutes: 4
@@ -26,6 +35,8 @@ jobs:
         working-directory: deploy/cloudflare-api
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
