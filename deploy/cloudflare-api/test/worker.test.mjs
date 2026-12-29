@@ -90,14 +90,52 @@ test('handles a near-limit allowed request with the real engine', async () => {
   assert.ok(Buffer.byteLength(JSON.stringify(input)) < 16384);
   assert.equal((await post(input)).status, 200);
 });
-test('client rate limit returns 429 and Retry-After', async () => {
-  let limited = false;
-  for (let i = 0; i < 35; i++) {
-    const response = await post();
-    if (response.status === 429) { assert.equal(response.headers.get('retry-after'), '60'); limited = true; break; }
-    assert.equal(response.status, 200);
+// The local Workers rate limiter uses minute windows. A burst that straddles
+// the reset can legitimately get a fresh allowance; enforce the original
+// request ceiling within ONE window rather than depending on runner timing.
+async function assertRateLimited(request, unthrottledStatus, attempts, now = Date.now) {
+  const minute = () => Math.floor(now() / 60000);
+  const first = minute();
+  let window = first;
+  let count = 0;
+  for (let i = 0; i < 2 * attempts + 1; i++) {
+    const before = minute();
+    if (before !== window) { window = before; count = 0; }
+    const response = await request();
+    const after = minute();
+    assert.ok(after === first || after === first + 1, 'Rate-limit burst crossed more than one minute boundary');
+    if (response.status === 429) {
+      assert.equal(response.headers.get('retry-after'), '60');
+      return;
+    }
+    assert.equal(response.status, unthrottledStatus);
+    if (after !== before) { window = after; count = 0; continue; }
+    count++;
+    assert.ok(count < attempts, `Expected 429 within ${attempts} requests in a single minute window`);
   }
-  assert.ok(limited);
+  assert.fail('Rate-limit burst exhausted without HTTP 429');
+}
+
+test('rate-limit assertion accounts for exactly one minute boundary and fails without throttling', async () => {
+  let clock = 59900;
+  let calls = 0;
+  const now = () => clock;
+  await assertRateLimited(async () => {
+    calls++;
+    clock += 20;
+    return calls === 9
+      ? new Response(null, { status: 429, headers: { 'retry-after': '60' } })
+      : new Response(null, { status: 401 });
+  }, 401, 6, now);
+  assert.equal(calls, 9);
+  await assert.rejects(
+    assertRateLimited(async () => new Response(null, { status: 401 }), 401, 6, now),
+    /Expected 429 within 6 requests/
+  );
+});
+
+test('client rate limit returns 429 and Retry-After', async () => {
+  await assertRateLimited(() => post(), 200, 35);
 });
 test('invalid credential configuration fails closed', async () => {
   const unconfigured = await unstable_dev('src/index.ts', { config: 'wrangler.jsonc', local: true,
@@ -111,12 +149,5 @@ test('invalid credential configuration fails closed', async () => {
 });
 
 test('anonymous traffic is throttled independently of authenticated limits', async () => {
-  let response;
-  for (let i = 0; i < 125; i++) {
-    response = await post(fixture, { headers: { 'cf-connecting-ip': '192.0.2.10' } });
-    if (response.status === 429) break;
-    assert.equal(response.status, 401);
-  }
-  assert.equal(response.status, 429);
-  assert.equal(response.headers.get('retry-after'), '60');
+  await assertRateLimited(() => post(fixture, { headers: { 'cf-connecting-ip': '192.0.2.10' } }), 401, 125);
 });
