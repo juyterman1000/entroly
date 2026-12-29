@@ -7,37 +7,34 @@
 <p align="center">Select context for coding agents and LLM apps, recover omitted evidence, check answers
 against source, and pick up work in another agent.</p>
 
-**Smaller context. Recoverable evidence. Costs you can inspect.**
+**Your agent saw `checkout.py`. The answer was in `tax.py`.**
 
-Start with a local proof, connect the agent you already use, and measure the
-requests that actually pass through Entroly. Context receipts explain what was
-kept and omitted; provider usage shows input, output, cache reads, and cache
-writes. Both help you investigate a bill without treating every removed token
-as a full-price saving.
+Where does checkout round the invoice? In this two-file demo, a 20-token budget
+leaves out the file with the answer. Entroly’s receipt explains the omission
+and lets you recover the exact line from a temporary local store.
 
-**Historical Entroly 1.0.93 result: 9,469 of 9,469 omitted code chunks recovered byte for byte.** We tested the
-native SDK on 340 files from this repository with a 256-token budget per
-file. Recovery used known chunk IDs and a local store about 5.1 times the
-source size. [Rerun the test](docs/benchmarks/source-recovery.md) or inspect the
-[results for each file](benchmarks/results/source_recovery.json).
-
-An agent can see where checkout starts and still miss the line that rounds the
-invoice. In this staged two-file example, a 20-token budget leaves `tax.py` out
-of the selected context. The Entroly receipt records why it was omitted and
-lets you recover and verify the exact source span from a local store.
-
-[Download the Python demo](examples/missing_line_demo.py?raw=true) and run these
-commands from the download folder.
+[Download the Python demo](examples/missing_line_demo.py?raw=true) and run it
+from the download folder. No API key, agent, or access to your code required.
 
 ```bash
 python -m pip install "entroly==1.0.94"
 python missing_line_demo.py
 ```
 
-Look for `Omitted: tax.py (budget_limit)` and `Recovered tax.py exactly`. The
-demo uses only its built-in fixture and a temporary store. It runs without an
-agent, a provider API key, or access to your repository. To try Entroly on your
-own code, [follow the local install and verification steps](#install).
+Look for `Omitted: tax.py (budget_limit)`, then `Recovered tax.py exactly`.
+The recovered line is `return round(subtotal * (1 + rate), 2)`.
+[Try it on your own code](#install).
+
+**Same Llama. Different hint.** In a small RSI pilot, Llama 3.1 8B passed
+**3 of 4** held-out synthetic JSON tasks with the hint Entroly picked,
+up from **0 of 4** with either the original hint or no hint.
+[See the five words that broke the fourth answer](#rsi-pilot-on-llama-31-8b).
+
+**On this repository**, Entroly 1.0.93 recovered **9,469 of 9,469 omitted code
+chunks** byte for byte. The native SDK test used 340 files, a 256-token budget
+per file, known chunk IDs and a local store about 5.1 times the source size.
+[Rerun the test](docs/benchmarks/source-recovery.md) or inspect the
+[results for each file](benchmarks/results/source_recovery.json).
 
 <p align="center">
   <b><a href="docs/assets/proof_local.mp4">Watch the local demo</a> · <a href="#quickstart--by-how-you-work">Connect your agent</a> · <a href="docs/agent-continuity.md">Resume interrupted work</a> · <a href="#benchmarks">Review the benchmarks</a></b>
@@ -434,10 +431,78 @@ be extrapolated to more aggressive compression or other models.</sub>
 
 ## Research
 
-[Closed RSI research preview](docs/closed-rsi-preview.md) is an opt-in, session-only
-experiment for local MCP. It compares file-ranking update rules using scoped reads
-and reported test outcomes. Learning makes zero extra model calls and leaves
-production retrieval unchanged. The guide includes a reproducible offline benchmark.
+### RSI pilot on Llama 3.1 8B
+
+**A longer hint led to shorter answers.** We asked a local model to turn
+shipping rules into strict JSON. After eight practice tasks, the pilot used
+[OnlinePrism](entroly/online_learner.py) weights to choose one of four
+prewritten hints based on which answers passed. It picked an example showing
+the JSON format with different prices. We froze that choice and tried all three prompts on
+the same four new rules.
+
+| Prompt on the four held-out tasks | Strict passes | Input tokens | Output tokens | Total tokens | Time across calls |
+|---|---:|---:|---:|---:|---:|
+| No hint | 0/4 | 276 | 361 | 637 | 59.640 s |
+| Initial fixed hint | 0/4 | 332 | 200 | 532 | 38.140 s |
+| **Learned hint** | **3/4** | 388 | 66 | **454** | **22.548 s** |
+
+Compared with the fixed hint, the learned hint used 56 more input tokens
+and **67% fewer output tokens**. Across the four held-out tasks, that meant
+**14.7% fewer total tokens** and **40.9% less elapsed time**. The eight
+training calls added 1,236 tokens and 121.093 s. Including training, the
+learned approach used more tokens and took longer in this pilot.
+
+**The fourth answer got the prices right.** Llama put `Here is the JSON output:`
+before the opening brace. Those five words made the response invalid JSON,
+so the grader rejected it.
+
+<details>
+<summary>Check the scores, settings and limits of this pilot</summary>
+
+Each row below shows **input + output tokens** and elapsed seconds for one
+held-out task. The grader required bare JSON with the correct schema, fees
+and inclusive thresholds. Only the first three learned responses passed.
+
+| Task | No hint | Initial fixed hint | Learned hint |
+|---|---:|---:|---:|
+| 1 | 69 + 81 · 14.453 s | 83 + 50 · 9.125 s | 97 + 15 · 4.813 s |
+| 2 | 69 + 82 · 12.890 s | 83 + 50 · 9.078 s | 97 + 15 · 7.000 s |
+| 3 | 69 + 128 · 21.750 s | 83 + 50 · 9.047 s | 97 + 15 · 5.016 s |
+| 4 | 69 + 70 · 10.547 s | 83 + 50 · 10.890 s | 97 + 21 · 5.719 s |
+
+- **Run** — Local Llama 3.1 8B (Q4_K_M), temperature 0, 2,048-token context,
+  128-token output cap, seed `20261227`. Eight training calls and twelve
+  evaluation calls. Each task used the same facts and generation settings
+  across the three prompts, in randomized order.
+- **Comparison** — Three wins, no losses and one tie against the initial hint
+  (two-sided paired sign test, p = 0.25). We did not test a fixed prompt
+  handpicked to include the same worked example.
+- **Scope** — One synthetic task family and one seed. This is a prompt-selection
+  experiment within our recursive self-improvement (RSI) research. It does
+  not establish a gain on coding tasks or show the learning rule improved itself.
+- **Provenance** — We regraded all 20 recorded outputs. The pilot’s learner
+  file hash differs from this checkout. Replaying the recorded feedback with
+  [the replay version](https://github.com/juyterman1000/entroly/blob/96bd091daa464b88a0d0d2154ed2b9185baaa3c7/entroly/online_learner.py)
+  reproduced the hint choice and weights to within `1e-15`. Timings are from the original run.
+
+</details>
+
+### What happens when the pattern changes?
+
+The separate [Closed RSI research preview](docs/closed-rsi-preview.md) tests
+file rankings in the background. On a scripted three-file workload, it changed
+its ranking rule twice and rolled back once when the pattern changed. It made
+**zero extra model calls** and never reordered the files the agent received.
+
+Across the 73 reads in the main script, the shadow ranker predicted the first file
+**10/73** times versus **0/73** for the original order. Eight of those hits
+came in one eight-read stretch. Both scored **32/32** on a separate control.
+This opt-in, session-only MCP experiment measures file predictions, not bug fixes.
+
+[Inspect every phase](docs/closed-rsi-preview.md#reproduce-locally) or run
+`python -m benchmarks.closed_rsi_preview` from a source checkout.
+
+### Other research
 
 Entroly includes the following research-oriented implementations. A module's
 presence does not establish production reliability, mathematical novelty, or
