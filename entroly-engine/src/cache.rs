@@ -2223,6 +2223,40 @@ mod tests {
     // ── Cost Model ──
 
     #[test]
+    fn cache_output_estimates_distinguish_model_variants() {
+        // USD for 10,000 output tokens. Include prefixed IDs and dated snapshots.
+        for (id, expected) in [
+            ("gpt-4o", 0.10),
+            ("OPENAI/GPT-4O-MINI", 0.006),
+            ("gpt-4.1", 0.08),
+            ("gpt-4.1-mini-2025-04-14", 0.016),
+            ("gpt-4.1-nano", 0.004),
+            ("claude-opus-4-5", 0.25),
+            ("anthropic:claude-opus-4-6", 0.25),
+            ("claude-opus-4-7", 0.25),
+            ("claude-opus-4-8", 0.25),
+            ("gemini-2.5-pro", 0.10),
+            ("gemini-2.5-flash", 0.025),
+            ("gemini-2.5-flash-lite", 0.004),
+        ] {
+            let model = CostModel::for_model(id);
+            let cost = model.cost_per_token * 10_000.0;
+            assert!((cost - expected).abs() < 1e-12, "{id} cost {cost}");
+            let net = model.utility(1.0, 10_000, 0);
+            assert!((net - (expected - model.memory_cost_per_entry)).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn unknown_model_retains_the_cache_default() {
+        for id in ["", "local-inference", "acme/experiment-v2"] {
+            let model = CostModel::for_model(id);
+            assert_eq!(model.cost_per_token, CostModel::default().cost_per_token);
+            assert_eq!(model.cost_per_token, 0.000015);
+        }
+    }
+
+    #[test]
     fn test_cost_model_expensive_better() {
         let cm = CostModel::default();
         let cheap = cm.utility(0.5, 10, 0);
@@ -2281,40 +2315,6 @@ mod tests {
             expensive < 10.0,
             "legacy recompute_cost must not override the model"
         );
-    }
-
-    #[test]
-    fn cache_output_estimates_distinguish_model_variants() {
-        // USD for 10,000 output tokens. Include prefixed IDs and dated snapshots.
-        for (id, expected) in [
-            ("gpt-4o", 0.10),
-            ("OPENAI/GPT-4O-MINI", 0.006),
-            ("gpt-4.1", 0.08),
-            ("gpt-4.1-mini-2025-04-14", 0.016),
-            ("gpt-4.1-nano", 0.004),
-            ("claude-opus-4-5", 0.25),
-            ("anthropic:claude-opus-4-6", 0.25),
-            ("claude-opus-4-7", 0.25),
-            ("claude-opus-4-8", 0.25),
-            ("gemini-2.5-pro", 0.10),
-            ("gemini-2.5-flash", 0.025),
-            ("gemini-2.5-flash-lite", 0.004),
-        ] {
-            let model = CostModel::for_model(id);
-            let cost = model.cost_per_token * 10_000.0;
-            assert!((cost - expected).abs() < 1e-12, "{id} cost {cost}");
-            let net = model.utility(1.0, 10_000, 0);
-            assert!((net - (expected - model.memory_cost_per_entry)).abs() < 1e-12);
-        }
-    }
-
-    #[test]
-    fn unknown_model_retains_the_cache_default() {
-        for id in ["", "local-inference", "some-local-model"] {
-            let model = CostModel::for_model(id);
-            assert_eq!(model.cost_per_token, CostModel::default().cost_per_token);
-            assert_eq!(model.cost_per_token, 0.000015);
-        }
     }
 
     // ── Hit Predictor (Linear Bandit) ──
