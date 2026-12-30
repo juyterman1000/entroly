@@ -89,8 +89,8 @@ per file, known chunk IDs and a local store about 5.1 times the source size.
 ## What is Entroly? (in plain English)
 
 Entroly checks AI work against rules and source evidence. It also provides
-token-efficiency tooling for AI coding agents and LLM apps. Its Context
-Assurance layer selects evidence within a token budget. Context Receipts
+token-efficiency tooling for AI coding agents and LLM apps. Its
+Context Assurance layer selects evidence within a token budget. Context Receipts
 record what was kept, what was omitted, and why. A receipt provides a handle to recover the
 exact original bytes from content-addressed evidence while the referenced local
 store and source bytes remain available. You can try recoverable context compression
@@ -390,10 +390,10 @@ WITNESS scored **84.92% accuracy on 16,000 held-out decisions**. AUROC was
 0.7976 across 20,000 decisions. On a shared 1,200-decision sample, WITNESS
 scored 86.58% and the `gpt-4o-mini` judge scored 86.25%.
 
-**How much evidence did PRISM-R keep?** In a frozen retrieval test, this
-opt-in selector retained the answer-bearing passage in **298 of 300 cases**
-while selecting 1.02 of 16 passages on average. The paired exact McNemar
-test against BM25 gave p = 0.21875.
+**Frozen evidence-selection benchmark.** The opt-in PRISM-R selector
+retained the answer-bearing passage in **298 of 300 cases** while selecting
+1.02 of 16 passages on average. This experiment measures retrieval of the
+known answer passage. The paired exact McNemar test against BM25 gave p=0.21875.
 [Read the PRISM-R protocol](docs/benchmarks/neural-evidence-frontier.md).
 
 ### Read less while keeping the evidence you need
@@ -735,12 +735,12 @@ Each host connects through its own MCP or extension interface.
 | VS Code / Copilot agent mode | Agent-plugin hook where supported; MCP fallback | Host-version dependent |
 | IntelliJ / JetBrains AI | MCP or supported custom endpoint | Advisory until a lifecycle hook is verified |
 | GitHub Copilot CLI | MCP (subscription) / proxy (BYOK) | Supported |
-| Cortex Code | SDK/library boundary only | SDK integration |
+| Cortex Code | SDK/library boundary only | Not validated as a wrap target |
 | Aider, OpenCode, and 30+ more | Session-scoped OpenAI-compatible proxy | One command |
 
 The host controls hook execution. For provider usage measurements, route
-requests through the Entroly proxy. Native Copilot subscription requests stay
-on GitHub’s hosted path. [Check your agent’s integration](docs/agent-compatibility.md).
+requests through the Entroly proxy. Entroly does not claim interception of GitHub-hosted subscription inference on Copilot’s native path.
+[Check your agent’s integration](docs/agent-compatibility.md).
 
 For model-specific details, including Anthropic, Google, and OpenAI metadata, see **[docs/DETAILS.md](docs/DETAILS.md)**.
 

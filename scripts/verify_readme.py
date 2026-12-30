@@ -43,7 +43,7 @@ INSTALL_TEXT = Path("scripts/install.sh").read_text(encoding="utf-8")
 OPENCLAW_TEXT = Path("integrations/openclaw/README.md").read_text(encoding="utf-8")
 
 # === Intentional public product profiles ===
-# The headline below is FROZEN. See the positioning adopted in #634 and
+# The headline below is FROZEN. See the positioning adopted in #720 and
 # tests/test_discovery_metadata.py. Keep both checks aligned.
 #
 # This check pins the headline string. Historically each rewrite came with
@@ -57,7 +57,7 @@ check(
         all(
             phrase in README_TEXT
             for phrase in (
-                "Entroly · The local-first AI efficiency layer",
+                '<h1 align="center">Entroly · The local-first AI verification and reliability layer</h1>',
                 "Select context for coding agents and LLM apps, recover omitted evidence, check answers\n"
                 "against source, and pick up work in another agent.",
                 "content-addressed evidence",
