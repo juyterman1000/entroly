@@ -1,0 +1,549 @@
+{
+  "archived_scores": {
+    "bfcl": {
+      "baseline": {
+        "correct": 50,
+        "tokens": 142479
+      },
+      "budget": 500,
+      "entroly": {
+        "correct": 50,
+        "tokens": 29485
+      },
+      "input_sha256": {
+        "bfcl_accuracy.json": "b28b81d4f354e830d0082413dacc85a6191356c739fd8c083fbcddd5d83dbd3b",
+        "bfcl_audit.jsonl": "9cf1489ff057e188ebfc72eb3dfcdb8b45f935554df5f9879963586e1f351ae2"
+      },
+      "n": 50,
+      "source_revision": "0a54982698ee",
+      "token_reduction_pct": 79.3
+    },
+    "gsm8k": {
+      "baseline": {
+        "correct": 17,
+        "tokens": 5660
+      },
+      "budget": 50000,
+      "entroly": {
+        "correct": 17,
+        "tokens": 5889
+      },
+      "input_sha256": {
+        "gsm8k_accuracy.json": "24dd6d56650212ec18547b3a359e1a33847306e30893064f1ed18c28605f4920",
+        "gsm8k_audit.jsonl": "fadde374a15566874b64c80420c6b442d928fada9da57d3ac278f1edef8251dd"
+      },
+      "n": 20,
+      "source_revision": "ea7b7b2d43b4",
+      "token_reduction_pct": -4.0
+    },
+    "longbench": {
+      "baseline": {
+        "correct": 32,
+        "tokens": 632617
+      },
+      "budget": 2000,
+      "entroly": {
+        "correct": 33,
+        "tokens": 93006
+      },
+      "input_sha256": {
+        "longbench_accuracy.json": "54023f5850742fc17bdd161fd7f7986ce5d483aedb807ea33cfbd5057b0d44aa",
+        "longbench_audit.jsonl": "9fc8f07a8d3d8daf9e32aaadd21205c40ef1dc2dd9be65a089be725b411be7d0"
+      },
+      "n": 50,
+      "source_revision": "0a54982698ee",
+      "token_reduction_pct": 85.3
+    },
+    "mmlu": {
+      "baseline": {
+        "correct": 17,
+        "tokens": 1542
+      },
+      "budget": 50000,
+      "entroly": {
+        "correct": 17,
+        "tokens": 1542
+      },
+      "input_sha256": {
+        "mmlu_accuracy.json": "defb3bba900337ddf41b5c1269ea629bc5587e89efddd1f6e08bb3cc2979d669",
+        "mmlu_audit.jsonl": "d2c9be7b459ddb97f291ddbde45c4ae4525e7e777bc11cd814f8220df2889e3a"
+      },
+      "n": 20,
+      "source_revision": "0a54982698ee",
+      "token_reduction_pct": 0.0
+    },
+    "needle": {
+      "baseline": {
+        "correct": 20,
+        "tokens": 216153
+      },
+      "budget": 2000,
+      "entroly": {
+        "correct": 20,
+        "tokens": 1128
+      },
+      "input_sha256": {
+        "needle_accuracy.json": "8c7011df7d5ec6327e61f1db2e5f64fb694a16974af7d9892f3c1421fce5604f",
+        "needle_audit.jsonl": "c4873fd3167b8d0da8221bedd8fcf251026a40fb5d1a38cd0d9f35a783991ee2"
+      },
+      "n": 20,
+      "source_revision": "0a54982698ee",
+      "token_reduction_pct": 99.5
+    },
+    "squad": {
+      "baseline": {
+        "correct": 40,
+        "tokens": 11643
+      },
+      "budget": 100,
+      "entroly": {
+        "correct": 36,
+        "tokens": 6542
+      },
+      "input_sha256": {
+        "squad_accuracy.json": "159de5dc4239eaf6815bf4bcff9c48c2bcea23881326e152e6576c49da417bb5",
+        "squad_audit.jsonl": "1319e8fabda2ce3a251e1a2f1172b0d1f6d98c64aa8e91f8d0bc82ad06f2038d"
+      },
+      "n": 50,
+      "source_revision": "0a54982698ee",
+      "token_reduction_pct": 43.8
+    },
+    "truthfulqa": {
+      "baseline": {
+        "correct": 18,
+        "tokens": 1712
+      },
+      "budget": 50000,
+      "entroly": {
+        "correct": 18,
+        "tokens": 1712
+      },
+      "input_sha256": {
+        "truthfulqa_accuracy.json": "e59abbe64e1ef2d6cabb098fd97060ec7ba3040acde5410b6b5a820ab97e3332",
+        "truthfulqa_audit.jsonl": "8c8d3ef531e523c747c2d12129b57986811c26a599739d406737f4b077034c38"
+      },
+      "n": 20,
+      "source_revision": "0a54982698ee",
+      "token_reduction_pct": 0.0
+    }
+  },
+  "benchmark_module": "benchmarks/readme_evidence.py",
+  "claim_scope": "Synthetic permission-check order and a separate replay of saved gpt-4o-mini grades and total tokens.",
+  "harness_sha256": "dcc2c80376b11378bee1312fb349d707315adde4d56bc813f44c4a47b1dfde48",
+  "headline_eligible": false,
+  "implementation": {
+    "commit": "6656fcabd41a0c9e882eae120ebdf8142b1de2b1"
+  },
+  "limitations": [
+    "First failure is a one-based position in a complete scan, not latency or checks skipped.",
+    "The permission cases deliberately repeat one defect family, then switch to a missing grant.",
+    "The archive replay checks saved grades and counts. It does not rerun the model or certify the original harness.",
+    "The seven workloads use different budgets. Total tokens include input and output."
+  ],
+  "reproduction_command": "python -m benchmarks.readme_evidence --check benchmarks/results/readme_evidence.json",
+  "sample_size": {
+    "archived_pairs": 230,
+    "served_pairs": 16
+  },
+  "verification": {
+    "accepted_per_mode": 2,
+    "blocked_per_mode": 33,
+    "cases": [
+      {
+        "adaptive_first": null,
+        "adaptive_first_family": "grants",
+        "decision": "accept_within_scope",
+        "fixed_first": null,
+        "pair": null,
+        "stage": "valid"
+      },
+      {
+        "adaptive_first": 66,
+        "adaptive_first_family": "grants",
+        "decision": "block",
+        "fixed_first": 66,
+        "pair": [
+          "role_0",
+          "invoices"
+        ],
+        "stage": "screen"
+      },
+      {
+        "adaptive_first": 70,
+        "adaptive_first_family": "grants",
+        "decision": "block",
+        "fixed_first": 70,
+        "pair": [
+          "role_1",
+          "invoices"
+        ],
+        "stage": "screen"
+      },
+      {
+        "adaptive_first": 74,
+        "adaptive_first_family": "grants",
+        "decision": "block",
+        "fixed_first": 74,
+        "pair": [
+          "role_2",
+          "invoices"
+        ],
+        "stage": "screen"
+      },
+      {
+        "adaptive_first": 78,
+        "adaptive_first_family": "grants",
+        "decision": "block",
+        "fixed_first": 78,
+        "pair": [
+          "role_3",
+          "invoices"
+        ],
+        "stage": "screen"
+      },
+      {
+        "adaptive_first": 82,
+        "adaptive_first_family": "grants",
+        "decision": "block",
+        "fixed_first": 82,
+        "pair": [
+          "role_4",
+          "invoices"
+        ],
+        "stage": "screen"
+      },
+      {
+        "adaptive_first": 86,
+        "adaptive_first_family": "grants",
+        "decision": "block",
+        "fixed_first": 86,
+        "pair": [
+          "role_5",
+          "invoices"
+        ],
+        "stage": "screen"
+      },
+      {
+        "adaptive_first": 90,
+        "adaptive_first_family": "grants",
+        "decision": "block",
+        "fixed_first": 90,
+        "pair": [
+          "role_6",
+          "invoices"
+        ],
+        "stage": "screen"
+      },
+      {
+        "adaptive_first": 94,
+        "adaptive_first_family": "grants",
+        "decision": "block",
+        "fixed_first": 94,
+        "pair": [
+          "role_7",
+          "invoices"
+        ],
+        "stage": "screen"
+      },
+      {
+        "adaptive_first": 67,
+        "adaptive_first_family": "grants",
+        "decision": "block",
+        "fixed_first": 67,
+        "pair": [
+          "role_0",
+          "payments"
+        ],
+        "stage": "validation"
+      },
+      {
+        "adaptive_first": 71,
+        "adaptive_first_family": "grants",
+        "decision": "block",
+        "fixed_first": 71,
+        "pair": [
+          "role_1",
+          "payments"
+        ],
+        "stage": "validation"
+      },
+      {
+        "adaptive_first": 75,
+        "adaptive_first_family": "grants",
+        "decision": "block",
+        "fixed_first": 75,
+        "pair": [
+          "role_2",
+          "payments"
+        ],
+        "stage": "validation"
+      },
+      {
+        "adaptive_first": 79,
+        "adaptive_first_family": "grants",
+        "decision": "block",
+        "fixed_first": 79,
+        "pair": [
+          "role_3",
+          "payments"
+        ],
+        "stage": "validation"
+      },
+      {
+        "adaptive_first": 83,
+        "adaptive_first_family": "grants",
+        "decision": "block",
+        "fixed_first": 83,
+        "pair": [
+          "role_4",
+          "payments"
+        ],
+        "stage": "validation"
+      },
+      {
+        "adaptive_first": 87,
+        "adaptive_first_family": "grants",
+        "decision": "block",
+        "fixed_first": 87,
+        "pair": [
+          "role_5",
+          "payments"
+        ],
+        "stage": "validation"
+      },
+      {
+        "adaptive_first": 91,
+        "adaptive_first_family": "grants",
+        "decision": "block",
+        "fixed_first": 91,
+        "pair": [
+          "role_6",
+          "payments"
+        ],
+        "stage": "validation"
+      },
+      {
+        "adaptive_first": 95,
+        "adaptive_first_family": "grants",
+        "decision": "block",
+        "fixed_first": 95,
+        "pair": [
+          "role_7",
+          "payments"
+        ],
+        "stage": "validation"
+      },
+      {
+        "adaptive_first": 1,
+        "adaptive_first_family": "default_deny",
+        "decision": "block",
+        "fixed_first": 65,
+        "pair": [
+          "role_0",
+          "orders"
+        ],
+        "stage": "served"
+      },
+      {
+        "adaptive_first": 4,
+        "adaptive_first_family": "default_deny",
+        "decision": "block",
+        "fixed_first": 68,
+        "pair": [
+          "role_0",
+          "reports"
+        ],
+        "stage": "served"
+      },
+      {
+        "adaptive_first": 5,
+        "adaptive_first_family": "default_deny",
+        "decision": "block",
+        "fixed_first": 69,
+        "pair": [
+          "role_1",
+          "orders"
+        ],
+        "stage": "served"
+      },
+      {
+        "adaptive_first": 8,
+        "adaptive_first_family": "default_deny",
+        "decision": "block",
+        "fixed_first": 72,
+        "pair": [
+          "role_1",
+          "reports"
+        ],
+        "stage": "served"
+      },
+      {
+        "adaptive_first": 9,
+        "adaptive_first_family": "default_deny",
+        "decision": "block",
+        "fixed_first": 73,
+        "pair": [
+          "role_2",
+          "orders"
+        ],
+        "stage": "served"
+      },
+      {
+        "adaptive_first": 12,
+        "adaptive_first_family": "default_deny",
+        "decision": "block",
+        "fixed_first": 76,
+        "pair": [
+          "role_2",
+          "reports"
+        ],
+        "stage": "served"
+      },
+      {
+        "adaptive_first": 13,
+        "adaptive_first_family": "default_deny",
+        "decision": "block",
+        "fixed_first": 77,
+        "pair": [
+          "role_3",
+          "orders"
+        ],
+        "stage": "served"
+      },
+      {
+        "adaptive_first": 16,
+        "adaptive_first_family": "default_deny",
+        "decision": "block",
+        "fixed_first": 80,
+        "pair": [
+          "role_3",
+          "reports"
+        ],
+        "stage": "served"
+      },
+      {
+        "adaptive_first": 17,
+        "adaptive_first_family": "default_deny",
+        "decision": "block",
+        "fixed_first": 81,
+        "pair": [
+          "role_4",
+          "orders"
+        ],
+        "stage": "served"
+      },
+      {
+        "adaptive_first": 20,
+        "adaptive_first_family": "default_deny",
+        "decision": "block",
+        "fixed_first": 84,
+        "pair": [
+          "role_4",
+          "reports"
+        ],
+        "stage": "served"
+      },
+      {
+        "adaptive_first": 21,
+        "adaptive_first_family": "default_deny",
+        "decision": "block",
+        "fixed_first": 85,
+        "pair": [
+          "role_5",
+          "orders"
+        ],
+        "stage": "served"
+      },
+      {
+        "adaptive_first": 24,
+        "adaptive_first_family": "default_deny",
+        "decision": "block",
+        "fixed_first": 88,
+        "pair": [
+          "role_5",
+          "reports"
+        ],
+        "stage": "served"
+      },
+      {
+        "adaptive_first": 25,
+        "adaptive_first_family": "default_deny",
+        "decision": "block",
+        "fixed_first": 89,
+        "pair": [
+          "role_6",
+          "orders"
+        ],
+        "stage": "served"
+      },
+      {
+        "adaptive_first": 28,
+        "adaptive_first_family": "default_deny",
+        "decision": "block",
+        "fixed_first": 92,
+        "pair": [
+          "role_6",
+          "reports"
+        ],
+        "stage": "served"
+      },
+      {
+        "adaptive_first": 29,
+        "adaptive_first_family": "default_deny",
+        "decision": "block",
+        "fixed_first": 93,
+        "pair": [
+          "role_7",
+          "orders"
+        ],
+        "stage": "served"
+      },
+      {
+        "adaptive_first": 32,
+        "adaptive_first_family": "default_deny",
+        "decision": "block",
+        "fixed_first": 96,
+        "pair": [
+          "role_7",
+          "reports"
+        ],
+        "stage": "served"
+      },
+      {
+        "adaptive_first": 33,
+        "adaptive_first_family": "default_deny",
+        "decision": "block",
+        "fixed_first": 1,
+        "pair": [
+          "role_0",
+          "orders"
+        ],
+        "stage": "reversal"
+      },
+      {
+        "adaptive_first": null,
+        "adaptive_first_family": "grants",
+        "decision": "accept_within_scope",
+        "fixed_first": null,
+        "pair": null,
+        "stage": "valid"
+      }
+    ],
+    "checks_per_artifact_per_mode": 96,
+    "earlier": 16,
+    "extra_model_calls": 0,
+    "fixture": "rbac.v1, 8 roles x 4 resources x 3 actions, read and write allowed",
+    "median_first_failure_adaptive": 16.5,
+    "median_first_failure_fixed": 80.5,
+    "promotion": {
+      "first_failure_checks_candidate": 136,
+      "first_failure_checks_fixed": 648,
+      "first_failure_checks_previous": 648,
+      "no_regression": true,
+      "samples": 8,
+      "strict_wins": 8
+    },
+    "rollbacks": 1,
+    "served_cases": 16
+  }
+}
