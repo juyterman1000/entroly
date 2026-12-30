@@ -71,11 +71,11 @@ def replay(root):
     approved, artifact = root / "approved.json", project / "permissions.json"
     roles = [f"role_{i}" for i in range(8)]
     resources = ["orders", "invoices", "payments", "reports"]
-    pairs = [(r, s) for r in roles for s in resources]
+    role_resources = [(role, resource) for role in roles for resource in resources]
     actions = ["read", "write", "delete"]
     rules = [
-        {"id": f"R{i}", "role": r, "resource": s, "allow": actions[:2]}
-        for i, (r, s) in enumerate(pairs, 1)
+        {"id": f"R{rule_id}", "role": role, "resource": resource, "allow": actions[:2]}
+        for rule_id, (role, resource) in enumerate(role_resources, start=1)
     ]
     contract = {
         "schema": "rbac.v1", "approved": True, "revision": 1,
@@ -98,7 +98,7 @@ def replay(root):
         expected = "block" if pair else "accept_within_scope"
         require(a["artifact_sha256"] == b["artifact_sha256"], stage)
         require(a["decision"] == b["decision"] == expected, stage)
-        require(a["checks"] == b["checks"] == len(pairs) * len(actions), stage)
+        require(a["checks"] == b["checks"] == len(role_resources) * len(actions), stage)
         require(a["learning"]["extra_model_calls"] == b["learning"]["extra_model_calls"] == 0, stage)
         cases.append({
             "stage": stage, "pair": list(pair) if pair else None, "decision": expected,
@@ -118,13 +118,13 @@ def replay(root):
     for role in roles:
         for resource in (resources[0], resources[3]):
             compare("served", (role, resource))
-    shifted = compare("reversal", pairs[0])
+    shifted = compare("reversal", role_resources[0])
     require(shifted["rollbacks"] == 1 and shifted["order"][0] == "grants", "rollback")
     compare("valid")
     served = [c for c in cases if c["stage"] == "served"]
     return {
         "fixture": "rbac.v1, 8 roles x 4 resources x 3 actions, read and write allowed",
-        "checks_per_artifact_per_mode": len(pairs) * len(actions),
+        "checks_per_artifact_per_mode": len(role_resources) * len(actions),
         "blocked_per_mode": sum(c["decision"] == "block" for c in cases),
         "accepted_per_mode": sum(c["decision"] == "accept_within_scope" for c in cases),
         "promotion": status["comparison"],

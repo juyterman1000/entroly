@@ -129,7 +129,7 @@
   },
   "benchmark_module": "benchmarks/readme_evidence.py",
   "claim_scope": "Synthetic permission-check order and a separate replay of saved gpt-4o-mini grades and total tokens.",
-  "harness_sha256": "ab3377dc76ae9fd72030eb16495f6ede25af6a3c4868c465672a5b8b7c4eabe6",
+  "harness_sha256": "dcc2c80376b11378bee1312fb349d707315adde4d56bc813f44c4a47b1dfde48",
   "headline_eligible": false,
   "implementation": {
     "commit": "6656fcabd41a0c9e882eae120ebdf8142b1de2b1"
