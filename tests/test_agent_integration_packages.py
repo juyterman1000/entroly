@@ -261,6 +261,20 @@ def test_glama_metadata_declares_repository_maintainer() -> None:
     assert metadata["maintainers"] == ["juyterman1000"]
 
 
+def test_local_container_installs_the_checkout_engine() -> None:
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    stages = dockerfile.split("FROM python:")[1:]
+    assert len(stages) == 2
+    builder, runtime = stages
+    for crate in ("entroly-qccr", "entroly-engine", "entroly-core"):
+        assert f"COPY {crate}/ ./{crate}/" in builder
+    assert "maturin build --locked" in builder
+    assert "COPY --from=builder /build/wheels/*.whl /tmp/wheels/" in runtime
+    install = next(line for line in runtime.splitlines() if "pip install" in line)
+    assert "/tmp/wheels/entroly_core-*.whl" in install
+    assert '".[full]"' in install
+
+
 def test_public_registry_launchers_select_compact_mcp_profile() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     assert "ENV ENTROLY_MCP_PROFILE=public" in dockerfile
