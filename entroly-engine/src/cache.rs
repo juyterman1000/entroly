@@ -146,12 +146,11 @@ impl CacheEntry {
 ///
 /// U(entry) = P(hit) × (recompute_usd + latency_usd) − memory_usd
 ///
-/// This optimizes *real-world cost savings*, not abstract hit rate.
-/// Default pricing is GPT-4o output ($0.000015/token) — the most common
-/// model in production. Use `CostModel::for_model(name)` for auto-detection.
+/// The cache uses an estimated output cost to rank entries. Use
+/// `CostModel::for_model` for local estimates or set the actual rate directly.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CostModel {
-    /// Cost per output token (dollars). Default: $0.000015 (GPT-4o output).
+    /// Estimated cost per output token in USD. Default: $0.000015.
     pub cost_per_token: f64,
     /// Average latency saved per cache hit (ms). Default: 2000ms.
     pub latency_saved_ms: f64,
@@ -166,8 +165,6 @@ pub struct CostModel {
 
 impl Default for CostModel {
     fn default() -> Self {
-        // GPT-4o output pricing ($0.000015/token) — realistic industry median.
-        // Developers never need to configure this; it just works.
         CostModel {
             cost_per_token: 0.000015,
             latency_saved_ms: 2000.0,
@@ -178,22 +175,21 @@ impl Default for CostModel {
 }
 
 impl CostModel {
-    /// Auto-detect pricing from model name (case-insensitive substring match).
-    ///
-    /// Covers: OpenAI, Anthropic, Google, DeepSeek, Meta, Mistral.
-    /// Falls back to GPT-4o pricing ($0.000015/token) for unknown models.
-    ///
-    /// Prices are output token costs in USD, read from the dated `llm-prices`
-    /// table; the substring table below only covers ids it does not know.
+    /// Estimate the standard text output cost locally, matching specific model
+    /// variants before their families. Unrecognized names use the cache default.
+    /// Billing tiers, input length and negotiated discounts are outside this estimate.
     pub fn for_model(model_name: &str) -> Self {
         let name = model_name.to_lowercase();
-        let listed = llm_prices::lookup(model_name).and_then(|p| p.output);
-        let cost_per_token = if let Some(per_million) = listed {
-            per_million / 1_000_000.0
-        } else if name.contains("gpt-4o-mini") {
+        let cost_per_token = if name.contains("gpt-4o-mini") {
             0.0000006 // $0.60/M output
         } else if name.contains("gpt-4o") {
-            0.000015 // $15/M output
+            0.00001 // $10/M output
+        } else if name.contains("gpt-4.1-nano") {
+            0.0000004
+        } else if name.contains("gpt-4.1-mini") {
+            0.0000016
+        } else if name.contains("gpt-4.1") {
+            0.000008
         } else if name.contains("gpt-4-turbo") || name.contains("gpt-4-1") {
             0.00003 // $30/M output
         } else if name.contains("gpt-4") {
@@ -210,8 +206,18 @@ impl CostModel {
             0.000075 // $75/M output
         } else if name.contains("claude-3-haiku") || name.contains("claude-3.5-haiku") {
             0.000005 // $5/M output
+        } else if name.contains("claude-opus-4-5")
+            || name.contains("claude-opus-4-6")
+            || name.contains("claude-opus-4-7")
+            || name.contains("claude-opus-4-8")
+        {
+            0.000025
         } else if name.contains("claude") {
             0.000015 // default Claude
+        } else if name.contains("gemini-2.5-flash-lite") {
+            0.0000004
+        } else if name.contains("gemini-2.5-flash") {
+            0.0000025
         } else if name.contains("gemini-1.5-pro") || name.contains("gemini-2") {
             0.00001 // $10/M output
         } else if name.contains("gemini-1.5-flash") || name.contains("gemini-flash") {
@@ -227,7 +233,7 @@ impl CostModel {
         } else if name.contains("mistral") || name.contains("mixtral") {
             0.000002 // $2/M output
         } else {
-            0.000015 // safe default: GPT-4o tier
+            return Self::default();
         };
         CostModel {
             cost_per_token,
@@ -2278,14 +2284,37 @@ mod tests {
     }
 
     #[test]
-    fn for_model_uses_current_list_prices() {
-        let per_m = |m: &str| CostModel::for_model(m).cost_per_token * 1_000_000.0;
-        assert!((per_m("gpt-4o") - 10.0).abs() < 1e-9);
-        assert!((per_m("gpt-4.1") - 8.0).abs() < 1e-9);
-        assert!((per_m("claude-opus-4-5") - 25.0).abs() < 1e-9);
-        assert!((per_m("gemini-2.5-pro") - 10.0).abs() < 1e-9);
-        // Unknown ids still fall back to the built-in table.
-        assert!((per_m("some-local-model") - 15.0).abs() < 1e-9);
+    fn cache_output_estimates_distinguish_model_variants() {
+        // USD for 10,000 output tokens. Include prefixed IDs and dated snapshots.
+        for (id, expected) in [
+            ("gpt-4o", 0.10),
+            ("OPENAI/GPT-4O-MINI", 0.006),
+            ("gpt-4.1", 0.08),
+            ("gpt-4.1-mini-2025-04-14", 0.016),
+            ("gpt-4.1-nano", 0.004),
+            ("claude-opus-4-5", 0.25),
+            ("anthropic:claude-opus-4-6", 0.25),
+            ("claude-opus-4-7", 0.25),
+            ("claude-opus-4-8", 0.25),
+            ("gemini-2.5-pro", 0.10),
+            ("gemini-2.5-flash", 0.025),
+            ("gemini-2.5-flash-lite", 0.004),
+        ] {
+            let model = CostModel::for_model(id);
+            let cost = model.cost_per_token * 10_000.0;
+            assert!((cost - expected).abs() < 1e-12, "{id} cost {cost}");
+            let net = model.utility(1.0, 10_000, 0);
+            assert!((net - (expected - model.memory_cost_per_entry)).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn unknown_model_retains_the_cache_default() {
+        for id in ["", "local-inference", "some-local-model"] {
+            let model = CostModel::for_model(id);
+            assert_eq!(model.cost_per_token, CostModel::default().cost_per_token);
+            assert_eq!(model.cost_per_token, 0.000015);
+        }
     }
 
     // ── Hit Predictor (Linear Bandit) ──
