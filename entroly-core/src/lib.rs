@@ -4628,11 +4628,8 @@ impl EntrolyEngine {
         self.egsc_cache.stats().hit_rate
     }
 
-    /// Set the cost model from a model name (auto-detects pricing).
-    ///
-    /// Covers 20+ models: OpenAI (gpt-4o, gpt-4, o1, o3), Anthropic (claude-3.5),
-    /// Google (gemini), DeepSeek, Meta (llama), Mistral, and more.
-    /// Unknown models default to GPT-4o pricing ($0.000015/token).
+    /// Select a local output cost estimate for cache decisions.
+    /// Unknown models use the default of $0.000015 per output token.
     ///
     /// Example: `engine.set_model("gpt-4o-mini")` → $0.60/M tokens
     pub fn set_model(&mut self, model_name: &str) {
