@@ -218,18 +218,31 @@ default compressor, and remains opt-in research code.</sub>
 
 ## Accuracy retention
 
-Does compression hurt answers? Measured with `gpt-4o-mini`; intervals are
-Wilson 95% CIs. Each row links its raw result file.
+Each row compares `gpt-4o-mini` with and without Entroly. Retention is
+the ratio of the two scores. The last column compares total tokens, including
+input and output. The function-calling score checks the function name.
 
-| Benchmark | n | Budget | Baseline | With Entroly | Retention | Token savings |
+| Benchmark | n | Budget | Baseline | With Entroly | Retention | Token reduction |
 |---|---|---|---|---|---|---|
 | [NeedleInAHaystack](../benchmarks/results/needle_accuracy.json) | 20 | 2K | 100% | 100% | **100%** | **99.5%** |
 | [LongBench (HotpotQA)](../benchmarks/results/longbench_accuracy.json) | 50 | 2K | 64% | 66% | **103%** | **85.3%** |
 | [Berkeley Function Calling](../benchmarks/results/bfcl_accuracy.json) | 50 | 500 | 100% | 100% | **100%** | **79.3%** |
 | [SQuAD 2.0](../benchmarks/results/squad_accuracy.json) | 50 | 100 | 80% | 72% | **90%** | **43.8%** |
-| [GSM8K](../benchmarks/results/gsm8k_accuracy.json) | 20 | 50K | 85% | 85% | **100%** | pass-through* |
+| [GSM8K](../benchmarks/results/gsm8k_accuracy.json) | 20 | 50K | 85% | 85% | **100%** | 4.0% more tokens |
+| MMLU | 20 | 50K | 85% | 85% | **100%** | 0% |
+| TruthfulQA | 20 | 50K | 90% | 90% | **100%** | 0% |
 
-<sub>*pass-through: context already fit the budget, so Entroly left it unchanged. Reproduce: `python benchmarks/run_readme_benchmarks.py` (needs `OPENAI_API_KEY`). Scope, additional artifacts, and limitations are in the [public evidence ledger](public-evidence.md).</sub>
+[Check all seven summaries and their input hashes](../benchmarks/results/readme_evidence.json).
+From the repository root, run the following command to recount all 230
+saved examples and replay the synthetic permission checks.
+
+```bash
+python -m benchmarks.readme_evidence --check benchmarks/results/readme_evidence.json
+```
+
+The [evaluation harness](../bench/accuracy.py) runs fresh model evaluations.
+Choose the sample count and budget in the table to match the recorded settings.
+See the [public evidence ledger](public-evidence.md) for measurement details.
 
 ## Hallucination detection
 

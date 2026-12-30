@@ -55,7 +55,7 @@ def test_readme_first_folds_explain_their_supported_product_profiles() -> None:
     # fold explaining the product.
     readme_first_fold = _text("README.md")[:7_500].casefold()
     for phrase in (
-        "entroly · the local-first ai efficiency layer",
+        '<h1 align="center">entroly · the local-first ai verification and reliability layer</h1>',
         "select context for coding agents and llm apps, recover omitted evidence, check answers\n"
         "against source, and pick up work in another agent.",
         "content-addressed evidence",
