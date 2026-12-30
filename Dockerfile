@@ -1,7 +1,7 @@
 # Local and public registry build. Publish the multi-platform image with deploy/Dockerfile.entroly.
 # Build the native engine from the same checkout, even when a published wheel
 # has the same version. Keep this stage aligned with deploy/Dockerfile.entroly.
-FROM python:3.13@sha256:c755b9da2bbf247d2ee0b9ea65436657f28b6e16fe086a8f5a3db99eea1d46de AS builder
+FROM python:3.15@sha256:df4a11766eb1fc814c2c6ee97f40f2b1344721187b8ba625cd4339577823c1c3 AS builder
 
 WORKDIR /build
 
@@ -20,7 +20,7 @@ COPY entroly-engine/ ./entroly-engine/
 COPY entroly-core/ ./entroly-core/
 RUN cd entroly-core && maturin build --locked --release -o /build/wheels/
 
-FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 WORKDIR /app
 COPY pyproject.toml PYPI_README.md README.md LICENSE NOTICE ./
 COPY docs/assets/logo.png docs/assets/logo.png
